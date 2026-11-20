@@ -1,0 +1,80 @@
+import AppKit
+import Foundation
+
+@MainActor
+func activateCurrentApp() {
+    if #available(macOS 14.0, *) {
+        NSApp.activate()
+    } else {
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+enum GlobalHotkeyPreset: String, CaseIterable, Sendable {
+    case ctrlOptM = "ctrl_opt_m"
+    case optSpace = "opt_space"
+    case ctrlSpace = "ctrl_space"
+    case cmdShiftM = "cmd_shift_m"
+    case disabled = "disabled"
+
+    var displayName: String {
+        switch self {
+        case .ctrlOptM: return "⌃⌥M"
+        case .optSpace: return "⌥Space"
+        case .ctrlSpace: return "⌃Space"
+        case .cmdShiftM: return "⌘⇧M"
+        case .disabled: return L10n.tr(ja: "無効", en: "Disabled")
+        }
+    }
+}
+
+@MainActor
+final class AppPreferences {
+    static let shared = AppPreferences()
+
+    private enum Keys {
+        static let opacity = "QuickMemo.opacity"
+        static let hotkeyPreset = "QuickMemo.hotkeyPreset"
+        static let quickExportDirectory = "QuickMemo.quickExportDirectory"
+    }
+
+    private let defaults = UserDefaults.standard
+
+    var opacity: Double {
+        get {
+            let val = defaults.double(forKey: Keys.opacity)
+            return val == 0 ? 1.0 : min(max(val, 0.45), 1.0)
+        }
+        set {
+            let clamped = min(max(newValue, 0.45), 1.0)
+            defaults.set(clamped, forKey: Keys.opacity)
+        }
+    }
+
+    var hotkeyPreset: GlobalHotkeyPreset {
+        get {
+            if let raw = defaults.string(forKey: Keys.hotkeyPreset),
+               let preset = GlobalHotkeyPreset(rawValue: raw)
+            {
+                return preset
+            }
+            return .ctrlOptM
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.hotkeyPreset)
+        }
+    }
+
+    var quickExportDirectory: URL {
+        get {
+            if let raw = defaults.string(forKey: Keys.quickExportDirectory), !raw.isEmpty {
+                return URL(fileURLWithPath: raw, isDirectory: true)
+            }
+            return FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("QuickMemo/exports", isDirectory: true)
+        }
+        set {
+            defaults.set(newValue.path, forKey: Keys.quickExportDirectory)
+        }
+    }
+}

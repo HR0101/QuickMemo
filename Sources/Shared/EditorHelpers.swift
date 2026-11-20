@@ -1,0 +1,252 @@
+import Foundation
+
+public enum EditorTextHelpers {
+    public static func toggleChecklist(in text: String, selectedRange: NSRange) -> (newText: String, newRange: NSRange) {
+        let ns = text as NSString
+        let safeLoc = min(max(0, selectedRange.location), ns.length)
+        let safeLen = min(max(0, selectedRange.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        let lineRange = ns.lineRange(for: safeRange)
+        let block = ns.substring(with: lineRange)
+        let hasTrailingNewline = block.hasSuffix("\n")
+        let core = hasTrailingNewline ? String(block.dropLast()) : block
+        let lines = core.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+        var toggledLines: [String] = []
+        var deltaFirstLine = 0
+        var totalDelta = 0
+
+        for (idx, line) in lines.enumerated() {
+            if lines.count > 1 && line.trimmingCharacters(in: .whitespaces).isEmpty {
+                toggledLines.append(line)
+                continue
+            }
+            let updated = toggleSingleLineChecklist(line)
+            let diff = (updated as NSString).length - (line as NSString).length
+            if idx == 0 {
+                deltaFirstLine = diff
+            }
+            totalDelta += diff
+            toggledLines.append(updated)
+        }
+
+        let replacement = toggledLines.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        let newText = ns.replacingCharacters(in: lineRange, with: replacement)
+
+        let newLoc: Int
+        let newLen: Int
+        if safeLen == 0 {
+            newLoc = max(lineRange.location, min((newText as NSString).length, safeLoc + deltaFirstLine))
+            newLen = 0
+        } else {
+            newLoc = lineRange.location
+            newLen = max(0, (replacement as NSString).length - (hasTrailingNewline ? 1 : 0))
+        }
+        return (newText, NSRange(location: newLoc, length: newLen))
+    }
+
+    private static func toggleSingleLineChecklist(_ line: String) -> String {
+        let indent = String(line.prefix { $0 == " " || $0 == "\t" })
+        let rest = String(line.dropFirst(indent.count))
+
+        if rest.hasPrefix("- [ ] ") || rest.hasPrefix("* [ ] ") {
+            let marker = rest.prefix(1)
+            return indent + "\(marker) [x] " + rest.dropFirst(6)
+        }
+        if rest == "- [ ]" || rest == "* [ ]" {
+            let marker = rest.prefix(1)
+            return indent + "\(marker) [x]"
+        }
+        if rest.hasPrefix("- [x] ") || rest.hasPrefix("- [X] ") || rest.hasPrefix("* [x] ") || rest.hasPrefix("* [X] ") {
+            let marker = rest.prefix(1)
+            return indent + "\(marker) [ ] " + rest.dropFirst(6)
+        }
+        if rest == "- [x]" || rest == "- [X]" || rest == "* [x]" || rest == "* [X]" {
+            let marker = rest.prefix(1)
+            return indent + "\(marker) [ ]"
+        }
+        if rest.hasPrefix("- ") || rest.hasPrefix("* ") {
+            let marker = rest.prefix(1)
+            return indent + "\(marker) [ ] " + rest.dropFirst(2)
+        }
+        return indent + "- [ ] " + rest
+    }
+
+    public static func handleReturnAutoList(in text: String, selectedRange: NSRange) -> (newText: String, newRange: NSRange)? {
+        guard selectedRange.length == 0 else { return nil }
+        let ns = text as NSString
+        guard selectedRange.location <= ns.length else { return nil }
+
+        let lineRange = ns.lineRange(for: selectedRange)
+        let rawLine = ns.substring(with: lineRange)
+        let lineBody = rawLine.hasSuffix("\n") ? String(rawLine.dropLast()) : rawLine
+        let bodyNS = lineBody as NSString
+        let offsetInLine = selectedRange.location - lineRange.location
+
+        if let match = firstMatch(#"^([ \t]*)([-*]\s+\[[ xX]\]\s+)(.*)$"#, in: lineBody) {
+            let indent = bodyNS.substring(with: match.range(at: 1))
+            let prefix = bodyNS.substring(with: match.range(at: 2))
+            let content = bodyNS.substring(with: match.range(at: 3))
+            let prefixLen = (indent as NSString).length + (prefix as NSString).length
+            guard offsetInLine >= prefixLen else { return nil }
+
+            if content.trimmingCharacters(in: .whitespaces).isEmpty {
+                let clearRange = NSRange(location: lineRange.location, length: bodyNS.length)
+                let updated = ns.replacingCharacters(in: clearRange, with: "")
+                return (updated, NSRange(location: lineRange.location, length: 0))
+            }
+            let bulletChar = prefix.first ?? "-"
+            let insertion = "\n" + indent + "\(bulletChar) [ ] "
+            let updated = ns.replacingCharacters(in: selectedRange, with: insertion)
+            return (updated, NSRange(location: selectedRange.location + (insertion as NSString).length, length: 0))
+        }
+
+        if let match = firstMatch(#"^([ \t]*)([-*]\s+)(.*)$"#, in: lineBody) {
+            let indent = bodyNS.substring(with: match.range(at: 1))
+            let prefix = bodyNS.substring(with: match.range(at: 2))
+            let content = bodyNS.substring(with: match.range(at: 3))
+            let prefixLen = (indent as NSString).length + (prefix as NSString).length
+            guard offsetInLine >= prefixLen else { return nil }
+
+            if content.trimmingCharacters(in: .whitespaces).isEmpty {
+                let clearRange = NSRange(location: lineRange.location, length: bodyNS.length)
+                let updated = ns.replacingCharacters(in: clearRange, with: "")
+                return (updated, NSRange(location: lineRange.location, length: 0))
+            }
+            let insertion = "\n" + indent + prefix
+            let updated = ns.replacingCharacters(in: selectedRange, with: insertion)
+            return (updated, NSRange(location: selectedRange.location + (insertion as NSString).length, length: 0))
+        }
+
+        if let match = firstMatch(#"^([ \t]*)(\d+)\.\s+(.*)$"#, in: lineBody) {
+            let indent = bodyNS.substring(with: match.range(at: 1))
+            let numStr = bodyNS.substring(with: match.range(at: 2))
+            let content = bodyNS.substring(with: match.range(at: 3))
+            let prefixLen = (indent as NSString).length + (numStr as NSString).length + 2
+            guard offsetInLine >= prefixLen, let num = Int(numStr) else { return nil }
+
+            if content.trimmingCharacters(in: .whitespaces).isEmpty {
+                let clearRange = NSRange(location: lineRange.location, length: bodyNS.length)
+                let updated = ns.replacingCharacters(in: clearRange, with: "")
+                return (updated, NSRange(location: lineRange.location, length: 0))
+            }
+            let insertion = "\n" + indent + "\(num + 1). "
+            let updated = ns.replacingCharacters(in: selectedRange, with: insertion)
+            return (updated, NSRange(location: selectedRange.location + (insertion as NSString).length, length: 0))
+        }
+
+        return nil
+    }
+
+    public static func indentLines(in text: String, selectedRange: NSRange, indent: Bool) -> (newText: String, newRange: NSRange) {
+        let ns = text as NSString
+        let safeLoc = min(max(0, selectedRange.location), ns.length)
+        let safeLen = min(max(0, selectedRange.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        if indent && safeLen == 0 {
+            let updated = ns.replacingCharacters(in: safeRange, with: "  ")
+            return (updated, NSRange(location: safeLoc + 2, length: 0))
+        }
+
+        let lineRange = ns.lineRange(for: safeRange)
+        let block = ns.substring(with: lineRange)
+        let hasTrailingNewline = block.hasSuffix("\n")
+        let core = hasTrailingNewline ? String(block.dropLast()) : block
+        let lines = core.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+        var newLines: [String] = []
+        var firstLineDelta = 0
+        for (idx, line) in lines.enumerated() {
+            let updatedLine: String
+            if indent {
+                if lines.count > 1 && line.isEmpty {
+                    updatedLine = line
+                } else {
+                    updatedLine = "  " + line
+                }
+            } else {
+                if line.hasPrefix("  ") {
+                    updatedLine = String(line.dropFirst(2))
+                } else if line.hasPrefix(" ") || line.hasPrefix("\t") {
+                    updatedLine = String(line.dropFirst(1))
+                } else {
+                    updatedLine = line
+                }
+            }
+            if idx == 0 {
+                firstLineDelta = (updatedLine as NSString).length - (line as NSString).length
+            }
+            newLines.append(updatedLine)
+        }
+
+        let replacement = newLines.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        let newText = ns.replacingCharacters(in: lineRange, with: replacement)
+        if safeLen == 0 {
+            let targetLoc = max(lineRange.location, safeLoc + firstLineDelta)
+            return (newText, NSRange(location: targetLoc, length: 0))
+        } else {
+            let newLen = max(0, (replacement as NSString).length - (hasTrailingNewline ? 1 : 0))
+            return (newText, NSRange(location: lineRange.location, length: newLen))
+        }
+    }
+
+    public static func toggleCheckboxIfHit(
+        at charIndex: Int,
+        in text: String
+    ) -> (replaceRange: NSRange, replacement: String)? {
+        let ns = text as NSString
+        guard charIndex >= 0 && charIndex < ns.length else { return nil }
+
+        let lineRange = ns.lineRange(for: NSRange(location: charIndex, length: 0))
+        let rawLine = ns.substring(with: lineRange)
+        let lineBody = rawLine.hasSuffix("\n") ? String(rawLine.dropLast()) : rawLine
+        guard let match = firstMatch(#"^[ \t]*[-*]\s+(\[( |x|X)\])"#, in: lineBody) else {
+            return nil
+        }
+
+        let boxLocalRange = match.range(at: 1)
+        let boxGlobalRange = NSRange(location: lineRange.location + boxLocalRange.location, length: boxLocalRange.length)
+        // Allow clicking directly on `[`, space/`x`, or `]`
+        guard charIndex >= boxGlobalRange.location && charIndex < NSMaxRange(boxGlobalRange) else {
+            return nil
+        }
+
+        let currentBox = ns.substring(with: boxGlobalRange)
+        let nextBox = (currentBox == "[ ]") ? "[x]" : "[ ]"
+        return (boxGlobalRange, nextBox)
+    }
+
+    public static func appleScriptStringLiteral(_ value: String) -> String {
+        let normalized = value
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        let quotedParts = lines.map { part -> String in
+            let escaped = String(part)
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
+        return quotedParts.joined(separator: " & linefeed & ")
+    }
+
+    public static func sanitizeExportFilename(_ raw: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/:\\\0\n\r\t")
+        let cleaned = raw
+            .components(separatedBy: invalid)
+            .joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty {
+            return "QuickMemo"
+        }
+        return String(cleaned.prefix(64))
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.firstMatch(in: text, range: range)
+    }
+}

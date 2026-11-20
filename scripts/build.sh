@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="$ROOT_DIR/build"
+APP_BUNDLE="$BUILD_DIR/QuickMemo.app"
+APP_CONTENTS="$APP_BUNDLE/Contents"
+APP_MACOS="$APP_CONTENTS/MacOS"
+APP_RESOURCES="$APP_CONTENTS/Resources"
+BIN_DIR="$ROOT_DIR/bin"
+ARCHS="${ARCHS:-universal}"
+
+mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$BIN_DIR"
+
+APP_SOURCES=(
+  "$ROOT_DIR/Sources/Shared/L10n.swift"
+  "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
+  "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/AppPreferences.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/GlobalHotkeyManager.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/MemoWindowController.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/MainMenu.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/main.swift"
+)
+
+CLI_SOURCES=(
+  "$ROOT_DIR/Sources/Shared/L10n.swift"
+  "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
+  "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/QuickMemoCLI/main.swift"
+)
+
+compile_app_slice() {
+  local target="$1"
+  local out="$2"
+  swiftc \
+    -O \
+    -swift-version 6 \
+    -target "$target" \
+    -framework AppKit \
+    -framework Carbon \
+    -framework CoreGraphics \
+    -framework Foundation \
+    -framework UniformTypeIdentifiers \
+    "${APP_SOURCES[@]}" \
+    -o "$out"
+}
+
+compile_cli_slice() {
+  local target="$1"
+  local out="$2"
+  swiftc \
+    -O \
+    -swift-version 6 \
+    -target "$target" \
+    -framework Foundation \
+    "${CLI_SOURCES[@]}" \
+    -o "$out"
+}
+
+echo "Building QuickMemo.app ($ARCHS)..."
+if [[ "$ARCHS" == "universal" ]]; then
+  compile_app_slice "arm64-apple-macosx13.0" "$BUILD_DIR/QuickMemo-arm64"
+  compile_app_slice "x86_64-apple-macosx13.0" "$BUILD_DIR/QuickMemo-x86_64"
+  lipo -create "$BUILD_DIR/QuickMemo-arm64" "$BUILD_DIR/QuickMemo-x86_64" -output "$APP_MACOS/QuickMemo"
+  rm -f "$BUILD_DIR/QuickMemo-arm64" "$BUILD_DIR/QuickMemo-x86_64"
+else
+  HOST_ARCH="$(uname -m)"
+  compile_app_slice "${HOST_ARCH}-apple-macosx13.0" "$APP_MACOS/QuickMemo"
+fi
+
+cp "$ROOT_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
+rm -rf "$APP_RESOURCES/en.lproj" "$APP_RESOURCES/ja.lproj"
+cp -R "$ROOT_DIR/Resources/en.lproj" "$APP_RESOURCES/en.lproj"
+cp -R "$ROOT_DIR/Resources/ja.lproj" "$APP_RESOURCES/ja.lproj"
+codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+
+echo "Building quick-memo CLI ($ARCHS)..."
+if [[ "$ARCHS" == "universal" ]]; then
+  compile_cli_slice "arm64-apple-macosx13.0" "$BUILD_DIR/quick-memo-arm64"
+  compile_cli_slice "x86_64-apple-macosx13.0" "$BUILD_DIR/quick-memo-x86_64"
+  lipo -create "$BUILD_DIR/quick-memo-arm64" "$BUILD_DIR/quick-memo-x86_64" -output "$BIN_DIR/quick-memo"
+  rm -f "$BUILD_DIR/quick-memo-arm64" "$BUILD_DIR/quick-memo-x86_64"
+else
+  HOST_ARCH="$(uname -m)"
+  compile_cli_slice "${HOST_ARCH}-apple-macosx13.0" "$BIN_DIR/quick-memo"
+fi
+
+chmod +x "$APP_MACOS/QuickMemo" "$BIN_DIR/quick-memo"
+echo "Build complete:"
+echo "  App: $APP_BUNDLE ($(lipo -archs "$APP_MACOS/QuickMemo"))"
+echo "  CLI: $BIN_DIR/quick-memo ($(lipo -archs "$BIN_DIR/quick-memo"))"

@@ -1,0 +1,1543 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+@MainActor
+final class MemoTextView: NSTextView {
+    var onEscapePressed: (() -> Void)?
+    var onTextMutated: (() -> Void)?
+    var placeholderText: String = L10n.tr(
+        ja: "一時メモを入力…  (⌘↩ ターミナルへ貼付 / ⌘L チェック / Esc で閉じる)",
+        en: "Quick temporary note…  (⌘↩ Paste to Terminal / ⌘L Checklist / Esc Close)"
+    ) {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty && !hasMarkedText() {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 14),
+                .foregroundColor: NSColor.placeholderTextColor,
+            ]
+            let inset = textContainerInset
+            let linePadding = textContainer?.lineFragmentPadding ?? 5
+            let rect = NSRect(
+                x: inset.width + linePadding,
+                y: inset.height,
+                width: max(0, bounds.width - (inset.width + linePadding) * 2),
+                height: max(0, bounds.height - inset.height * 2)
+            )
+            (placeholderText as NSString).draw(in: rect, withAttributes: attrs)
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if hasMarkedText() {
+            super.cancelOperation(sender)
+            return
+        }
+        if let scrollView = enclosingScrollView, scrollView.isFindBarVisible {
+            super.cancelOperation(sender)
+            return
+        }
+        onEscapePressed?()
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if !hasMarkedText(),
+           let result = EditorTextHelpers.handleReturnAutoList(in: string, selectedRange: selectedRange())
+        {
+            replaceFullTextUndoably(result.newText, newSelection: result.newRange)
+            return
+        }
+        super.insertNewline(sender)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if !hasMarkedText() {
+            let result = EditorTextHelpers.indentLines(in: string, selectedRange: selectedRange(), indent: true)
+            replaceFullTextUndoably(result.newText, newSelection: result.newRange)
+            return
+        }
+        super.insertTab(sender)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !hasMarkedText() {
+            let result = EditorTextHelpers.indentLines(in: string, selectedRange: selectedRange(), indent: false)
+            replaceFullTextUndoably(result.newText, newSelection: result.newRange)
+            return
+        }
+        super.insertBacktab(sender)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if !hasMarkedText(),
+           event.clickCount == 1,
+           let layoutManager,
+           let textContainer
+        {
+            let viewPoint = convert(event.locationInWindow, from: nil)
+            let containerPoint = NSPoint(
+                x: viewPoint.x - textContainerOrigin.x,
+                y: viewPoint.y - textContainerOrigin.y
+            )
+            var fraction: CGFloat = 0
+            let charIdx = layoutManager.characterIndex(
+                for: containerPoint,
+                in: textContainer,
+                fractionOfDistanceBetweenInsertionPoints: &fraction
+            )
+            if let hit = EditorTextHelpers.toggleCheckboxIfHit(at: charIdx, in: string) {
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: hit.replaceRange, actualCharacterRange: nil)
+                let boxRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                    .insetBy(dx: -4, dy: -3)
+                if boxRect.contains(containerPoint) {
+                    if shouldChangeText(in: hit.replaceRange, replacementString: hit.replacement) {
+                        replaceCharacters(in: hit.replaceRange, with: hit.replacement)
+                        didChangeText()
+                        onTextMutated?()
+                    }
+                    return
+                }
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    func replaceFullTextUndoably(_ newText: String, newSelection: NSRange? = nil) {
+        let fullRange = NSRange(location: 0, length: (string as NSString).length)
+        let didNotifyViaDelegate: Bool
+        if shouldChangeText(in: fullRange, replacementString: newText) {
+            replaceCharacters(in: fullRange, with: newText)
+            didChangeText()
+            didNotifyViaDelegate = true
+        } else {
+            string = newText
+            didNotifyViaDelegate = false
+        }
+        if let newSelection {
+            let len = (string as NSString).length
+            let loc = min(max(0, newSelection.location), len)
+            let selLen = min(max(0, newSelection.length), len - loc)
+            setSelectedRange(NSRange(location: loc, length: selLen))
+        }
+        if !didNotifyViaDelegate {
+            onTextMutated?()
+        }
+    }
+}
+
+@MainActor
+final class MemoPanel: NSPanel {
+    var onZoomInShortcut: (() -> Void)?
+    var onSendToTerminalShortcut: ((Bool) -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, event.charactersIgnoringModifiers == "=" {
+            onZoomInShortcut?()
+            return true
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if flags == .command {
+                onSendToTerminalShortcut?(false)
+                return true
+            }
+            if flags == [.command, .shift] {
+                onSendToTerminalShortcut?(true)
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+@MainActor
+final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
+    private static let headerHeight: CGFloat = 36
+    private static let expandedMinSize = NSSize(width: 320, height: 180)
+    private static let collapsedMinSize = NSSize(width: 320, height: 36)
+
+    private let panel: MemoPanel
+    private let textView: MemoTextView
+    private let scrollView: NSScrollView
+    private let separator: NSBox
+    private let accentStrip: NSView
+    private let colorButton: NSButton
+    private let titleLabel: NSTextField
+    private let pagesStack: NSStackView
+    private let countLabel: NSTextField
+    private let sendButton: NSButton
+    private let collapseButton: NSButton
+    private let pinButton: NSButton
+    private let copyButton: NSButton
+    private let clearButton: NSButton
+
+    private var store = MemoSessionStore()
+    private var undoManagers: [UUID: UndoManager] = [:]
+    private var isApplyingProgrammaticState = false
+    private var fontSize: CGFloat = 14.0
+    private var statusToastWorkItem: DispatchWorkItem?
+    private var loadedContextID: String?
+    private var loadedPageID: UUID?
+
+    private let onStateChanged: (() -> Void)?
+    var onReturnFocusToTerminal: (() -> Void)?
+    var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: String, _ submit: Bool) -> Void)?
+
+    var isWindowVisible: Bool {
+        panel.isVisible
+    }
+
+    var activeContextID: String? {
+        store.activeContextID
+    }
+
+    var isPinned: Bool {
+        guard let activeID = store.activeContextID, let session = store.session(for: activeID) else {
+            return true
+        }
+        return session.isPinnedOnTop
+    }
+
+    var currentText: String {
+        guard let activeID = store.activeContextID else { return "" }
+        if activeID == loadedContextID {
+            return textView.string
+        }
+        return store.session(for: activeID)?.currentPage.text ?? ""
+    }
+
+    func text(for contextID: String, pageIndexOneBased: Int? = nil) -> String {
+        saveCurrentSessionUIState()
+        guard let session = store.session(for: contextID) else { return "" }
+        if let p = pageIndexOneBased {
+            let idx = p - 1
+            guard idx >= 0 && idx < session.pages.count else { return "" }
+            return session.pages[idx].text
+        }
+        return session.currentPage.text
+    }
+
+    func sessionSummaries() -> [SessionSummary] {
+        saveCurrentSessionUIState()
+        return store.summaries()
+    }
+
+    init(onStateChanged: (() -> Void)? = nil) {
+        self.onStateChanged = onStateChanged
+
+        let initialRect = NSRect(x: 0, y: 0, width: 440, height: 320)
+        self.panel = MemoPanel(
+            contentRect: initialRect,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        self.textView = MemoTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 284))
+        self.scrollView = NSScrollView()
+        self.separator = NSBox()
+        self.accentStrip = NSView()
+        self.colorButton = NSButton()
+        self.titleLabel = NSTextField(labelWithString: "Quick Memo")
+        self.pagesStack = NSStackView()
+        self.countLabel = NSTextField(labelWithString: L10n.charCount(0))
+        self.sendButton = NSButton()
+        self.collapseButton = NSButton()
+        self.pinButton = NSButton()
+        self.copyButton = NSButton()
+        self.clearButton = NSButton()
+
+        super.init(window: panel)
+
+        configureWindow()
+        configureUI()
+        applyOpacity(AppPreferences.shared.opacity, persist: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func configureWindow() {
+        panel.delegate = self
+        panel.title = "Quick Memo"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isReleasedWhenClosed = false
+        panel.minSize = Self.expandedMinSize
+        panel.isMovableByWindowBackground = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        panel.standardWindowButton(.zoomButton)?.isHidden = true
+        panel.onZoomInShortcut = { [weak self] in
+            self?.increaseFontSize()
+        }
+        panel.onSendToTerminalShortcut = { [weak self] submit in
+            self?.sendToTerminal(submit: submit)
+        }
+    }
+
+    private func configureUI() {
+        let rootView = NSVisualEffectView()
+        rootView.material = .windowBackground
+        rootView.blendingMode = .behindWindow
+        rootView.state = .active
+        rootView.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView = rootView
+
+        accentStrip.wantsLayer = true
+        accentStrip.isHidden = true
+        accentStrip.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerView = NSView()
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+
+        colorButton.isBordered = false
+        colorButton.title = ""
+        colorButton.wantsLayer = true
+        colorButton.layer?.cornerRadius = 5
+        colorButton.toolTip = L10n.tr(ja: "カラーラベルを切り替え (⌘1〜6)", en: "Cycle Color Tag (⌘1–6)")
+        colorButton.target = self
+        colorButton.action = #selector(cycleColorTag)
+        colorButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            colorButton.widthAnchor.constraint(equalToConstant: 10),
+            colorButton.heightAnchor.constraint(equalToConstant: 10),
+        ])
+
+        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        pagesStack.orientation = .horizontal
+        pagesStack.alignment = .centerY
+        pagesStack.spacing = 3
+        pagesStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pagesStack.translatesAutoresizingMaskIntoConstraints = false
+
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        countLabel.textColor = .tertiaryLabelColor
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        configureHeaderButton(
+            sendButton,
+            symbolName: "paperplane",
+            toolTip: L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)"),
+            action: #selector(handleSendButtonClick)
+        )
+        configureHeaderButton(
+            collapseButton,
+            symbolName: "chevron.up",
+            toolTip: L10n.tr(ja: "ミニバーに折りたたむ / 展開 (⌘M)", en: "Collapse / Expand Mini-Bar (⌘M)"),
+            action: #selector(toggleCollapse)
+        )
+        configureHeaderButton(
+            pinButton,
+            symbolName: "pin.fill",
+            toolTip: L10n.tr(ja: "常に最前面表示を切り替え (⌘P)", en: "Toggle Always on Top (⌘P)"),
+            action: #selector(togglePin)
+        )
+        configureHeaderButton(
+            copyButton,
+            symbolName: "doc.on.doc",
+            toolTip: L10n.tr(ja: "全文をコピー (⌘⇧C)", en: "Copy All (⌘⇧C)"),
+            action: #selector(copyAll)
+        )
+        configureHeaderButton(
+            clearButton,
+            symbolName: "trash",
+            toolTip: L10n.tr(ja: "このページをクリア (⌘K)", en: "Clear Current Page (⌘K)"),
+            action: #selector(clearMemo)
+        )
+
+        let buttonStack = NSStackView(views: [countLabel, sendButton, collapseButton, pinButton, copyButton, clearButton])
+        buttonStack.orientation = .horizontal
+        buttonStack.alignment = .centerY
+        buttonStack.spacing = 4
+        buttonStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+
+        headerView.addSubview(colorButton)
+        headerView.addSubview(titleLabel)
+        headerView.addSubview(pagesStack)
+        headerView.addSubview(buttonStack)
+
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        textView.delegate = self
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
+        textView.drawsBackground = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: 440, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 14, height: 12)
+        textView.textColor = .labelColor
+        textView.insertionPointColor = .controlAccentColor
+        textView.onEscapePressed = { [weak self] in
+            self?.closeCurrentSession()
+        }
+        textView.onTextMutated = { [weak self] in
+            self?.handleEditorDidChange()
+        }
+        applyEditorBaseFormatting()
+
+        scrollView.documentView = textView
+
+        rootView.addSubview(headerView)
+        rootView.addSubview(accentStrip)
+        rootView.addSubview(separator)
+        rootView.addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            accentStrip.topAnchor.constraint(equalTo: rootView.topAnchor),
+            accentStrip.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            accentStrip.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            accentStrip.heightAnchor.constraint(equalToConstant: 2.5),
+
+            headerView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            headerView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            headerView.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+
+            colorButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 40),
+            colorButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: colorButton.trailingAnchor, constant: 6),
+            titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            pagesStack.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            pagesStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+            buttonStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            buttonStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            buttonStack.leadingAnchor.constraint(greaterThanOrEqualTo: pagesStack.trailingAnchor, constant: 6),
+
+            separator.topAnchor.constraint(equalTo: headerView.bottomAnchor),
+            separator.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+        ])
+    }
+
+    private func configureHeaderButton(
+        _ button: NSButton,
+        symbolName: String,
+        toolTip: String,
+        action: Selector
+    ) {
+        button.bezelStyle = .accessoryBarAction
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip)
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = toolTip
+        button.target = self
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 22),
+            button.heightAnchor.constraint(equalToConstant: 22),
+        ])
+    }
+
+    private func applyEditorBaseFormatting() {
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = 4
+
+        textView.font = font
+        textView.defaultParagraphStyle = paragraphStyle
+        textView.typingAttributes = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraphStyle,
+        ]
+        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        textView.needsDisplay = true
+    }
+
+    // MARK: - Session Management
+
+    func openSession(
+        contextID: String,
+        label: String?,
+        terminalHandle: String? = nil,
+        terminalWindowFrame: NSRect?,
+        text: String? = nil,
+        replace: Bool = false,
+        pin: Bool? = nil,
+        pageIndexOneBased: Int? = nil,
+        colorTag: MemoColorTag? = nil,
+        focus: Bool = true
+    ) {
+        saveCurrentSessionUIState()
+        store.activeContextID = contextID
+
+        var session = store.ensureSession(contextID: contextID, label: label)
+        session.isOpen = true
+        session.isCollapsed = false
+        if let terminalHandle, !terminalHandle.isEmpty {
+            session.terminalHandle = terminalHandle
+        }
+        if let pin {
+            session.isPinnedOnTop = pin
+        }
+        if let pageIndexOneBased {
+            session.selectPage(oneBased: pageIndexOneBased)
+        }
+        if let colorTag {
+            session.colorTag = colorTag
+        }
+        session.updatedAt = Date()
+        store.updateSession(session)
+
+        loadSessionIntoUI(
+            session,
+            terminalWindowFrame: terminalWindowFrame,
+            moveCursorToEnd: true
+        )
+
+        if let text, !text.isEmpty {
+            applyIncomingTextToLoadedSession(text, replace: replace)
+        }
+
+        presentPanel(focus: focus, moveCursorToEnd: true)
+        onStateChanged?()
+    }
+
+    func switchToTerminalContext(
+        contextID: String,
+        label: String,
+        terminalHandle: String? = nil,
+        terminalWindowFrame: NSRect?
+    ) {
+        saveCurrentSessionUIState()
+        store.activeContextID = contextID
+
+        guard var session = store.session(for: contextID) else {
+            if panel.isVisible {
+                panel.orderOut(nil)
+            }
+            onStateChanged?()
+            return
+        }
+
+        var modified = false
+        if !label.isEmpty && session.label != label {
+            session.label = label
+            modified = true
+        }
+        if let terminalHandle, !terminalHandle.isEmpty && session.terminalHandle != terminalHandle {
+            session.terminalHandle = terminalHandle
+            modified = true
+        }
+        if modified {
+            store.updateSession(session)
+        }
+
+        if session.isOpen {
+            let needsReload = loadedContextID != contextID || loadedPageID != session.currentPage.id || !panel.isVisible
+            if needsReload {
+                loadSessionIntoUI(
+                    session,
+                    terminalWindowFrame: terminalWindowFrame,
+                    moveCursorToEnd: false
+                )
+                presentPanel(focus: false, moveCursorToEnd: false)
+            } else {
+                updateHeader(for: session)
+            }
+        } else if panel.isVisible {
+            panel.orderOut(nil)
+        }
+        onStateChanged?()
+    }
+
+    func updateLabel(_ label: String, for contextID: String) {
+        store.updateLabel(label, for: contextID)
+        if contextID == store.activeContextID, let session = store.session(for: contextID) {
+            updateHeader(for: session)
+        }
+        onStateChanged?()
+    }
+
+    func toggleSession(
+        contextID: String,
+        label: String?,
+        terminalHandle: String? = nil,
+        terminalWindowFrame: NSRect?,
+        text: String? = nil,
+        replace: Bool = false,
+        pin: Bool? = nil,
+        pageIndexOneBased: Int? = nil,
+        colorTag: MemoColorTag? = nil,
+        focus: Bool = true
+    ) {
+        if contextID == store.activeContextID && panel.isVisible && (text?.isEmpty ?? true) {
+            closeCurrentSession()
+        } else {
+            openSession(
+                contextID: contextID,
+                label: label,
+                terminalHandle: terminalHandle,
+                terminalWindowFrame: terminalWindowFrame,
+                text: text,
+                replace: replace,
+                pin: pin,
+                pageIndexOneBased: pageIndexOneBased,
+                colorTag: colorTag,
+                focus: focus
+            )
+        }
+    }
+
+    func hideTemporarily() {
+        saveCurrentSessionUIState()
+        if panel.isVisible {
+            panel.orderOut(nil)
+        }
+        onStateChanged?()
+    }
+
+    func closeCurrentSession() {
+        saveCurrentSessionUIState()
+        if let activeID = store.activeContextID {
+            store.setOpen(false, for: activeID)
+        }
+        if panel.isVisible {
+            panel.orderOut(nil)
+        }
+        if NSApp.isActive {
+            onReturnFocusToTerminal?()
+        }
+        onStateChanged?()
+    }
+
+    func hideSession(contextID: String) {
+        if contextID == loadedContextID {
+            closeCurrentSession()
+        } else {
+            store.setOpen(false, for: contextID)
+            onStateChanged?()
+        }
+    }
+
+    func clearSession(
+        contextID: String,
+        pageIndexOneBased: Int? = nil,
+        showWindow: Bool,
+        focus: Bool,
+        label: String?,
+        terminalWindowFrame: NSRect?
+    ) {
+        saveCurrentSessionUIState()
+        if let pageIndexOneBased, var session = store.session(for: contextID) {
+            let idx = pageIndexOneBased - 1
+            if idx >= 0 && idx < session.pages.count {
+                let pageID = session.pages[idx].id
+                session.pages[idx].text = ""
+                session.pages[idx].selectedLocation = 0
+                session.pages[idx].selectedLength = 0
+                session.updatedAt = Date()
+                store.updateSession(session)
+                if contextID == loadedContextID && pageID == loadedPageID {
+                    textView.replaceFullTextUndoably("")
+                } else {
+                    undoManagers[pageID]?.removeAllActions()
+                }
+            }
+        } else if contextID == loadedContextID {
+            clearMemo()
+        } else {
+            if let existing = store.session(for: contextID) {
+                undoManagers[existing.currentPage.id]?.removeAllActions()
+            }
+            store.clearSession(for: contextID)
+        }
+        if showWindow {
+            openSession(
+                contextID: contextID,
+                label: label,
+                terminalWindowFrame: terminalWindowFrame,
+                pageIndexOneBased: pageIndexOneBased,
+                focus: focus
+            )
+        }
+        onStateChanged?()
+    }
+
+    func clearAllSessions() {
+        saveCurrentSessionUIState()
+        store.clearAllSessions()
+        undoManagers.values.forEach { $0.removeAllActions() }
+        if let activeID = loadedContextID, let session = store.session(for: activeID) {
+            isApplyingProgrammaticState = true
+            textView.string = ""
+            isApplyingProgrammaticState = false
+            updateHeader(for: session)
+        }
+        onStateChanged?()
+    }
+
+    func reopenLastActiveOrDefault() {
+        let targetID = store.activeContextID ?? "global"
+        let existing = store.session(for: targetID)
+        openSession(
+            contextID: targetID,
+            label: existing?.label ?? "Quick Memo",
+            terminalHandle: existing?.terminalHandle,
+            terminalWindowFrame: nil,
+            focus: true
+        )
+    }
+
+    func activateSessionFromMenu(contextID: String) {
+        let existing = store.session(for: contextID)
+        openSession(
+            contextID: contextID,
+            label: existing?.label,
+            terminalHandle: existing?.terminalHandle,
+            terminalWindowFrame: nil,
+            focus: true
+        )
+    }
+
+    func handleGlobalHotkey() {
+        if NSApp.isActive && panel.isVisible {
+            onReturnFocusToTerminal?()
+            return
+        }
+        if let activeID = store.activeContextID, let existing = store.session(for: activeID) {
+            openSession(
+                contextID: activeID,
+                label: existing.label,
+                terminalHandle: existing.terminalHandle,
+                terminalWindowFrame: nil,
+                focus: true
+            )
+        } else {
+            reopenLastActiveOrDefault()
+        }
+    }
+
+    func setPinned(_ pinned: Bool, for contextID: String? = nil) {
+        let targetID = contextID ?? store.activeContextID ?? "global"
+        var session = store.ensureSession(contextID: targetID)
+        session.isPinnedOnTop = pinned
+        store.updateSession(session)
+
+        if targetID == store.activeContextID {
+            panel.level = pinned ? .floating : .normal
+            updatePinAppearance(isPinned: pinned)
+        }
+        onStateChanged?()
+    }
+
+    func setColorTag(_ color: MemoColorTag, for contextID: String? = nil) {
+        let targetID = contextID ?? store.activeContextID ?? "global"
+        var session = store.ensureSession(contextID: targetID)
+        session.colorTag = color
+        store.updateSession(session)
+
+        if targetID == store.activeContextID {
+            updateColorAppearance(color)
+        }
+        onStateChanged?()
+    }
+
+    func copySessionText(contextID: String? = nil, pageIndexOneBased: Int? = nil) -> String {
+        saveCurrentSessionUIState()
+        let targetID = contextID ?? store.activeContextID
+        guard let targetID, let session = store.session(for: targetID) else { return "" }
+        let content: String
+        if let p = pageIndexOneBased, p >= 1 && p <= session.pages.count {
+            content = session.pages[p - 1].text
+        } else {
+            content = session.currentPage.text
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(content, forType: .string)
+        if targetID == store.activeContextID && panel.isVisible {
+            showCopyFeedback()
+        }
+        return content
+    }
+
+    func applyOpacity(_ value: Double, persist: Bool = true) {
+        let clamped = min(max(value, 0.45), 1.0)
+        if persist {
+            AppPreferences.shared.opacity = clamped
+        }
+        panel.alphaValue = clamped
+        onStateChanged?()
+    }
+
+    func exportSessionToPath(contextID: String? = nil, explicitPath: String? = nil) -> Result<URL, Error> {
+        saveCurrentSessionUIState()
+        let targetID = contextID ?? store.activeContextID ?? "global"
+        let session = store.ensureSession(contextID: targetID)
+        let rawMarkdown = session.markdownDocument()
+        let markdown = (rawMarkdown.isEmpty || rawMarkdown.hasSuffix("\n")) ? rawMarkdown : rawMarkdown + "\n"
+
+        let destinationURL: URL
+        if let explicitPath, !explicitPath.isEmpty {
+            let expanded = (explicitPath as NSString).expandingTildeInPath
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
+                destinationURL = URL(fileURLWithPath: expanded, isDirectory: true)
+                    .appendingPathComponent(defaultExportFilename(for: session))
+            } else {
+                destinationURL = URL(fileURLWithPath: expanded)
+            }
+        } else {
+            destinationURL = AppPreferences.shared.quickExportDirectory
+                .appendingPathComponent(defaultExportFilename(for: session))
+        }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: destinationURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try markdown.write(to: destinationURL, atomically: true, encoding: .utf8)
+            if targetID == store.activeContextID && panel.isVisible {
+                showStatusToast(L10n.tr(ja: "保存しました", en: "Saved"))
+            }
+            return .success(destinationURL)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc func togglePin() {
+        setPinned(!isPinned)
+    }
+
+    @objc func cycleColorTag() {
+        let targetID = store.activeContextID ?? loadedContextID ?? "global"
+        let current = store.session(for: targetID)?.colorTag ?? .none
+        setColorTag(current.next(), for: targetID)
+    }
+
+    @objc func selectColorTagFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let tag = MemoColorTag(rawValue: raw) else { return }
+        setColorTag(tag)
+    }
+
+    @objc func copyAll() {
+        _ = copySessionText()
+    }
+
+    @objc func clearMemo() {
+        guard let activeID = store.activeContextID ?? loadedContextID else { return }
+        var session = store.ensureSession(contextID: activeID)
+        let targetPageID = session.currentPage.id
+
+        if activeID == loadedContextID && targetPageID == loadedPageID {
+            textView.replaceFullTextUndoably("")
+        } else {
+            undoManagers[targetPageID]?.removeAllActions()
+        }
+
+        session.currentPage.text = ""
+        session.currentPage.selectedLocation = 0
+        session.currentPage.selectedLength = 0
+        session.updatedAt = Date()
+        store.updateSession(session)
+
+        if activeID == loadedContextID {
+            updateHeader(for: session)
+        }
+        if panel.isVisible && NSApp.isActive {
+            panel.makeFirstResponder(textView)
+        }
+        onStateChanged?()
+    }
+
+    @objc func handleSendButtonClick() {
+        let submit = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+        sendToTerminal(submit: submit)
+    }
+
+    @objc func sendToTerminalPasteOnly() {
+        sendToTerminal(submit: false)
+    }
+
+    @objc func sendToTerminalAndSubmit() {
+        sendToTerminal(submit: true)
+    }
+
+    func sendToTerminal(submit: Bool) {
+        saveCurrentSessionUIState()
+        let selected = textView.selectedRange()
+        let payload: String
+        if selected.length > 0 {
+            payload = (textView.string as NSString).substring(with: selected)
+        } else {
+            payload = textView.string
+        }
+        guard !payload.isEmpty else {
+            showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
+            return
+        }
+        let targetID = loadedContextID ?? store.activeContextID
+        let handle = targetID.flatMap { store.session(for: $0)?.terminalHandle }
+        onSendToTerminalRequested?(targetID, handle, payload, submit)
+    }
+
+    func notifyTerminalSendCompleted(_ result: TerminalSendResult) {
+        switch result {
+        case .sent:
+            showStatusToast(L10n.tr(ja: "送信しました", en: "Sent"))
+        case .copiedToClipboardFallback:
+            showStatusToast(L10n.tr(ja: "クリップボードへ", en: "Copied"))
+        case .failed(let msg):
+            showStatusToast(msg)
+        }
+    }
+
+    @objc func toggleCollapse() {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        session.isCollapsed.toggle()
+        store.updateSession(session)
+        applyCollapseState(for: &session, animated: true)
+        store.updateSession(session)
+        onStateChanged?()
+    }
+
+    @objc func toggleChecklistLine() {
+        guard !textView.hasMarkedText() else { return }
+        let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
+        textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
+    }
+
+    @objc func addSubPage() {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        guard session.addPage() else {
+            showStatusToast(L10n.tr(ja: "最大\(MemoSession.maxPages)ページ", en: "Max \(MemoSession.maxPages) pages"))
+            return
+        }
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: true)
+        if panel.isVisible && NSApp.isActive {
+            panel.makeFirstResponder(textView)
+        }
+        onStateChanged?()
+    }
+
+    @objc func selectPreviousSubPage() {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        guard session.pages.count > 1 else { return }
+        let nextIdx = (session.activePageIndex - 1 + session.pages.count) % session.pages.count
+        session.activePageIndex = nextIdx
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
+        onStateChanged?()
+    }
+
+    @objc func selectNextSubPage() {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        guard session.pages.count > 1 else { return }
+        let nextIdx = (session.activePageIndex + 1) % session.pages.count
+        session.activePageIndex = nextIdx
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
+        onStateChanged?()
+    }
+
+    @objc func removeCurrentSubPage() {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        guard let removedID = session.removeCurrentPage() else {
+            clearMemo()
+            return
+        }
+        undoManagers.removeValue(forKey: removedID)
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
+        onStateChanged?()
+    }
+
+    @objc private func handlePagePillClick(_ sender: NSButton) {
+        guard let activeID = loadedContextID ?? store.activeContextID else { return }
+        let targetIdx = sender.tag
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: activeID)
+        guard targetIdx >= 0 && targetIdx < session.pages.count else { return }
+        session.activePageIndex = targetIdx
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
+        if panel.isVisible && NSApp.isActive {
+            panel.makeFirstResponder(textView)
+        }
+        onStateChanged?()
+    }
+
+    @objc func exportSaveAs() {
+        saveCurrentSessionUIState()
+        let activeID = loadedContextID ?? store.activeContextID ?? "global"
+        let session = store.ensureSession(contextID: activeID)
+
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.plainText]
+        savePanel.nameFieldStringValue = defaultExportFilename(for: session)
+        savePanel.canCreateDirectories = true
+
+        activateCurrentApp()
+        savePanel.begin { [weak self] response in
+            guard response == .OK, let url = savePanel.url else { return }
+            _ = self?.exportSessionToPath(contextID: activeID, explicitPath: url.path)
+        }
+    }
+
+    @objc func quickExportCurrent() {
+        _ = exportSessionToPath()
+    }
+
+    @objc func decreaseOpacity() {
+        applyOpacity(AppPreferences.shared.opacity - 0.08)
+    }
+
+    @objc func increaseOpacity() {
+        applyOpacity(AppPreferences.shared.opacity + 0.08)
+    }
+
+    @objc func resetOpacity() {
+        applyOpacity(1.0)
+    }
+
+    @objc func increaseFontSize() {
+        fontSize = min(28.0, fontSize + 1.5)
+        applyEditorBaseFormatting()
+    }
+
+    @objc func decreaseFontSize() {
+        fontSize = max(10.0, fontSize - 1.5)
+        applyEditorBaseFormatting()
+    }
+
+    @objc func resetFontSize() {
+        fontSize = 14.0
+        applyEditorBaseFormatting()
+    }
+
+    // MARK: - Internal UI Synchronization
+
+    private func saveCurrentSessionUIState() {
+        guard let currentID = loadedContextID else { return }
+        var session = store.ensureSession(contextID: currentID)
+        if let loadedPageID,
+           let idx = session.pages.firstIndex(where: { $0.id == loadedPageID })
+        {
+            session.pages[idx].text = textView.string
+            let sel = textView.selectedRange()
+            session.pages[idx].selectedLocation = sel.location
+            session.pages[idx].selectedLength = sel.length
+            let origin = scrollView.contentView.bounds.origin
+            session.pages[idx].scrollX = origin.x
+            session.pages[idx].scrollY = origin.y
+        }
+        if panel.isVisible {
+            let f = panel.frame
+            if session.isCollapsed {
+                let preservedHeight = session.expandedHeight ?? 320
+                let expandedY = f.maxY - preservedHeight
+                session.frame = SessionRect(x: f.origin.x, y: expandedY, width: f.size.width, height: preservedHeight)
+            } else {
+                session.frame = SessionRect(x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height)
+                session.expandedHeight = f.size.height
+            }
+        }
+        store.updateSession(session)
+    }
+
+    private func loadSessionIntoUI(
+        _ sessionInput: MemoSession,
+        terminalWindowFrame: NSRect?,
+        moveCursorToEnd: Bool
+    ) {
+        var session = sessionInput
+        isApplyingProgrammaticState = true
+        defer { isApplyingProgrammaticState = false }
+
+        loadedContextID = session.contextID
+        loadedPageID = session.currentPage.id
+        textView.string = session.currentPage.text
+        applyEditorBaseFormatting()
+
+        let baseFrame: NSRect
+        if let saved = session.frame {
+            baseFrame = clampedFrame(
+                NSRect(x: saved.x, y: saved.y, width: saved.width, height: saved.height),
+                allowCollapsedHeight: session.isCollapsed
+            )
+        } else {
+            let defaultSz = NSSize(width: 440, height: 320)
+            let computed = initialFrame(relativeTo: terminalWindowFrame, size: defaultSz)
+            session.frame = SessionRect(
+                x: computed.origin.x,
+                y: computed.origin.y,
+                width: computed.size.width,
+                height: computed.size.height
+            )
+            session.expandedHeight = computed.size.height
+            store.updateSession(session)
+            baseFrame = computed
+        }
+
+        if session.isCollapsed {
+            panel.minSize = Self.collapsedMinSize
+            let collapsedOriginY = baseFrame.maxY - Self.headerHeight
+            let collapsedRect = NSRect(
+                x: baseFrame.origin.x,
+                y: collapsedOriginY,
+                width: baseFrame.width,
+                height: Self.headerHeight
+            )
+            panel.setFrame(collapsedRect, display: true)
+            separator.isHidden = true
+            scrollView.isHidden = true
+        } else {
+            panel.minSize = Self.expandedMinSize
+            separator.isHidden = false
+            scrollView.isHidden = false
+            panel.setFrame(baseFrame, display: true)
+        }
+
+        panel.level = session.isPinnedOnTop ? .floating : .normal
+        updateHeader(for: session)
+        updatePinAppearance(isPinned: session.isPinnedOnTop)
+        updateColorAppearance(session.colorTag)
+        updateCollapseAppearance(isCollapsed: session.isCollapsed)
+        rebuildPagePills(for: session)
+
+        let len = (textView.string as NSString).length
+        if moveCursorToEnd {
+            let range = NSRange(location: len, length: 0)
+            textView.setSelectedRange(range)
+            textView.scrollRangeToVisible(range)
+        } else {
+            let page = session.currentPage
+            let loc = min(max(0, page.selectedLocation), len)
+            let selLen = min(max(0, page.selectedLength), len - loc)
+            textView.setSelectedRange(NSRange(location: loc, length: selLen))
+            scrollView.contentView.scroll(to: NSPoint(x: page.scrollX, y: page.scrollY))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
+    private func applyCollapseState(for session: inout MemoSession, animated: Bool) {
+        isApplyingProgrammaticState = true
+        defer { isApplyingProgrammaticState = false }
+
+        let currentFrame = panel.frame
+        if session.isCollapsed {
+            session.expandedHeight = max(Self.expandedMinSize.height, currentFrame.height)
+            panel.minSize = Self.collapsedMinSize
+            separator.isHidden = true
+            scrollView.isHidden = true
+            let collapsedFrame = NSRect(
+                x: currentFrame.origin.x,
+                y: currentFrame.maxY - Self.headerHeight,
+                width: currentFrame.width,
+                height: Self.headerHeight
+            )
+            panel.setFrame(collapsedFrame, display: true, animate: animated)
+        } else {
+            panel.minSize = Self.expandedMinSize
+            let targetHeight = max(Self.expandedMinSize.height, session.expandedHeight ?? 320)
+            let targetOriginY = currentFrame.maxY - targetHeight
+            let expandedFrame = clampedFrame(
+                NSRect(x: currentFrame.origin.x, y: targetOriginY, width: currentFrame.width, height: targetHeight),
+                allowCollapsedHeight: false
+            )
+            panel.setFrame(expandedFrame, display: true, animate: animated)
+            separator.isHidden = false
+            scrollView.isHidden = false
+            session.frame = SessionRect(
+                x: expandedFrame.origin.x,
+                y: expandedFrame.origin.y,
+                width: expandedFrame.size.width,
+                height: expandedFrame.size.height
+            )
+        }
+        updateCollapseAppearance(isCollapsed: session.isCollapsed)
+    }
+
+    private func presentPanel(focus: Bool, moveCursorToEnd: Bool) {
+        if focus {
+            NSApp.unhide(nil)
+            activateCurrentApp()
+            panel.makeKeyAndOrderFront(nil)
+            if !scrollView.isHidden {
+                panel.makeFirstResponder(textView)
+                if moveCursorToEnd {
+                    let end = (textView.string as NSString).length
+                    let range = NSRange(location: end, length: 0)
+                    textView.setSelectedRange(range)
+                    textView.scrollRangeToVisible(range)
+                }
+            }
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func applyIncomingTextToLoadedSession(_ incoming: String, replace: Bool) {
+        guard let activeID = store.activeContextID else { return }
+        var session = store.ensureSession(contextID: activeID)
+        var buf = MemoBuffer(text: textView.string, isPinned: session.isPinnedOnTop)
+        buf.applyText(incoming, replace: replace)
+        session.currentPage.text = buf.text
+        session.updatedAt = Date()
+        store.updateSession(session)
+
+        isApplyingProgrammaticState = true
+        textView.replaceFullTextUndoably(buf.text)
+        isApplyingProgrammaticState = false
+        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        updateHeader(for: session)
+    }
+
+    private func updateHeader(for session: MemoSession) {
+        if session.label.isEmpty || session.label == "Quick Memo" {
+            titleLabel.stringValue = "Quick Memo"
+        } else {
+            titleLabel.stringValue = "Memo · \(session.label)"
+        }
+        titleLabel.toolTip = L10n.tr(ja: "タブ識別: \(session.contextID)", en: "Tab ID: \(session.contextID)")
+        if statusToastWorkItem == nil {
+            countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
+            countLabel.textColor = .tertiaryLabelColor
+        }
+    }
+
+    private func rebuildPagePills(for session: MemoSession) {
+        pagesStack.arrangedSubviews.forEach { view in
+            pagesStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        if session.pages.count > 1 {
+            for idx in session.pages.indices {
+                let btn = NSButton(title: "\(idx + 1)", target: self, action: #selector(handlePagePillClick(_:)))
+                btn.tag = idx
+                btn.isBordered = false
+                btn.wantsLayer = true
+                btn.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: idx == session.activePageIndex ? .bold : .regular)
+                btn.layer?.cornerRadius = 4
+                if idx == session.activePageIndex {
+                    btn.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
+                    btn.contentTintColor = .controlAccentColor
+                } else {
+                    btn.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.14).cgColor
+                    btn.contentTintColor = .secondaryLabelColor
+                }
+                btn.toolTip = L10n.tr(ja: "ページ \(idx + 1) (⌘⇧[ / ⌘⇧])", en: "Page \(idx + 1) (⌘⇧[ / ⌘⇧])")
+                btn.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    btn.widthAnchor.constraint(equalToConstant: 18),
+                    btn.heightAnchor.constraint(equalToConstant: 18),
+                ])
+                pagesStack.addArrangedSubview(btn)
+            }
+        }
+
+        if session.pages.count < MemoSession.maxPages {
+            let addBtn = NSButton()
+            addBtn.bezelStyle = .accessoryBarAction
+            addBtn.isBordered = false
+            addBtn.imagePosition = .imageOnly
+            addBtn.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add sub-page")
+            addBtn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            addBtn.contentTintColor = .tertiaryLabelColor
+            addBtn.toolTip = L10n.tr(ja: "このタブにサブページを追加 (⌘T)", en: "Add Sub-Page (⌘T)")
+            addBtn.target = self
+            addBtn.action = #selector(addSubPage)
+            addBtn.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                addBtn.widthAnchor.constraint(equalToConstant: 18),
+                addBtn.heightAnchor.constraint(equalToConstant: 18),
+            ])
+            pagesStack.addArrangedSubview(addBtn)
+        }
+    }
+
+    private func updatePinAppearance(isPinned: Bool) {
+        if isPinned {
+            pinButton.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+            pinButton.contentTintColor = .controlAccentColor
+        } else {
+            pinButton.image = NSImage(systemSymbolName: "pin", accessibilityDescription: "Unpinned")
+            pinButton.contentTintColor = .secondaryLabelColor
+        }
+    }
+
+    private func updateCollapseAppearance(isCollapsed: Bool) {
+        collapseButton.image = NSImage(
+            systemSymbolName: isCollapsed ? "chevron.down" : "chevron.up",
+            accessibilityDescription: isCollapsed ? "Expand" : "Collapse"
+        )
+        collapseButton.contentTintColor = isCollapsed ? .controlAccentColor : .secondaryLabelColor
+    }
+
+    private func updateColorAppearance(_ colorTag: MemoColorTag) {
+        if let nsColor = nsColor(for: colorTag) {
+            accentStrip.layer?.backgroundColor = nsColor.cgColor
+            accentStrip.isHidden = false
+            colorButton.layer?.backgroundColor = nsColor.cgColor
+            colorButton.layer?.borderWidth = 0
+        } else {
+            accentStrip.isHidden = true
+            colorButton.layer?.backgroundColor = NSColor.clear.cgColor
+            colorButton.layer?.borderWidth = 1.2
+            colorButton.layer?.borderColor = NSColor.tertiaryLabelColor.cgColor
+        }
+    }
+
+    private func nsColor(for tag: MemoColorTag) -> NSColor? {
+        switch tag {
+        case .none: return nil
+        case .blue: return .systemBlue
+        case .green: return .systemGreen
+        case .amber: return .systemOrange
+        case .red: return .systemRed
+        case .purple: return .systemPurple
+        }
+    }
+
+    private func showCopyFeedback() {
+        copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+        copyButton.contentTintColor = .systemGreen
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
+            self?.copyButton.contentTintColor = .secondaryLabelColor
+        }
+        showStatusToast(L10n.tr(ja: "コピー済", en: "Copied"))
+    }
+
+    private func showStatusToast(_ message: String) {
+        statusToastWorkItem?.cancel()
+        countLabel.stringValue = message
+        countLabel.textColor = .systemGreen
+
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.statusToastWorkItem = nil
+            if let activeID = self.loadedContextID ?? self.store.activeContextID,
+               let session = self.store.session(for: activeID)
+            {
+                self.countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
+            } else {
+                self.countLabel.stringValue = L10n.charCount(self.textView.string.count)
+            }
+            self.countLabel.textColor = .tertiaryLabelColor
+        }
+        statusToastWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
+    }
+
+    private func defaultExportFilename(for session: MemoSession) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let ts = formatter.string(from: Date())
+        let base = EditorTextHelpers.sanitizeExportFilename(session.label)
+        return "\(base)-\(ts).md"
+    }
+
+    private func initialFrame(relativeTo terminalFrame: NSRect?, size: NSSize) -> NSRect {
+        let targetScreen: NSScreen?
+        if let tf = terminalFrame {
+            let center = NSPoint(x: tf.midX, y: tf.midY)
+            targetScreen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                ?? NSScreen.screens.first(where: { $0.frame.intersects(tf) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        } else {
+            targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        }
+
+        guard let screen = targetScreen else {
+            return NSRect(x: 200, y: 200, width: size.width, height: size.height)
+        }
+        let visible = screen.visibleFrame
+        let w = min(size.width, max(Self.expandedMinSize.width, visible.width - 32))
+        let h = min(size.height, max(Self.expandedMinSize.height, visible.height - 32))
+
+        var x = visible.maxX - w - 24
+        var y = visible.maxY - h - 48
+
+        if let tf = terminalFrame {
+            if tf.maxX + 12 + w <= visible.maxX {
+                x = tf.maxX + 12
+                y = min(tf.maxY - h, visible.maxY - h - 12)
+            } else if tf.minX - 12 - w >= visible.minX {
+                x = tf.minX - 12 - w
+                y = min(tf.maxY - h, visible.maxY - h - 12)
+            } else {
+                x = tf.maxX - w - 20
+                y = tf.maxY - h - 54
+            }
+        }
+
+        return clampedFrame(NSRect(x: x, y: y, width: w, height: h), on: screen, allowCollapsedHeight: false)
+    }
+
+    private func clampedFrame(
+        _ rect: NSRect,
+        on preferredScreen: NSScreen? = nil,
+        allowCollapsedHeight: Bool
+    ) -> NSRect {
+        let screen = preferredScreen
+            ?? NSScreen.screens.first(where: { $0.visibleFrame.intersects(rect) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return rect }
+
+        let minH = allowCollapsedHeight ? Self.headerHeight : Self.expandedMinSize.height
+        let w = min(max(rect.width, Self.expandedMinSize.width), visible.width)
+        let h = min(max(rect.height, minH), visible.height)
+        let x = min(max(rect.origin.x, visible.minX), visible.maxX - w)
+        let y = min(max(rect.origin.y, visible.minY), visible.maxY - h)
+        return NSRect(x: x, y: y, width: w, height: h)
+    }
+
+    private func undoManagerForPage(_ pageID: UUID) -> UndoManager {
+        if let existing = undoManagers[pageID] {
+            return existing
+        }
+        let created = UndoManager()
+        undoManagers[pageID] = created
+        return created
+    }
+
+    private func handleEditorDidChange() {
+        if let activeID = loadedContextID ?? store.activeContextID {
+            var session = store.ensureSession(contextID: activeID)
+            if let loadedPageID,
+               let idx = session.pages.firstIndex(where: { $0.id == loadedPageID })
+            {
+                session.pages[idx].text = textView.string
+            } else {
+                session.currentPage.text = textView.string
+            }
+            session.updatedAt = Date()
+            store.updateSession(session)
+            if statusToastWorkItem == nil {
+                countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
+            }
+        }
+        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        textView.needsDisplay = true
+        onStateChanged?()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        closeCurrentSession()
+        return false
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !isApplyingProgrammaticState, panel.isVisible, let activeID = loadedContextID else { return }
+        let f = panel.frame
+        var session = store.ensureSession(contextID: activeID)
+        if session.isCollapsed {
+            let preservedHeight = session.expandedHeight ?? 320
+            session.frame = SessionRect(
+                x: f.origin.x,
+                y: f.maxY - preservedHeight,
+                width: f.size.width,
+                height: preservedHeight
+            )
+        } else {
+            session.frame = SessionRect(x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height)
+        }
+        store.updateSession(session)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard !isApplyingProgrammaticState, panel.isVisible, let activeID = loadedContextID else { return }
+        let f = panel.frame
+        var session = store.ensureSession(contextID: activeID)
+        if !session.isCollapsed {
+            session.frame = SessionRect(x: f.origin.x, y: f.origin.y, width: f.size.width, height: f.size.height)
+            session.expandedHeight = f.size.height
+            store.updateSession(session)
+        }
+    }
+
+    // MARK: - NSTextViewDelegate
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        if let loadedPageID {
+            return undoManagerForPage(loadedPageID)
+        }
+        if let activeID = store.activeContextID, let s = store.session(for: activeID) {
+            return undoManagerForPage(s.currentPage.id)
+        }
+        return nil
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard !isApplyingProgrammaticState else { return }
+        handleEditorDidChange()
+    }
+}
