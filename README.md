@@ -1,61 +1,122 @@
+<div align="center">
+
 # QuickMemo
-
-[English](README.md) | [日本語](README.ja.md)
-
-[![CI](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml/badge.svg)](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Universal)-blue)](#requirements)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **A native macOS floating scratchpad built for AI CLI workflows (`!memo` / `!m`) — sticky per terminal tab and window.**
 
-When running multiple AI CLI sessions (Claude Code, Codex CLI, Gemini CLI, etc.) across terminal tabs, QuickMemo gives each tab its own floating temporary memo window. Switch tabs and your memo switches automatically; switch to a browser and it hides out of your way; draft a prompt and send it straight back into your AI CLI with `⌘↩`.
+[English](README.md) · [日本語](README.ja.md)
+
+[![CI](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml/badge.svg)](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Universal)-0A84FF?style=flat)](https://github.com/HR0101/QuickMemo/releases)
+[![Swift 6](https://img.shields.io/badge/Swift-6%20%C2%B7%20Zero%20Deps-F05138?style=flat)](#installation)
+[![License: MIT](https://img.shields.io/badge/License-MIT-34C759?style=flat)](LICENSE)
+
+[Demo](#-see-it-in-action) · [Auto-Tracking](#-per-tab--window-auto-tracking) · [Send to Terminal](#-draft--send-straight-to-your-ai-cli) · [Features](#-lightweight-yet-expressive) · [Install](#-installation) · [CLI & Shortcuts](#-cli-reference--shortcuts)
+
+<br />
+
+<img src="docs/images/hero-workspace.png" alt="QuickMemo floating beside Ghostty running Claude Code on macOS" width="92%" />
+
+<sub><em>Type <code>!m --color blue</code> inside Claude Code, Codex CLI, or Gemini CLI — your terminal prompt returns immediately while a per-tab floating scratchpad opens alongside it.</em></sub>
+
+</div>
 
 ---
 
 ## Why QuickMemo?
 
-- **Non-blocking `!` launch**: Running `!memo` or `!m` inside Claude Code / Codex CLI / Gemini CLI spawns or signals the background app and returns your prompt immediately.
-- **Per-Tab & Per-Window Isolation**:
-  - Automatically follows active tabs in **Ghostty** and **Orca** (plus `Terminal.app`, `iTerm2`, and `WezTerm`).
-  - Switching tabs hides the previous tab's memo and brings up the destination tab's memo without stealing keyboard focus.
-  - Switching away to another regular app (browser, editor, etc.) hides the memo; returning to your terminal restores it at each tab's saved position and size.
-- **Send Drafts Directly to Your AI CLI (`⌘↩` / `⇧⌘↩`)**:
-  - Draft multi-line prompts beside your terminal, then press `⌘↩` to paste into the originating tab's input box (or `⇧⌘↩` to paste and submit). If text is selected, only the selection is sent.
-- **Global Hotkey (`⌃⌥M`)**:
-  - Jump between your terminal and the active tab's memo without typing `!memo` (configurable from the menu bar: `⌃⌥M`, `⌥Space`, `⌃Space`, `⌘⇧M`, or disabled).
-- **Lightweight Yet Expressive**:
-  - Up to 5 sub-pages per terminal tab (`⌘T`, `⌘⇧[`, `⌘⇧]`, `⌘⇧W`) with independent undo histories.
-  - Per-tab color tags (`⌘1`–`⌘6`), window opacity (`⌘[` / `⌘]`), and mini-bar collapse (`⌘M`).
-  - Plain-text Markdown highlighting, clickable `- [ ]` / `- [x]` checklists (`⌘L`), auto-list continuation on `Return`, and `Tab` / `⇧Tab` indentation.
-  - Ephemeral by default (kept in RAM; discarded on Quit `⌘Q` / `!m -q`), with Markdown export (`⌘S`, `⌘⇧S`, `!m --export`).
-- **Bilingual Native UI**: Automatically adapts to macOS **English** and **Japanese** system languages (`QUICK_MEMO_LANG=en|ja` overrides if desired).
+When running multiple AI CLI sessions (**Claude Code**, **Codex CLI**, **Gemini CLI**) across terminal tabs or worktrees, keeping track of refactoring checklists, intermediate snippets, and multi-line prompt drafts gets messy fast.
+
+QuickMemo gives **each terminal tab its own temporary floating window** that stays out of your way:
+
+- **Non-blocking `!` launch**: Running `!memo` or `!m` signals the background app over a local Unix socket and returns your AI CLI prompt immediately.
+- **Per-tab isolation**: Switching tabs hides the previous tab's memo and restores the target tab's memo at its saved position and size—without stealing keyboard focus.
+- **Zero-clutter auto-hide**: Switching to a browser, IDE, or any non-terminal app hides your memos automatically; returning to the terminal brings them right back.
+- **Direct prompt delivery**: Draft multi-line prompts beside your terminal and press `⌘↩` to paste straight into the originating tab (or `⇧⌘↩` to paste & submit).
+- **Zero Accessibility permissions**: Powered by Carbon `RegisterEventHotKey` (`⌃⌥M`), Ghostty AppleScript, Orca CLI, and `CGWindowListCopyWindowInfo`.
 
 ---
 
-## Supported Terminals
+## 🎬 See It in Action
+
+<div align="center">
+  <img src="docs/images/demo-workflow.gif" alt="QuickMemo workflow animation: !m launch, clickable checklist, tab switch auto-tracking, Cmd+Return paste, and mini-bar collapse" width="88%" />
+</div>
+
+1. Launch with `!m --color blue` directly inside any AI CLI without blocking the session.
+2. Check off tasks by clicking `[ ]` ↔ `[x]` or pressing `⌘L`.
+3. Switch terminal tabs — each tab restores its own memo, color tag, and window geometry automatically.
+4. Draft a prompt and press `⌘↩` (`⇧⌘↩` to submit) to send it straight back into your AI CLI input box.
+5. Collapse with `⌘M` to a sleek 36px mini-bar whenever you want maximum terminal space.
+
+---
+
+## 🧭 Per-Tab & Window Auto-Tracking
+
+<div align="center">
+  <img src="docs/images/per-tab-tracking.png" alt="Per-tab and per-app auto-tracking across Ghostty, Orca, and Chrome" width="96%" />
+</div>
+
+### Supported Terminals
 
 | Terminal | Tab / Window Auto-Tracking | Send to Terminal (`⌘↩` / `⇧⌘↩`) | Per-Tab Frame & Notes |
 | --- | --- | --- | --- |
 | **Ghostty** | Yes (AppleScript tab ID) | Yes (`input text` / `send key`) | Yes |
-| **Orca** | Yes (`ORCA_PANE_KEY` + layout CLI) | Yes (`orca terminal send`) | Yes |
+| **Orca** | Yes (`ORCA_PANE_KEY` + `orca` CLI) | Yes (`orca terminal send`) | Yes |
 | **iTerm2** | Yes (AppleScript session ID) | Yes (`write text`) | Yes |
 | **Terminal.app** | Yes (AppleScript TTY) | Clipboard fallback + focus | Yes |
 | **WezTerm / others** | Env / TTY fallback (`WEZTERM_PANE`, `tty`) | Clipboard fallback + focus | Yes |
 
 ---
 
-## Requirements
+## ⚡ Draft & Send Straight to Your AI CLI
+
+<div align="center">
+  <img src="docs/images/send-to-terminal.png" alt="Selecting a drafted prompt in QuickMemo and pasting directly into Ghostty Claude Code with Cmd+Return" width="96%" />
+</div>
+
+- **Selection-aware**: Highlight specific lines to send only the selection, or leave unselected to send the entire page.
+- **Multi-line safe**: Uses Ghostty's `input text`, Orca's bracketed-paste `orca terminal send`, or iTerm2's `write text` so multi-line prompts land cleanly without prematurely submitting.
+- **Two send modes**:
+  - `⌘↩` — Paste draft into the originating terminal's input box (ideal for reviewing or adding `@file` context before running).
+  - `⇧⌘↩` — Paste and press Enter immediately.
+
+---
+
+## ✨ Lightweight Yet Expressive
+
+<div align="center">
+  <img src="docs/images/features-showcase.png" alt="QuickMemo features: 6 color tags, up to 5 sub-pages, Markdown highlighting, clickable checklists, mini-bar collapse, and window opacity" width="96%" />
+</div>
+
+- **6 Per-Tab Color Tags (`⌘1`–`⌘6` / `--color`)**: Visually separate tabs with Default, Blue, Green, Amber, Red, or Purple top accent strips.
+- **Up to 5 Sub-Pages per Tab (`⌘T`, `⌘⇧[`, `⌘⇧]`, `⌘⇧W`)**: Keep investigation notes on Page 1 and prompt drafts on Page 2—each with its own independent Undo stack.
+- **Plain-Text Markdown & Clickable Checklists**: Highlights `# Headings`, `**bold**`, `` `inline code` ``, `> quotes`, and ` ```fenced blocks``` `. Click `- [ ]` / `- [x]` directly or press `⌘L`, auto-continue lists on `Return`, and indent with `Tab` / `⇧Tab` without interfering with Japanese/CJK IME composition.
+- **Mini-Bar Collapse (`⌘M`) & Opacity (`⌘[` / `⌘]`)**: Shrink down to a 36px floating bar or dial opacity between `45%` and `100%` to read terminal output underneath.
+- **Ephemeral by Design + Markdown Export**: Notes stay strictly in RAM and vanish on Quit (`⌘Q` / `!m -q`), or save cleanly anytime with `⌘S`, `⌘⇧S`, or `!m --export`.
+
+---
+
+## 🌗 Native macOS Light & Dark · English & Japanese
+
+<div align="center">
+  <img src="docs/images/bilingual-light-dark.png" alt="QuickMemo Light Mode in Japanese and Dark Mode in English with native macOS menu bar dropdown" width="96%" />
+</div>
+
+QuickMemo runs as a lightweight `LSUIElement` menu bar accessory (`note.text`) with frosted AppKit vibrancy (`NSVisualEffectView`), automatically matching macOS Light/Dark appearance and English/Japanese system languages (override anytime via `QUICK_MEMO_LANG=en|ja`).
+
+---
+
+## 📦 Installation
+
+### Requirements
 
 - **macOS 13.0+** (Universal Binary: Apple Silicon `arm64` + Intel `x86_64`)
 - Building from source requires Xcode Command Line Tools (`xcode-select --install`)
 
----
-
-## Installation
-
 ### Option 1: Build from Source (Recommended)
 
-Zero external dependencies — builds natively with `swiftc` in seconds:
+Zero external dependencies — compiles natively with `swiftc` in seconds:
 
 ```bash
 git clone https://github.com/HR0101/QuickMemo.git
@@ -80,7 +141,7 @@ cd QuickMemo-v0.3.0-macos-universal
 > xattr -cr ~/Applications/QuickMemo.app
 > ```
 
-Make sure `~/.local/bin` is in your `PATH` (in `~/.zshrc`):
+Ensure `~/.local/bin` is in your `PATH` (in `~/.zshrc`):
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
@@ -88,11 +149,11 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## Usage
+## ⌨️ CLI Reference & Shortcuts
 
 ### Inside AI CLIs (Claude Code / Codex CLI / Gemini CLI) or Shell
 
-```text
+```bash
 !memo                              # Open & focus memo for the current terminal tab
 !m                                 # Shorthand alias
 !memo check API error handling     # Append text and open current tab's memo
@@ -111,41 +172,62 @@ export PATH="$HOME/.local/bin:$PATH"
 !git diff --stat | m -             # Append piped stdin to current tab's memo
 ```
 
+<details>
+<summary><strong>All CLI Flags & Options</strong></summary>
+
+| Option | Description |
+| --- | --- |
+| `-r, --replace` | Replace current page instead of appending text |
+| `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab |
+| `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
+| `--export [path]` | Export current tab's memo to a Markdown file |
+| `-c, --clear` | Clear current tab's memo (combine with `-a/--all` or `-o/--open`) |
+| `-t, --toggle` | Toggle current tab's memo window visibility |
+| `-H, --hide` | Hide current tab's memo window (keep contents in RAM) |
+| `-p, --print` | Print current tab's memo to stdout |
+| `-y, --copy` | Copy current tab's memo to clipboard |
+| `-l, --list` | List all tabs holding active memos |
+| `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
+| `--no-focus` | Open or update memo without stealing focus from terminal |
+| `-, --stdin` | Read text from stdin and append to current tab's memo |
+| `-q, --quit` | Quit QuickMemo background app and discard all temporary memos |
+
+</details>
+
 ### Keyboard Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal |
-| `⌘↩` | Paste selection (or full page) into originating terminal |
-| `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
-| `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
-| `Tab` / `⇧Tab` | Indent / unindent lines |
-| `⌘T` | Add sub-page (up to 5 per tab) |
-| `⌘⇧[` / `⌘⇧]` | Switch to previous / next sub-page |
-| `⌘⇧W` | Close current sub-page |
-| `⌘1`–`⌘6` | Set color tag (Default, Blue, Green, Amber, Red, Purple) |
-| `⌘M` | Collapse to mini-bar / expand |
-| `⌘[` / `⌘]` | Decrease / increase window opacity |
-| `⌘P` | Toggle always-on-top floating mode |
-| `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
-| `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
-| `⌘F` / `⌘G` | Find / Find next |
-| `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
-| `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
-| `⌘Q` | Quit QuickMemo (discard all temporary memos) |
+| Category | Shortcut | Action |
+| --- | --- | --- |
+| **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(configurable in menu bar)* |
+| | `⌘↩` | Paste selection (or full page) into originating terminal |
+| | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
+| | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
+| **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
+| | `Tab` / `⇧Tab` | Indent / unindent lines |
+| | `⌘F` / `⌘G` | Find / Find next |
+| | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
+| **Sub-Pages & Tags** | `⌘T` / `⌘⇧W` | Add sub-page (up to 5 per tab) / Close current sub-page |
+| | `⌘⇧[` / `⌘⇧]` | Switch to previous / next sub-page |
+| | `⌘1`–`⌘6` | Set color tag (Default, Blue, Green, Amber, Red, Purple) |
+| **Window & Export** | `⌘M` | Collapse to mini-bar / expand |
+| | `⌘[` / `⌘]` | Decrease / increase window opacity (`45%`–`100%`) |
+| | `⌘P` | Toggle always-on-top floating mode |
+| | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
+| | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
+| | `⌘Q` | Quit QuickMemo (discard all temporary memos) |
 
 ---
 
-## Permissions & Troubleshooting
+## 🔒 Permissions & Troubleshooting
 
 - **Ghostty Tab Tracking / Send Automation Prompt**:
   The first time QuickMemo queries Ghostty or sends text to it, macOS prompts: *"QuickMemo" wants access to control "Ghostty"*. Click **Allow**. If accidentally denied, enable it under **System Settings → Privacy & Security → Automation → QuickMemo**.
 - **Accessibility / Input Monitoring**:
-  Not required! Global hotkeys use Carbon `RegisterEventHotKey`, and tab tracking uses official Ghostty AppleScript / Orca CLI / `CGWindowListCopyWindowInfo`.
+  **Not required.** Global hotkeys use Carbon `RegisterEventHotKey` (`⌃⌥M`, `⌥Space`, `⌃Space`, `⌘⇧M`, or Disabled), IPC runs over a local `0600` Unix domain socket (`/tmp/quick-memo-$UID/ipc.sock`), and tab detection uses official Ghostty AppleScript / Orca CLI / `CGWindowListCopyWindowInfo`.
 
 ---
 
-## Contributing & License
+## 🤝 Contributing & License
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).  
 Licensed under the [MIT License](LICENSE).
