@@ -11,7 +11,7 @@
 [![Swift 6](https://img.shields.io/badge/Swift-6%20%C2%B7%20%E5%A4%96%E9%83%A8%E4%BE%9D%E5%AD%98%E3%82%BC%E3%83%AD-F05138?style=flat)](#インストール)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34C759?style=flat)](LICENSE)
 
-[動作デモ](#-動作デモ) · [タブ自動追従](#-ターミナルのタブウインドウに自動追従) · [プロンプト送信](#-下書きしたプロンプトを-ai-cli-へ直接送信) · [機能紹介](#-シンプルなのに頼れるネイティブ機能) · [インストール](#-インストール) · [コマンド・ショートカット](#-使い方とショートカット)
+[動作デモ](#動作デモ) · [タブ自動追従](#ターミナルのタブウインドウに自動追従) · [プロンプト送信](#下書きしたプロンプトを-ai-cli-へ直接送信) · [機能紹介](#シンプルなのに頼れるネイティブ機能) · [インストール](#インストール) · [コマンド・ショートカット](#使い方とショートカット)
 
 <br />
 
@@ -37,7 +37,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## 🎬 動作デモ
+## 動作デモ
 
 <div align="center">
   <img src="docs/images/demo-workflow-ja.gif" alt="QuickMemo 動作デモ: !m 起動、チェックリストクリック、タブ切替による自動追従、Cmd+Return 貼付、ミニバー折りたたみ" width="88%" />
@@ -51,7 +51,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## 🧭 ターミナルのタブ・ウインドウに自動追従
+## ターミナルのタブ・ウインドウに自動追従
 
 <div align="center">
   <img src="docs/images/per-tab-tracking-ja.png" alt="Ghostty、Orca、ブラウザ間でのタブ・アプリ自動追従" width="96%" />
@@ -69,7 +69,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## ⚡ 下書きしたプロンプトを AI CLI へ直接送信
+## 下書きしたプロンプトを AI CLI へ直接送信
 
 <div align="center">
   <img src="docs/images/send-to-terminal-ja.png" alt="QuickMemo で選択したプロンプト下書きを Ghostty の Claude Code へ Cmd+Return で直接貼り付け" width="96%" />
@@ -83,7 +83,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## ✨ シンプルなのに頼れるネイティブ機能
+## シンプルなのに頼れるネイティブ機能
 
 <div align="center">
   <img src="docs/images/features-showcase-ja.png" alt="QuickMemo の機能一覧: 6色のカラーラベル、最大5つのサブページ、軽量 Markdown とチェックリスト、ミニバー折りたたみと不透明度調整" width="96%" />
@@ -97,7 +97,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## 🌗 macOS ライト・ダーク & 日英ネイティブUI
+## macOS ライト・ダーク & 日英ネイティブUI
 
 <div align="center">
   <img src="docs/images/bilingual-light-dark.png" alt="日本語ライトモードと英語ダークモードの QuickMemo およびメニューバー操作メニュー" width="96%" />
@@ -107,7 +107,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ---
 
-## 📦 インストール
+## インストール
 
 ### 動作環境
 
@@ -146,7 +146,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## ⌨️ 使い方とショートカット
+## 使い方とショートカット
 
 ### AI CLI（Claude Code / Codex CLI / Gemini CLI）やシェル内から
 
@@ -215,7 +215,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## 🔒 権限とトラブルシューティング
+## 権限とトラブルシューティング
 
 - **Ghostty 利用時のオートメーション許可**:
   初めて Ghostty のタブ追従や送信を行う際、「"QuickMemo" が "Ghostty" を制御するためのアクセスを求めています」と表示されますので「許可」を選択してください。誤って拒否した場合は「システム設定 → プライバシーとセキュリティ → オートメーション → QuickMemo」からオンにできます。
@@ -224,7 +224,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## 🤝 コントリビューション・ライセンス
+## コントリビューション・ライセンス
 
 プルリクエストや Issue は歓迎します。開発手順は [CONTRIBUTING.md](CONTRIBUTING.md)、更新履歴は [CHANGELOG.md](CHANGELOG.md) をご覧ください。  
 [MIT License](LICENSE) の下で公開されています。

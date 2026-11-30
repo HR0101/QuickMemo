@@ -11,7 +11,7 @@
 [![Swift 6](https://img.shields.io/badge/Swift-6%20%C2%B7%20Zero%20Deps-F05138?style=flat)](#installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-34C759?style=flat)](LICENSE)
 
-[Demo](#-see-it-in-action) · [Auto-Tracking](#-per-tab--window-auto-tracking) · [Send to Terminal](#-draft--send-straight-to-your-ai-cli) · [Features](#-lightweight-yet-expressive) · [Install](#-installation) · [CLI & Shortcuts](#-cli-reference--shortcuts)
+[Demo](#see-it-in-action) · [Auto-Tracking](#per-tab--window-auto-tracking) · [Send to Terminal](#draft--send-straight-to-your-ai-cli) · [Features](#lightweight-yet-expressive) · [Install](#installation) · [CLI & Shortcuts](#cli-reference--shortcuts)
 
 <br />
 
@@ -37,7 +37,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ---
 
-## 🎬 See It in Action
+## See It in Action
 
 <div align="center">
   <img src="docs/images/demo-workflow.gif" alt="QuickMemo workflow animation: !m launch, clickable checklist, tab switch auto-tracking, Cmd+Return paste, and mini-bar collapse" width="88%" />
@@ -51,7 +51,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ---
 
-## 🧭 Per-Tab & Window Auto-Tracking
+## Per-Tab & Window Auto-Tracking
 
 <div align="center">
   <img src="docs/images/per-tab-tracking.png" alt="Per-tab and per-app auto-tracking across Ghostty, Orca, and Chrome" width="96%" />
@@ -69,7 +69,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ---
 
-## ⚡ Draft & Send Straight to Your AI CLI
+## Draft & Send Straight to Your AI CLI
 
 <div align="center">
   <img src="docs/images/send-to-terminal.png" alt="Selecting a drafted prompt in QuickMemo and pasting directly into Ghostty Claude Code with Cmd+Return" width="96%" />
@@ -83,7 +83,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ---
 
-## ✨ Lightweight Yet Expressive
+## Lightweight Yet Expressive
 
 <div align="center">
   <img src="docs/images/features-showcase.png" alt="QuickMemo features: 6 color tags, up to 5 sub-pages, Markdown highlighting, clickable checklists, mini-bar collapse, and window opacity" width="96%" />
@@ -97,7 +97,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ---
 
-## 🌗 Native macOS Light & Dark · English & Japanese
+## Native macOS Light & Dark · English & Japanese
 
 <div align="center">
   <img src="docs/images/bilingual-light-dark.png" alt="QuickMemo Light Mode in Japanese and Dark Mode in English with native macOS menu bar dropdown" width="96%" />
@@ -107,7 +107,7 @@ QuickMemo runs as a lightweight `LSUIElement` menu bar accessory (`note.text`) w
 
 ---
 
-## 📦 Installation
+## Installation
 
 ### Requirements
 
@@ -149,7 +149,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## ⌨️ CLI Reference & Shortcuts
+## CLI Reference & Shortcuts
 
 ### Inside AI CLIs (Claude Code / Codex CLI / Gemini CLI) or Shell
 
@@ -218,7 +218,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## 🔒 Permissions & Troubleshooting
+## Permissions & Troubleshooting
 
 - **Ghostty Tab Tracking / Send Automation Prompt**:
   The first time QuickMemo queries Ghostty or sends text to it, macOS prompts: *"QuickMemo" wants access to control "Ghostty"*. Click **Allow**. If accidentally denied, enable it under **System Settings → Privacy & Security → Automation → QuickMemo**.
@@ -227,7 +227,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ---
 
-## 🤝 Contributing & License
+## Contributing & License
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).  
 Licensed under the [MIT License](LICENSE).
