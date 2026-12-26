@@ -59,13 +59,20 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 ### Supported Terminals
 
-| Terminal | Tab / Window Auto-Tracking | Send to Terminal (`⌘↩` / `⇧⌘↩`) | Per-Tab Frame & Notes |
-| --- | --- | --- | --- |
-| **Ghostty** | Yes (AppleScript tab ID) | Yes (`input text` / `send key`) | Yes |
-| **Orca** | Yes (`ORCA_PANE_KEY` + `orca` CLI) | Yes (`orca terminal send`) | Yes |
-| **iTerm2** | Yes (AppleScript session ID) | Yes (`write text`) | Yes |
-| **Terminal.app** | Yes (AppleScript TTY) | Clipboard fallback + focus | Yes |
-| **WezTerm / others** | Env / TTY fallback (`WEZTERM_PANE`, `tty`) | Clipboard fallback + focus | Yes |
+| Terminal | How the tab is identified | Follows tab switches | Send to Terminal (`⌘↩` / `⇧⌘↩`) | Permission | Tested on a real app |
+| --- | --- | --- | --- | --- | --- |
+| **Ghostty** | Tab ID looked up by TTY (front tab on versions that do not expose the TTY) | Yes | Direct, to the originating tab | Automation | 1.4.0: lookup and sending |
+| **WezTerm** | Pane ID (`WEZTERM_PANE`) | Yes (`wezterm cli`) | Direct, to the originating pane | None | 20240203: tracking and sending |
+| **Orca** | Tab ID (`ORCA_PANE_KEY`) | Yes (`orca` CLI) | Direct, to the originating terminal | None | Not since the latest changes |
+| **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | Not yet |
+| **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | Not since the latest changes |
+| **Warp** | Tabs cannot be identified; one memo is shared by the whole app | Per app | Copies to clipboard and focuses the app | None | Not yet |
+| **Others** | TTY | No (hidden when you switch apps; run `!m` to show it again) | Copies to clipboard | None | Not yet |
+
+**If the memo's tab is not available, nothing is sent to another tab.** When that tab was closed, the terminal does not respond, or permission is missing, the text is copied to the clipboard and "Copied" is shown instead.
+
+- **Splits**: Ghostty and Orca share one memo per tab, and Ghostty sends to the focused pane of that tab. iTerm2 and WezTerm keep a separate memo per pane.
+- **tmux and older Ghostty versions**: The originating tab cannot be determined from inside tmux, or in Ghostty versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
 
 ---
 
@@ -76,7 +83,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 </div>
 
 - **Selection-aware**: Highlight specific lines to send only the selection, or leave unselected to send the entire page.
-- **Multi-line safe**: Uses Ghostty's `input text`, Orca's bracketed-paste `orca terminal send`, or iTerm2's `write text` so multi-line prompts land cleanly without prematurely submitting.
+- **Multi-line safe**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, or `orca terminal send`. iTerm2 uses `write text` (multi-line behavior not yet tested).
 - **Two send modes**:
   - `⌘↩` — Paste draft into the originating terminal's input box (ideal for reviewing or adding `@file` context before running).
   - `⇧⌘↩` — Paste and press Enter immediately.
@@ -114,7 +121,23 @@ QuickMemo runs as a lightweight `LSUIElement` menu bar accessory (`note.text`) w
 - **macOS 13.0+** (Universal Binary: Apple Silicon `arm64` + Intel `x86_64`)
 - Building from source requires Xcode Command Line Tools (`xcode-select --install`)
 
-### Option 1: Build from Source (Recommended)
+### Option 1: Homebrew (coming soon)
+
+> The cask will be published with the next release. Until then, use option 2 or 3.
+
+```bash
+brew install --cask HR0101/tap/quickmemo   # install
+brew upgrade --cask quickmemo              # upgrade
+brew uninstall --cask quickmemo            # uninstall (add --zap to remove preferences too)
+```
+
+This also installs the `quick-memo`, `memo`, and `m` commands. Before you use it:
+
+- **You must allow it after installing and after every upgrade**: QuickMemo is not signed with a paid Apple Developer ID, so macOS blocks it by default. Once you have checked that you trust the release, run the `xattr` command that Homebrew prints. macOS may also ask for Automation permission again after an upgrade.
+- **Upgrading or uninstalling discards your memos**: Both quit QuickMemo, and memos live only in memory. Run `!m --export` first for anything you need. Exported files are never removed.
+- **If you previously used `install.sh` or `make install`**: The `quick-memo`, `memo`, and `m` links in `~/.local/bin` may take precedence, so remove them first.
+
+### Option 2: Build from Source
 
 Zero external dependencies — compiles natively with `swiftc` in seconds:
 
@@ -126,7 +149,7 @@ make install
 
 This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links `quick-memo`, `memo`, and `m` into `~/.local/bin` (pass `--no-short-alias` to `scripts/install.sh` if you prefer not to link `m`).
 
-### Option 2: Download Release Archive
+### Option 3: Download Release Archive
 
 1. Download `QuickMemo-v0.3.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
@@ -138,7 +161,7 @@ cd QuickMemo-v0.3.0-macos-universal
 
 > **Note on Gatekeeper**: Because the release binary is ad-hoc signed without a paid Apple Developer ID certificate, macOS may quarantine downloaded archives. Either build from source (`make install`) or clear the quarantine attribute if prompted:
 > ```bash
-> xattr -cr ~/Applications/QuickMemo.app
+> xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo
 > ```
 
 Ensure `~/.local/bin` is in your `PATH` (in `~/.zshrc`):
@@ -220,8 +243,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## Permissions & Troubleshooting
 
-- **Ghostty Tab Tracking / Send Automation Prompt**:
-  The first time QuickMemo queries Ghostty or sends text to it, macOS prompts: *"QuickMemo" wants access to control "Ghostty"*. Click **Allow**. If accidentally denied, enable it under **System Settings → Privacy & Security → Automation → QuickMemo**.
+- **Automation Prompt for Ghostty, iTerm2, and Terminal.app**:
+  For example, the first time QuickMemo queries Ghostty or sends text to it, macOS prompts: *"QuickMemo" wants access to control "Ghostty"*. Click **Allow**. If accidentally denied, enable it under **System Settings → Privacy & Security → Automation → QuickMemo**.
 - **Accessibility / Input Monitoring**:
   **Not required.** Global hotkeys use Carbon `RegisterEventHotKey` (`⌃⌥M`, `⌥Space`, `⌃Space`, `⌘⇧M`, or Disabled), IPC runs over a local `0600` Unix domain socket (`/tmp/quick-memo-$UID/ipc.sock`), and tab detection uses official Ghostty AppleScript / Orca CLI / `CGWindowListCopyWindowInfo`.
 

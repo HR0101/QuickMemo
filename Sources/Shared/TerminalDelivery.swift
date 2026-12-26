@@ -1,0 +1,148 @@
+import Foundation
+
+/// メモの送信先．タブを確実に特定できる場合だけ直接送信し，それ以外はクリップボードへコピーする．
+public enum TerminalSendRoute: Sendable, Equatable {
+    case ghostty(tabID: String)
+    case orca(terminalHandle: String)
+    case iterm2(sessionID: String)
+    case wezterm(paneID: Int)
+    case clipboard(activateBundleID: String?)
+}
+
+public enum TerminalSendRouter {
+    /// - Parameter knownBundleID: contextID から分からない場合に使う，メモを開いたターミナルの Bundle ID．
+    public static func route(
+        contextID: String?,
+        terminalHandle: String?,
+        knownBundleID: String?
+    ) -> TerminalSendRoute {
+        let id = contextID ?? TerminalContextID.global
+
+        if let tabID = TerminalContextID.value(of: id, prefix: TerminalContextID.ghosttyPrefix) {
+            return .ghostty(tabID: tabID)
+        }
+        if let sessionID = TerminalContextID.value(of: id, prefix: TerminalContextID.iTerm2Prefix) {
+            return .iterm2(sessionID: sessionID)
+        }
+        if let pane = TerminalContextID.value(of: id, prefix: TerminalContextID.weztermPrefix),
+           let paneID = Int(pane)
+        {
+            return .wezterm(paneID: paneID)
+        }
+        if let handle = TerminalContextID.value(of: id, prefix: TerminalContextID.orcaTerminalPrefix) {
+            return .orca(terminalHandle: handle)
+        }
+        if id.hasPrefix(TerminalContextID.orcaTabPrefix), let terminalHandle, !terminalHandle.isEmpty {
+            return .orca(terminalHandle: terminalHandle)
+        }
+        return .clipboard(activateBundleID: bundleID(forContextID: id) ?? knownBundleID)
+    }
+
+    public static func bundleID(forContextID id: String) -> String? {
+        if id.hasPrefix(TerminalContextID.ghosttyPrefix) { return TerminalBundleID.ghostty }
+        if id.hasPrefix(TerminalContextID.orcaTabPrefix) || id.hasPrefix(TerminalContextID.orcaTerminalPrefix) {
+            return TerminalBundleID.orca
+        }
+        if id.hasPrefix(TerminalContextID.iTerm2Prefix) { return TerminalBundleID.iTerm2 }
+        if id.hasPrefix(TerminalContextID.weztermPrefix) { return TerminalBundleID.wezterm }
+        if id.hasPrefix(TerminalContextID.terminalAppPrefix) { return TerminalBundleID.terminalApp }
+        if id == TerminalContextID.warp { return TerminalBundleID.warp }
+        return nil
+    }
+}
+
+/// ターミナル操作用 AppleScript の組み立て．文字列は必ずエスケープ済みリテラルとして埋め込む．
+public enum TerminalScripts {
+    /// 応答しないターミナルを待ち続けないための上限（秒）．
+    static let timeoutSeconds = 5
+
+    /// 指定した TTY を持つ Ghostty のタブを `{id, name}` で返す．見つからなければ `{}`．
+    /// `tty` プロパティがない古い Ghostty ではエラーになる．
+    public static func ghosttyFindTab(ttyPath: String) -> String {
+        """
+        with timeout of \(timeoutSeconds) seconds
+            tell application "Ghostty"
+                set wantedTTY to \(EditorTextHelpers.appleScriptStringLiteral(ttyPath))
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in terminals of t
+                            if (tty of s) is wantedTTY then return {id of t, name of t}
+                        end repeat
+                    end repeat
+                end repeat
+                return {}
+            end tell
+        end timeout
+        """
+    }
+
+    /// 指定したタブへ送信する．タブが見つからなければ何も送らず false を返す．
+    public static func ghosttySend(text: String, tabID: String, submit: Bool) -> String {
+        let submitPart = submit ? """
+            delay 0.05
+                            send key "enter" to targetTerm
+            """ : ""
+        return """
+        with timeout of \(timeoutSeconds) seconds
+            tell application "Ghostty"
+                set wantedTabID to \(EditorTextHelpers.appleScriptStringLiteral(tabID))
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        if (id of t) is wantedTabID then
+                            set targetTerm to focused terminal of t
+                            select tab t
+                            activate window w
+                            input text \(EditorTextHelpers.appleScriptStringLiteral(text)) to targetTerm
+                            \(submitPart)
+                            return true
+                        end if
+                    end repeat
+                end repeat
+                return false
+            end tell
+        end timeout
+        """
+    }
+
+    /// 指定したセッションへ送信する．セッションが見つからなければ何も送らず false を返す．
+    public static func iTerm2Send(text: String, sessionID: String, submit: Bool) -> String {
+        """
+        with timeout of \(timeoutSeconds) seconds
+            tell application "iTerm2"
+                set wantedID to \(EditorTextHelpers.appleScriptStringLiteral(sessionID))
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in sessions of t
+                            if (unique ID of s) is wantedID then
+                                select w
+                                select t
+                                select s
+                                tell s to write text \(EditorTextHelpers.appleScriptStringLiteral(text)) newline \(submit ? "YES" : "NO")
+                                return true
+                            end if
+                        end repeat
+                    end repeat
+                end repeat
+                return false
+            end tell
+        end timeout
+        """
+    }
+}
+
+/// `wezterm cli` の呼び出しに必要な値の組み立てと，出力の解析．
+public enum WezTermCLI {
+    /// 既定のソケットへのリンクは終了済みの WezTerm を指したまま残ることがあるため，
+    /// 実行中の GUI プロセスのソケットを直接指定する．
+    public static func socketPath(homeDirectory: String, guiPID: pid_t) -> String {
+        "\(homeDirectory)/.local/share/wezterm/gui-sock-\(guiPID)"
+    }
+
+    public static func focusedPaneID(fromClientsJSON data: Data, guiPID: pid_t) -> Int? {
+        guard let clients = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
+        }
+        let client = clients.first { ($0["pid"] as? Int) == Int(guiPID) }
+        return client?["focused_pane_id"] as? Int
+    }
+}

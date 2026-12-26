@@ -10,6 +10,9 @@ test:
 		Sources/Shared/IPCProtocol.swift \
 		Sources/Shared/IPCSocket.swift \
 		Sources/Shared/EditorHelpers.swift \
+		Sources/Shared/ProcessRunner.swift \
+		Sources/Shared/TerminalContext.swift \
+		Sources/Shared/TerminalDelivery.swift \
 		Tests/QuickMemoTests.swift \
 		-o build/quick-memo-tests
 	./build/quick-memo-tests

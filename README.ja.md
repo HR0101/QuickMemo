@@ -59,13 +59,20 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 ### 対応ターミナル
 
-| ターミナル | タブ・ウインドウ自動追従 | ターミナルへ送信 (`⌘↩` / `⇧⌘↩`) | タブごとの位置・メモ保持 |
-| --- | --- | --- | --- |
-| **Ghostty** | 対応（AppleScript タブID） | 対応（`input text` / `send key`） | 対応 |
-| **Orca** | 対応（`ORCA_PANE_KEY` + `orca` CLI） | 対応（`orca terminal send`） | 対応 |
-| **iTerm2** | 対応（AppleScript セッションID） | 対応（`write text`） | 対応 |
-| **Terminal.app** | 対応（AppleScript TTY） | クリップボード経由 + フォーカス復帰 | 対応 |
-| **WezTerm / その他** | 環境変数 / TTY フォールバック | クリップボード経由 + フォーカス復帰 | 対応 |
+| ターミナル | タブの識別 | タブ切替への追従 | ターミナルへ送信 (`⌘↩` / `⇧⌘↩`) | 必要な権限 | 実機確認 |
+| --- | --- | --- | --- | --- | --- |
+| **Ghostty** | TTY からタブ ID を特定（TTY を取得できない版では前面のタブ） | 対応 | 元のタブへ直接送信 | オートメーション | 1.4.0 で識別と送信を確認 |
+| **WezTerm** | ペイン ID（`WEZTERM_PANE`） | 対応（`wezterm cli`） | 元のペインへ直接送信 | 不要 | 20240203 で追従と送信を確認 |
+| **Orca** | タブ ID（`ORCA_PANE_KEY`） | 対応（`orca` CLI） | 元のターミナルへ直接送信 | 不要 | 今回の変更後は未確認 |
+| **iTerm2** | セッション ID | 対応 | 元のセッションへ直接送信 | オートメーション | 未確認 |
+| **Terminal.app** | TTY | 対応 | クリップボードへコピーして前面に表示 | オートメーション | 今回の変更後は未確認 |
+| **Warp** | タブは識別できず、アプリ全体で 1 つのメモを共有 | アプリ単位 | クリップボードへコピーして前面に表示 | 不要 | 未確認 |
+| **その他** | TTY | 非対応（別アプリへ移ると隠れるため、`!m` で再表示） | クリップボードへコピー | 不要 | 未確認 |
+
+**メモのタブへ送れないときに、別のタブへ送ることはありません。** そのタブが閉じられている、ターミナルが応答しない、権限がないといった場合は、メモをクリップボードへコピーして「クリップボードへ」と表示します。
+
+- **画面分割**: Ghostty と Orca では 1 つのタブで 1 つのメモを共有し、Ghostty ではタブ内で選択中のペインへ送信します。iTerm2 と WezTerm ではペインごとに別のメモになります。
+- **tmux と古い Ghostty**: tmux の中や、TTY を取得できない版の Ghostty では、元のタブを特定できません。`!m` を実行した時点で前面にあるタブのメモとして扱い、送信先もそのタブになります。
 
 ---
 
@@ -76,7 +83,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 </div>
 
 - **選択範囲を賢く送信**: 一部を選択していればその選択部分だけを、未選択時は現在のページ全文を送信します。
-- **複数行プロンプトも安全**: Ghostty の `input text`、Orca のブラケットペースト対応 `orca terminal send`、iTerm2 の `write text` を使うため、途中の改行で誤送信されません。
+- **複数行プロンプトも安全**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send` で、まとめて貼り付けます。iTerm2 は `write text` を使います（複数行の動作は未確認です）。
 - **2つの送信モード**:
   - `⌘↩` — 元のターミナルの入力欄へ貼り付け（送信前に `@file` 指定や微調整をしたい時に最適）。
   - `⇧⌘↩` — 貼り付けてそのまま Enter 送信。
@@ -114,7 +121,23 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 - **macOS 13.0 以降**（Universal Binary: Apple Silicon `arm64` + Intel `x86_64`）
 - ソースからビルドする場合は Xcode Command Line Tools（`xcode-select --install`）が必要です
 
-### 方法1: ソースからビルド（おすすめ）
+### 方法1: Homebrew（準備中）
+
+> Cask は次のリリースに合わせて公開予定です。公開されるまでは方法2または方法3を使用してください。
+
+```bash
+brew install --cask HR0101/tap/quickmemo   # インストール
+brew upgrade --cask quickmemo              # 更新
+brew uninstall --cask quickmemo            # アンインストール（--zap を付けると設定も削除）
+```
+
+`quick-memo` / `memo` / `m` コマンドも導入されます。次の点に注意してください。
+
+- **初回と更新のたびに許可が必要です**: 有料の Apple Developer ID で署名していないため、そのままでは macOS にブロックされます。配布元を確認したうえで、インストール後に表示される `xattr` コマンドを実行してください。Ghostty などのオートメーションも、更新後に再度許可を求められる場合があります。
+- **更新とアンインストールでメモは消えます**: QuickMemo が終了し、メモリ上のメモが破棄されます。必要なメモは先に `!m --export` で書き出してください。書き出したファイルは削除されません。
+- **以前に `install.sh` や `make install` で導入した場合**: `~/.local/bin` の `quick-memo` / `memo` / `m` が優先されることがあるため、先に削除してください。
+
+### 方法2: ソースからビルド
 
 外部ライブラリ不要・`swiftc` のみで数秒でビルドできます：
 
@@ -126,7 +149,7 @@ make install
 
 Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.local/bin` に `quick-memo` / `memo` / `m` をリンクします（1文字コマンド `m` が不要な場合は `./scripts/install.sh --no-short-alias` を使用してください）。
 
-### 方法2: Release アーカイブからインストール
+### 方法3: Release アーカイブからインストール
 
 1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.3.0-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
@@ -136,7 +159,7 @@ cd QuickMemo-v0.3.0-macos-universal
 ./install.sh
 ```
 
-> **Gatekeeper に関する補足**: リリースバイナリは有料の Apple Developer ID 署名ではなくアドホック署名のため、ダウンロードしたアーカイブは macOS により隔離属性が付与される場合があります。ソースから `make install` するか、必要に応じて `xattr -cr ~/Applications/QuickMemo.app` で隔離属性を解除してください。
+> **Gatekeeper に関する補足**: リリースバイナリは有料の Apple Developer ID 署名ではなくアドホック署名のため、ダウンロードしたアーカイブは macOS により隔離属性が付与される場合があります。ソースから `make install` するか、必要に応じて `xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo` で隔離属性を解除してください。
 
 `~/.local/bin` に PATH が通っていない場合は `~/.zshrc` に追記してください：
 
@@ -217,8 +240,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## 権限とトラブルシューティング
 
-- **Ghostty 利用時のオートメーション許可**:
-  初めて Ghostty のタブ追従や送信を行う際、「"QuickMemo" が "Ghostty" を制御するためのアクセスを求めています」と表示されますので「許可」を選択してください。誤って拒否した場合は「システム設定 → プライバシーとセキュリティ → オートメーション → QuickMemo」からオンにできます。
+- **Ghostty / iTerm2 / Terminal.app 利用時のオートメーション許可**:
+  初めて Ghostty などのタブ追従や送信を行う際、「"QuickMemo" が "Ghostty" を制御するためのアクセスを求めています」と表示されますので「許可」を選択してください。誤って拒否した場合は「システム設定 → プライバシーとセキュリティ → オートメーション → QuickMemo」からオンにできます。
 - **アクセシビリティ権限・入力監視**:
   **不要です。** グローバルショートカットは Carbon `RegisterEventHotKey`（`⌃⌥M`, `⌥Space`, `⌃Space`, `⌘⇧M`, `無効`）、CLI 連携は権限 `0600` のローカル Unix ドメインソケット（`/tmp/quick-memo-$UID/ipc.sock`）、タブ検出は Ghostty 公式 AppleScript / Orca CLI / `CGWindowListCopyWindowInfo` を使用しています。
 

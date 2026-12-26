@@ -25,5 +25,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             dist/*.zip \
             dist/*.sha256 \
+            dist/quickmemo.rb \
             --title "QuickMemo $GITHUB_REF_NAME" \
             --generate-notes

@@ -28,3 +28,18 @@ jobs:
           lipo -info bin/quick-memo
           ./bin/quick-memo --version
           ./bin/quick-memo --help >/dev/null
+
+  verify-cask:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package release archive
+        run: bash scripts/package-release.sh
+
+      - name: Install, launch, upgrade and uninstall the Homebrew Cask
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          bash scripts/verify-cask.sh "$VERSION" "dist/QuickMemo-v${VERSION}-macos-universal.zip"

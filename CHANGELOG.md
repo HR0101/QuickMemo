@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Homebrew Cask** generation (`scripts/generate-cask.sh`), attached to each release, plus an install / launch / upgrade / uninstall check in CI.
+- **WezTerm**: follows pane switches and sends directly to the originating pane.
+- **Warp**: detected as a terminal, with one app-wide memo and clipboard sending.
+- The menu bar warning for missing Automation permission now also covers iTerm2 and Terminal.app.
+
+### Changed
+- When the originating tab cannot be identified, text is copied to the clipboard instead of being sent to the front tab.
+
+### Fixed
+- **Send to Terminal** could paste into a different tab: iTerm2 always used the current session, Ghostty fell back to the front window when the tab was closed, and Terminal.app memos could go to another terminal app.
+- Memos opened from an AI CLI running in a background Ghostty tab were attached to the front tab.
+- iTerm2 could be mistaken for Terminal.app, and its session ID did not match the one used for tab tracking.
+- Terminals launched from another terminal app (such as VS Code) could be attributed to that app.
+- A hung `orca` command could block sending indefinitely.
+
 ## [0.3.0] - 2026-11-20
 
 ### Added

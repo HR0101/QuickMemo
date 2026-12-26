@@ -1,99 +1,13 @@
 import Darwin
 import Foundation
 
-private func currentTTYPath() -> String? {
-    for fd in [STDERR_FILENO, STDOUT_FILENO, STDIN_FILENO] {
-        if let cStr = ttyname(fd) {
-            let path = String(cString: cStr)
-            if !path.isEmpty {
-                return path
-            }
-        }
-    }
-    if let envTTY = ProcessInfo.processInfo.environment["TTY"], !envTTY.isEmpty {
-        return envTTY
-    }
-    return nil
-}
-
 private func detectTerminalContext() -> TerminalContextHint {
-    let env = ProcessInfo.processInfo.environment
-    let cwdName = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
-    let ttyFallback = currentTTYPath().map { "tty:\($0)" }
-        ?? env["TMUX_PANE"].flatMap { $0.isEmpty ? nil : "tmux:\($0)" }
-
-    if let paneKey = env["ORCA_PANE_KEY"], !paneKey.isEmpty {
-        let tabID = paneKey.split(separator: ":", maxSplits: 1).first.map(String.init) ?? paneKey
-        let handle = env["ORCA_TERMINAL_HANDLE"].flatMap { $0.isEmpty ? nil : $0 }
-        return TerminalContextHint(
-            terminalKind: .orca,
-            bundleIdentifier: "com.stablyai.orca",
-            explicitContextID: "orca:\(tabID)",
-            fallbackContextID: ttyFallback,
-            terminalHandle: handle,
-            label: cwdName
-        )
-    }
-
-    if let handle = env["ORCA_TERMINAL_HANDLE"], !handle.isEmpty {
-        return TerminalContextHint(
-            terminalKind: .orca,
-            bundleIdentifier: "com.stablyai.orca",
-            explicitContextID: "orca-term:\(handle)",
-            fallbackContextID: ttyFallback,
-            terminalHandle: handle,
-            label: cwdName
-        )
-    }
-
-    if env["TERM_PROGRAM"] == "ghostty" || env["GHOSTTY_RESOURCES_DIR"] != nil {
-        return TerminalContextHint(
-            terminalKind: .ghostty,
-            bundleIdentifier: "com.mitchellh.ghostty",
-            explicitContextID: nil,
-            fallbackContextID: ttyFallback ?? "ghostty:default",
-            label: cwdName
-        )
-    }
-
-    if env["TERM_PROGRAM"] == "Apple_Terminal" || env["TERM_SESSION_ID"] != nil {
-        let explicit = ttyFallback ?? env["TERM_SESSION_ID"].map { "terminal:\($0)" }
-        return TerminalContextHint(
-            terminalKind: .terminalApp,
-            bundleIdentifier: "com.apple.Terminal",
-            explicitContextID: explicit,
-            fallbackContextID: ttyFallback,
-            label: cwdName
-        )
-    }
-
-    if env["TERM_PROGRAM"] == "iTerm.app" || env["ITERM_SESSION_ID"] != nil {
-        let explicit = env["ITERM_SESSION_ID"].map { "iterm2:\($0)" } ?? ttyFallback
-        return TerminalContextHint(
-            terminalKind: .iterm2,
-            bundleIdentifier: "com.googlecode.iterm2",
-            explicitContextID: explicit,
-            fallbackContextID: ttyFallback,
-            label: cwdName
-        )
-    }
-
-    if let pane = env["WEZTERM_PANE"], !pane.isEmpty {
-        return TerminalContextHint(
-            terminalKind: .wezterm,
-            bundleIdentifier: "com.github.wez.wezterm",
-            explicitContextID: "wezterm:\(pane)",
-            fallbackContextID: ttyFallback,
-            label: cwdName
-        )
-    }
-
-    return TerminalContextHint(
-        terminalKind: .other,
-        bundleIdentifier: nil,
-        explicitContextID: ttyFallback ?? "global",
-        fallbackContextID: "global",
-        label: cwdName
+    let environment = ProcessInfo.processInfo.environment
+    let envTTY = environment["TTY"].flatMap { $0.isEmpty ? nil : $0 }
+    return TerminalEnvironmentDetector.detect(
+        environment: environment,
+        ttyPath: ControllingTTY.currentPath() ?? envTTY,
+        label: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
     )
 }
 
