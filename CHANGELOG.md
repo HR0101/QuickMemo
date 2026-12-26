@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-27
 
 ### Added
 - **Homebrew Cask** generation (`scripts/generate-cask.sh`), attached to each release, plus an install / launch / upgrade / uninstall check in CI.

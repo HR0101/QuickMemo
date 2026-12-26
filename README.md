@@ -121,9 +121,7 @@ QuickMemo runs as a lightweight `LSUIElement` menu bar accessory (`note.text`) w
 - **macOS 13.0+** (Universal Binary: Apple Silicon `arm64` + Intel `x86_64`)
 - Building from source requires Xcode Command Line Tools (`xcode-select --install`)
 
-### Option 1: Homebrew (coming soon)
-
-> The cask will be published with the next release. Until then, use option 2 or 3.
+### Option 1: Homebrew (Recommended)
 
 ```bash
 brew install --cask HR0101/tap/quickmemo   # install
@@ -151,11 +149,11 @@ This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links
 
 ### Option 3: Download Release Archive
 
-1. Download `QuickMemo-v0.3.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
+1. Download `QuickMemo-v0.4.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
 
 ```bash
-cd QuickMemo-v0.3.0-macos-universal
+cd QuickMemo-v0.4.0-macos-universal
 ./install.sh
 ```
 

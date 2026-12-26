@@ -121,9 +121,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 - **macOS 13.0 以降**（Universal Binary: Apple Silicon `arm64` + Intel `x86_64`）
 - ソースからビルドする場合は Xcode Command Line Tools（`xcode-select --install`）が必要です
 
-### 方法1: Homebrew（準備中）
-
-> Cask は次のリリースに合わせて公開予定です。公開されるまでは方法2または方法3を使用してください。
+### 方法1: Homebrew（おすすめ）
 
 ```bash
 brew install --cask HR0101/tap/quickmemo   # インストール
@@ -151,11 +149,11 @@ Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.
 
 ### 方法3: Release アーカイブからインストール
 
-1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.3.0-macos-universal.zip` をダウンロードして解凍します。
+1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.4.0-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
 
 ```bash
-cd QuickMemo-v0.3.0-macos-universal
+cd QuickMemo-v0.4.0-macos-universal
 ./install.sh
 ```
 
