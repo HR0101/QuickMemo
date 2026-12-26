@@ -17,6 +17,9 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
+  "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
+  "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
+  "$ROOT_DIR/Sources/Shared/TerminalDelivery.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/AppPreferences.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/GlobalHotkeyManager.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
@@ -30,6 +33,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/L10n.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
   "$ROOT_DIR/Sources/QuickMemoCLI/main.swift"
 )
 

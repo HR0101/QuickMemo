@@ -7,6 +7,7 @@ public enum TerminalKind: String, Codable, Sendable {
     case terminalApp
     case iterm2
     case wezterm
+    case warp
     case other
 }
 
@@ -42,6 +43,7 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
     public var explicitContextID: String?
     public var fallbackContextID: String?
     public var terminalHandle: String?
+    public var ttyPath: String?
     public var label: String?
 
     public init(
@@ -50,6 +52,7 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         explicitContextID: String? = nil,
         fallbackContextID: String? = nil,
         terminalHandle: String? = nil,
+        ttyPath: String? = nil,
         label: String? = nil
     ) {
         self.terminalKind = terminalKind
@@ -57,6 +60,7 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         self.explicitContextID = explicitContextID
         self.fallbackContextID = fallbackContextID
         self.terminalHandle = terminalHandle
+        self.ttyPath = ttyPath
         self.label = label
     }
 }

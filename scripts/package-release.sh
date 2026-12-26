@@ -31,6 +31,9 @@ chmod +x "$STAGE_DIR/install.sh" "$STAGE_DIR/bin/quick-memo"
 ditto -c -k --sequesterRsrc --keepParent "$STAGE_DIR" "$ZIP_PATH"
 (cd "$DIST_DIR" && shasum -a 256 "$(basename "$ZIP_PATH")" > "$(basename "$SHA_PATH")")
 
+"$ROOT_DIR/scripts/generate-cask.sh" "$VERSION" "$ZIP_PATH" "$DIST_DIR/quickmemo.rb"
+
 echo "Packaged release archive:"
 echo "  ZIP:    $ZIP_PATH"
 echo "  SHA256: $SHA_PATH"
+echo "  Cask:   $DIST_DIR/quickmemo.rb"

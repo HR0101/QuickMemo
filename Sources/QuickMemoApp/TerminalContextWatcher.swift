@@ -19,30 +19,75 @@ enum TerminalObservation: Sendable {
     case automationDenied(appName: String)
 }
 
-private enum GhosttyQueryResult: Sendable {
+/// ターミナルに「今どのタブか」を問い合わせた結果．
+private enum TabQueryResult: Sendable {
     case resolved(contextID: String, label: String)
-    case noWindows
+    case noMatch
     case automationDenied
     case failed
+}
+
+private enum AppleScriptRunner {
+    /// オートメーションの許可がないときのエラー番号（errAEEventNotPermitted）．
+    static let notPermittedError = -1743
+
+    enum Outcome {
+        case success(NSAppleEventDescriptor)
+        case automationDenied
+        case failed
+    }
+
+    static func run(_ source: String) -> Outcome {
+        guard let script = NSAppleScript(source: source) else { return .failed }
+        return run(script)
+    }
+
+    static func run(_ script: NSAppleScript) -> Outcome {
+        var errorInfo: NSDictionary?
+        let descriptor = script.executeAndReturnError(&errorInfo)
+        guard let errorInfo else { return .success(descriptor) }
+        let code = errorInfo[NSAppleScript.errorNumber] as? Int
+        return code == notPermittedError ? .automationDenied : .failed
+    }
+
+    static func runReturningBool(_ source: String) -> Bool {
+        guard case .success(let descriptor) = run(source) else { return false }
+        return descriptor.booleanValue
+    }
 }
 
 private final class GhosttyScriptWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.ghostty-ax", qos: .userInteractive)
     private var compiledScript: NSAppleScript?
-    private var isQuerying = false
 
-    func queryActiveTab(completion: @escaping @Sendable (GhosttyQueryResult) -> Void) {
+    func queryActiveTab(completion: @escaping @Sendable (TabQueryResult) -> Void) {
         queue.async { [self] in
-            if isQuerying { return }
-            isQuerying = true
-            defer { isQuerying = false }
-
-            let result = executeScript()
-            completion(result)
+            completion(activeTab())
         }
     }
 
-    private func executeScript() -> GhosttyQueryResult {
+    /// TTY が一致するタブを探す．見つからない場合や，TTY を取得できない古い Ghostty では前面のタブを返す．
+    func queryTab(ttyPath: String?, completion: @escaping @Sendable (TabQueryResult) -> Void) {
+        queue.async { [self] in
+            if let ttyPath,
+               case .success(let descriptor) = AppleScriptRunner.run(TerminalScripts.ghosttyFindTab(ttyPath: ttyPath)),
+               let found = Self.parseTab(descriptor, idIndex: 1)
+            {
+                completion(found)
+                return
+            }
+            completion(activeTab())
+        }
+    }
+
+    func sendText(_ text: String, tabID: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+        queue.async {
+            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submit: submit)
+            completion(AppleScriptRunner.runReturningBool(source))
+        }
+    }
+
+    private func activeTab() -> TabQueryResult {
         if compiledScript == nil {
             let source = """
             tell application "Ghostty"
@@ -62,81 +107,33 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
             return .failed
         }
 
-        var errorInfo: NSDictionary?
-        let desc = script.executeAndReturnError(&errorInfo)
-        if let err = errorInfo {
-            let code = err[NSAppleScript.errorNumber] as? Int ?? 0
-            if code == -1743 {
-                return .automationDenied
-            }
+        switch AppleScriptRunner.run(script) {
+        case .automationDenied:
+            return .automationDenied
+        case .failed:
             // Recompile once in case Ghostty restarted
             compiledScript = nil
             return .failed
+        case .success(let descriptor):
+            if descriptor.numberOfItems == 0 {
+                return .noMatch
+            }
+            return Self.parseTab(descriptor, idIndex: 2) ?? .failed
         }
-
-        if desc.numberOfItems == 0 {
-            return .noWindows
-        }
-
-        let tabID = desc.atIndex(2)?.stringValue ?? ""
-        let tabName = desc.atIndex(3)?.stringValue ?? "Ghostty"
-        guard !tabID.isEmpty else {
-            return .failed
-        }
-        return .resolved(contextID: "ghostty:\(tabID)", label: tabName)
     }
 
-    func sendText(_ text: String, tabID: String?, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
-        queue.async {
-            let cleanTabID = (tabID ?? "").hasPrefix("ghostty:") ? String((tabID ?? "").dropFirst("ghostty:".count)) : (tabID ?? "")
-            let targetTabArg = (cleanTabID == "default") ? "" : cleanTabID
-            let tabLiteral = EditorTextHelpers.appleScriptStringLiteral(targetTabArg)
-            let textLiteral = EditorTextHelpers.appleScriptStringLiteral(text)
-            let submitPart = submit ? """
-                delay 0.05
-                send key "enter" to targetTerm
-            """ : ""
-
-            let src = """
-            tell application "Ghostty"
-                if (count of windows) is 0 then return false
-                set targetTerm to missing value
-                set wantedTabID to \(tabLiteral)
-                if wantedTabID is not "" then
-                    repeat with w in windows
-                        repeat with t in tabs of w
-                            if (id of t) is wantedTabID then
-                                set targetTerm to focused terminal of t
-                                select tab t
-                                activate window w
-                                exit repeat
-                            end if
-                        end repeat
-                        if targetTerm is not missing value then exit repeat
-                    end repeat
-                end if
-                if targetTerm is missing value then
-                    set targetTerm to focused terminal of selected tab of front window
-                end if
-                input text \(textLiteral) to targetTerm
-                \(submitPart)
-                return true
-            end tell
-            """
-            guard let script = NSAppleScript(source: src) else {
-                completion(false)
-                return
-            }
-            var err: NSDictionary?
-            let desc = script.executeAndReturnError(&err)
-            completion(err == nil && desc.booleanValue)
-        }
+    private static func parseTab(_ descriptor: NSAppleEventDescriptor, idIndex: Int) -> TabQueryResult? {
+        guard let tabID = descriptor.atIndex(idIndex)?.stringValue, !tabID.isEmpty else { return nil }
+        let name = descriptor.atIndex(idIndex + 1)?.stringValue ?? "Ghostty"
+        return .resolved(contextID: TerminalContextID.ghostty(tabID: tabID), label: name)
     }
 }
 
 private final class OrcaQueryWorker: @unchecked Sendable {
+    private static let queryTimeout: TimeInterval = 2.0
+    private static let sendTimeout: TimeInterval = 5.0
+
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.orca-cli", qos: .userInitiated)
-    private var isQuerying = false
     private let orcaBinaryPath: String?
 
     init() {
@@ -154,27 +151,24 @@ private final class OrcaQueryWorker: @unchecked Sendable {
 
     func queryActiveTab(completion: @escaping @Sendable (OrcaActiveTab?) -> Void) {
         queue.async { [self] in
-            if isQuerying { return }
-            isQuerying = true
-            defer { isQuerying = false }
-
-            completion(queryActiveTabSync())
+            guard let bin = orcaBinaryPath,
+                  let output = ProcessRunner.run(
+                      executablePath: bin,
+                      arguments: ["terminal", "list", "--worktree", "active", "--include-visual-layouts", "--json"],
+                      timeout: Self.queryTimeout
+                  ),
+                  output.succeeded
+            else {
+                completion(nil)
+                return
+            }
+            completion(OrcaLayoutParser.parseActiveTab(from: output.standardOutput))
         }
     }
 
-    func sendText(handle: String?, text: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    func sendText(handle: String, text: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             guard let bin = orcaBinaryPath else {
-                completion(false)
-                return
-            }
-            let targetHandle: String?
-            if let handle, !handle.isEmpty {
-                targetHandle = handle
-            } else {
-                targetHandle = queryActiveTabSync()?.activeTerminalHandle
-            }
-            guard let resolvedHandle = targetHandle, !resolvedHandle.isEmpty else {
                 completion(false)
                 return
             }
@@ -189,187 +183,156 @@ private final class OrcaQueryWorker: @unchecked Sendable {
                 payload = text
             }
 
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: bin)
-            var args = ["terminal", "send", "--terminal", resolvedHandle, "--text", payload]
+            var args = ["terminal", "send", "--terminal", handle, "--text", payload]
             if submit {
                 args.append("--enter")
             }
             args.append("--json")
-            process.arguments = args
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-
-            do {
-                try process.run()
-                process.waitUntilExit()
-                completion(process.terminationStatus == 0)
-            } catch {
-                completion(false)
-            }
+            let output = ProcessRunner.run(executablePath: bin, arguments: args, timeout: Self.sendTimeout)
+            completion(output?.succeeded == true)
         }
-    }
-
-    private func queryActiveTabSync() -> OrcaActiveTab? {
-        guard let bin = orcaBinaryPath else { return nil }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: bin)
-        process.arguments = ["terminal", "list", "--worktree", "active", "--include-visual-layouts", "--json"]
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        final class DataBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var storage = Data()
-            func set(_ data: Data) {
-                lock.lock()
-                storage = data
-                lock.unlock()
-            }
-            func get() -> Data {
-                lock.lock()
-                defer { lock.unlock() }
-                return storage
-            }
-        }
-
-        let group = DispatchGroup()
-        group.enter()
-        let box = DataBox()
-        DispatchQueue.global(qos: .utility).async {
-            box.set(outPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
-        }
-
-        let waitResult = group.wait(timeout: .now() + 2.0)
-        if waitResult == .timedOut {
-            if process.isRunning {
-                process.terminate()
-            }
-            return nil
-        }
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return OrcaLayoutParser.parseActiveTab(from: box.get())
     }
 }
 
 private final class AppleTerminalScriptWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.apple-terminal", qos: .userInteractive)
-    private var isQuerying = false
 
-    func queryTerminalApp(completion: @escaping @Sendable (String?, String?) -> Void) {
-        queue.async { [self] in
-            if isQuerying { return }
-            isQuerying = true
-            defer { isQuerying = false }
-
-            let src = """
-            tell application "Terminal"
-                if (count of windows) is 0 then return {}
-                set t to selected tab of front window
-                return {tty of t, custom title of t}
-            end tell
-            """
-            guard let script = NSAppleScript(source: src) else {
-                completion(nil, nil)
-                return
-            }
-            var err: NSDictionary?
-            let desc = script.executeAndReturnError(&err)
-            guard err == nil, desc.numberOfItems >= 1 else {
-                completion(nil, nil)
-                return
-            }
-            let tty = desc.atIndex(1)?.stringValue
-            let title = desc.atIndex(2)?.stringValue
-            completion(tty, title)
-        }
+    func queryTerminalApp(completion: @escaping @Sendable (TabQueryResult) -> Void) {
+        let source = """
+        tell application "Terminal"
+            if (count of windows) is 0 then return {}
+            set t to selected tab of front window
+            return {tty of t, custom title of t}
+        end tell
+        """
+        query(source, defaultLabel: "Terminal", makeContextID: TerminalContextID.tty, completion: completion)
     }
 
-    func queryITerm2(completion: @escaping @Sendable (String?, String?) -> Void) {
-        queue.async { [self] in
-            if isQuerying { return }
-            isQuerying = true
-            defer { isQuerying = false }
-
-            let src = """
-            tell application "iTerm2"
-                if (count of windows) is 0 then return {}
-                tell current session of current window
-                    return {unique ID, name}
-                end tell
+    func queryITerm2(completion: @escaping @Sendable (TabQueryResult) -> Void) {
+        let source = """
+        tell application "iTerm2"
+            if (count of windows) is 0 then return {}
+            tell current session of current window
+                return {unique ID, name}
             end tell
-            """
-            guard let script = NSAppleScript(source: src) else {
-                completion(nil, nil)
-                return
-            }
-            var err: NSDictionary?
-            let desc = script.executeAndReturnError(&err)
-            guard err == nil, desc.numberOfItems >= 1 else {
-                completion(nil, nil)
-                return
-            }
-            let sid = desc.atIndex(1)?.stringValue
-            let name = desc.atIndex(2)?.stringValue
-            completion(sid, name)
-        }
+        end tell
+        """
+        query(
+            source,
+            defaultLabel: "iTerm2",
+            makeContextID: TerminalContextID.iTerm2(sessionID:),
+            completion: completion
+        )
     }
 
-    func sendToITerm2(text: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    func sendToITerm2(
+        text: String,
+        sessionID: String,
+        submit: Bool,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
         queue.async {
-            let textLiteral = EditorTextHelpers.appleScriptStringLiteral(text)
-            let newlineFlag = submit ? "YES" : "NO"
-            let src = """
-            tell application "iTerm2"
-                if (count of windows) is 0 then return false
-                tell current session of current window
-                    write text \(textLiteral) newline \(newlineFlag)
-                end tell
-                return true
-            end tell
-            """
-            guard let script = NSAppleScript(source: src) else {
-                completion(false)
+            let source = TerminalScripts.iTerm2Send(text: text, sessionID: sessionID, submit: submit)
+            completion(AppleScriptRunner.runReturningBool(source))
+        }
+    }
+
+    private func query(
+        _ source: String,
+        defaultLabel: String,
+        makeContextID: @escaping @Sendable (String) -> String,
+        completion: @escaping @Sendable (TabQueryResult) -> Void
+    ) {
+        queue.async {
+            switch AppleScriptRunner.run(source) {
+            case .automationDenied:
+                completion(.automationDenied)
+            case .failed:
+                completion(.failed)
+            case .success(let descriptor):
+                guard let id = descriptor.atIndex(1)?.stringValue, !id.isEmpty else {
+                    completion(.noMatch)
+                    return
+                }
+                let name = descriptor.atIndex(2)?.stringValue ?? ""
+                completion(.resolved(contextID: makeContextID(id), label: name.isEmpty ? defaultLabel : name))
+            }
+        }
+    }
+}
+
+private final class WezTermWorker: @unchecked Sendable {
+    private static let queryTimeout: TimeInterval = 1.5
+    private static let sendTimeout: TimeInterval = 5.0
+    private static let bundledCLIPath = "Contents/MacOS/wezterm"
+
+    private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.wezterm-cli", qos: .userInitiated)
+
+    func queryFocusedPane(app: NSRunningApplication, completion: @escaping @Sendable (Int?) -> Void) {
+        let pid = app.processIdentifier
+        let cliPath = Self.cliPath(for: app)
+        queue.async {
+            guard let output = Self.run(cliPath, pid, ["cli", "list-clients", "--format", "json"], Self.queryTimeout),
+                  output.succeeded
+            else {
+                completion(nil)
                 return
             }
-            var err: NSDictionary?
-            let desc = script.executeAndReturnError(&err)
-            completion(err == nil && desc.booleanValue)
+            completion(WezTermCLI.focusedPaneID(fromClientsJSON: output.standardOutput, guiPID: pid))
         }
+    }
+
+    func sendText(
+        _ text: String,
+        paneID: Int,
+        submit: Bool,
+        app: NSRunningApplication,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        let pid = app.processIdentifier
+        let cliPath = Self.cliPath(for: app)
+        queue.async {
+            let target = ["cli", "send-text", "--pane-id", String(paneID)]
+            let pasted = Self.run(cliPath, pid, target, Self.sendTimeout, input: text)?.succeeded == true
+            guard pasted, submit else {
+                completion(pasted)
+                return
+            }
+            // Enter は貼り付けの一部として扱われないよう，別に送る．
+            let entered = Self.run(cliPath, pid, target + ["--no-paste"], Self.sendTimeout, input: "\r")
+            completion(entered?.succeeded == true)
+        }
+    }
+
+    private static func cliPath(for app: NSRunningApplication) -> String? {
+        app.bundleURL?.appendingPathComponent(bundledCLIPath).path
+    }
+
+    private static func run(
+        _ cliPath: String?,
+        _ guiPID: pid_t,
+        _ arguments: [String],
+        _ timeout: TimeInterval,
+        input: String? = nil
+    ) -> ProcessRunner.Output? {
+        guard let cliPath else { return nil }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ProcessRunner.run(
+            executablePath: cliPath,
+            arguments: arguments,
+            extraEnvironment: ["WEZTERM_UNIX_SOCKET": WezTermCLI.socketPath(homeDirectory: home, guiPID: guiPID)],
+            standardInput: input,
+            timeout: timeout
+        )
     }
 }
 
 @MainActor
 final class TerminalContextWatcher {
-    static let ghosttyBundleID = "com.mitchellh.ghostty"
-    static let orcaBundleID = "com.stablyai.orca"
-    static let terminalAppBundleID = "com.apple.Terminal"
-    static let iTerm2BundleID = "com.googlecode.iterm2"
-    static let weztermBundleID = "com.github.wez.wezterm"
-
-    static let trackedTerminalBundleIDs: Set<String> = [
-        ghosttyBundleID,
-        orcaBundleID,
-        terminalAppBundleID,
-        iTerm2BundleID,
-        weztermBundleID,
-    ]
-
     private let ghosttyWorker = GhosttyScriptWorker()
     private let orcaWorker = OrcaQueryWorker()
     private let appleScriptWorker = AppleTerminalScriptWorker()
+    private let weztermWorker = WezTermWorker()
 
     private var pollTimer: Timer?
     private var activationObserver: NSObjectProtocol?
@@ -377,6 +340,8 @@ final class TerminalContextWatcher {
     private(set) var lastTerminalApplication: NSRunningApplication?
     private var cachedOrcaTabTitles: [String: String] = [:]
     private var cachedOrcaTerminalHandles: [String: String] = [:]
+    /// メモを開いたターミナル．ID だけではアプリが分からない `tty:` のメモで使う．
+    private var bundleIDsByContext: [String: String] = [:]
 
     var onObservation: ((TerminalObservation) -> Void)?
     var onLabelUpdated: ((String, String) -> Void)?
@@ -392,83 +357,77 @@ final class TerminalContextWatcher {
         submit: Bool,
         completion: @escaping @MainActor (TerminalSendResult) -> Void
     ) {
-        let trimmedTargetID = contextID ?? ""
-        let targetBundleID: String?
-        if trimmedTargetID.hasPrefix("ghostty:") {
-            targetBundleID = Self.ghosttyBundleID
-        } else if trimmedTargetID.hasPrefix("orca:") || trimmedTargetID.hasPrefix("orca-term:") {
-            targetBundleID = Self.orcaBundleID
-        } else if trimmedTargetID.hasPrefix("iterm2:") {
-            targetBundleID = Self.iTerm2BundleID
-        } else if trimmedTargetID.hasPrefix("terminal:") {
-            targetBundleID = Self.terminalAppBundleID
-        } else {
-            targetBundleID = lastTerminalApplication?.bundleIdentifier
+        let route = TerminalSendRouter.route(
+            contextID: contextID,
+            terminalHandle: explicitTerminalHandle ?? contextID.flatMap { cachedOrcaTerminalHandles[$0] },
+            knownBundleID: contextID.flatMap { bundleIDsByContext[$0] }
+        )
+
+        // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
+        func finish(bundleID: String) -> @Sendable (Bool) -> Void {
+            { ok in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if !ok {
+                            Self.copyToClipboard(text)
+                        }
+                        Self.activate(bundleID: bundleID)
+                        completion(ok ? .sent : .copiedToClipboardFallback)
+                    }
+                }
+            }
         }
 
-        switch targetBundleID {
-        case Self.ghosttyBundleID:
-            ghosttyWorker.sendText(text, tabID: trimmedTargetID, submit: submit) { ok in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        if ok {
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.ghosttyBundleID).first?.activate()
-                            completion(.sent)
-                        } else {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(text, forType: .string)
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.ghosttyBundleID).first?.activate()
-                            completion(.copiedToClipboardFallback)
-                        }
-                    }
-                }
-            }
+        switch route {
+        case .ghostty(let tabID):
+            ghosttyWorker.sendText(
+                text, tabID: tabID, submit: submit, completion: finish(bundleID: TerminalBundleID.ghostty)
+            )
 
-        case Self.orcaBundleID:
-            let handle = explicitTerminalHandle ?? cachedOrcaTerminalHandles[trimmedTargetID]
-            orcaWorker.sendText(handle: handle, text: text, submit: submit) { ok in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        if ok {
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).first?.activate()
-                            completion(.sent)
-                        } else {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(text, forType: .string)
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).first?.activate()
-                            completion(.copiedToClipboardFallback)
-                        }
-                    }
-                }
-            }
+        case .orca(let handle):
+            orcaWorker.sendText(
+                handle: handle, text: text, submit: submit, completion: finish(bundleID: TerminalBundleID.orca)
+            )
 
-        case Self.iTerm2BundleID:
-            appleScriptWorker.sendToITerm2(text: text, submit: submit) { ok in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        if ok {
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.iTerm2BundleID).first?.activate()
-                            completion(.sent)
-                        } else {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(text, forType: .string)
-                            NSRunningApplication.runningApplications(withBundleIdentifier: Self.iTerm2BundleID).first?.activate()
-                            completion(.copiedToClipboardFallback)
-                        }
-                    }
-                }
-            }
+        case .iterm2(let sessionID):
+            appleScriptWorker.sendToITerm2(
+                text: text, sessionID: sessionID, submit: submit, completion: finish(bundleID: TerminalBundleID.iTerm2)
+            )
 
-        default:
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-            lastTerminalApplication?.activate()
+        case .wezterm(let paneID):
+            let done = finish(bundleID: TerminalBundleID.wezterm)
+            // ペイン ID は WezTerm のプロセスごとに振られる．複数起動しているときは送信先を特定できない．
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.wezterm)
+            guard running.count == 1, let app = running.first else {
+                done(false)
+                return
+            }
+            weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: done)
+
+        case .clipboard(let bundleID):
+            Self.copyToClipboard(text)
+            if let bundleID {
+                Self.activate(bundleID: bundleID)
+            } else if (contextID ?? TerminalContextID.global) == TerminalContextID.global {
+                lastTerminalApplication?.activate()
+            }
+            // 非対応ターミナルのメモでは何も前面に出さない．無関係なターミナルに貼り付けてしまうのを防ぐ．
             completion(.copiedToClipboardFallback)
         }
+    }
+
+    private static func copyToClipboard(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+
+    private static func runningApplication(_ bundleID: String) -> NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+    }
+
+    private static func activate(bundleID: String) {
+        runningApplication(bundleID)?.activate()
     }
 
     func start() {
@@ -499,7 +458,7 @@ final class TerminalContextWatcher {
     }
 
     func seedTerminalApplication(bundleID: String?) {
-        guard let bundleID, Self.trackedTerminalBundleIDs.contains(bundleID) else { return }
+        guard let bundleID, TerminalBundleID.tracked.contains(bundleID) else { return }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
             lastTerminalApplication = running
         }
@@ -512,7 +471,7 @@ final class TerminalContextWatcher {
         guard let hint else {
             if let front = NSWorkspace.shared.frontmostApplication,
                let bid = front.bundleIdentifier,
-               Self.trackedTerminalBundleIDs.contains(bid)
+               TerminalBundleID.tracked.contains(bid)
             {
                 seedTerminalApplication(bundleID: bid)
             }
@@ -524,12 +483,42 @@ final class TerminalContextWatcher {
             seedTerminalApplication(bundleID: bundleID)
         } else {
             switch hint.terminalKind {
-            case .ghostty: seedTerminalApplication(bundleID: Self.ghosttyBundleID)
-            case .orca: seedTerminalApplication(bundleID: Self.orcaBundleID)
-            case .terminalApp: seedTerminalApplication(bundleID: Self.terminalAppBundleID)
-            case .iterm2: seedTerminalApplication(bundleID: Self.iTerm2BundleID)
-            case .wezterm: seedTerminalApplication(bundleID: Self.weztermBundleID)
+            case .ghostty: seedTerminalApplication(bundleID: TerminalBundleID.ghostty)
+            case .orca: seedTerminalApplication(bundleID: TerminalBundleID.orca)
+            case .terminalApp: seedTerminalApplication(bundleID: TerminalBundleID.terminalApp)
+            case .iterm2: seedTerminalApplication(bundleID: TerminalBundleID.iTerm2)
+            case .wezterm: seedTerminalApplication(bundleID: TerminalBundleID.wezterm)
+            case .warp: seedTerminalApplication(bundleID: TerminalBundleID.warp)
             case .other: break
+            }
+        }
+
+        // タブを特定できた場合はその ID，できなければ CLI が渡した代替 ID で確定する．
+        func finish(
+            _ appName: String,
+            _ bundleID: String,
+            fallbackID: String
+        ) -> @Sendable (TabQueryResult) -> Void {
+            { [weak self] result in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        let frame = Self.runningApplication(bundleID)
+                            .flatMap { Self.frontmostWindowFrame(forPID: $0.processIdentifier) }
+                        var contextID = hint.fallbackContextID ?? fallbackID
+                        var label = hint.label ?? appName
+                        switch result {
+                        case .resolved(let resolvedID, let resolvedLabel):
+                            contextID = resolvedID
+                            if !resolvedLabel.isEmpty { label = resolvedLabel }
+                        case .automationDenied:
+                            self?.onObservation?(.automationDenied(appName: appName))
+                        case .noMatch, .failed:
+                            break
+                        }
+                        self?.bundleIDsByContext[contextID] = bundleID
+                        completion(contextID, label, bundleID, frame)
+                    }
+                }
             }
         }
 
@@ -539,10 +528,10 @@ final class TerminalContextWatcher {
             if let handle = hint.terminalHandle, !handle.isEmpty {
                 cachedOrcaTerminalHandles[ctxID] = handle
             }
-            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.orcaBundleID).first?.processIdentifier
+            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.orca).first?.processIdentifier
             let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
             let initialLabel = cachedOrcaTabTitles[ctxID] ?? hint.label ?? "Orca"
-            completion(ctxID, initialLabel, Self.orcaBundleID, frame)
+            completion(ctxID, initialLabel, TerminalBundleID.orca, frame)
             // Refresh tab title and terminal handle in background if Orca can provide it
             orcaWorker.queryActiveTab { [weak self] active in
                 guard let active else { return }
@@ -559,43 +548,43 @@ final class TerminalContextWatcher {
             }
 
         case .ghostty:
-            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.ghosttyBundleID).first?.processIdentifier
-            let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
-            ghosttyWorker.queryActiveTab { result in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        switch result {
-                        case .resolved(let contextID, let label):
-                            completion(contextID, label, Self.ghosttyBundleID, frame)
-                        case .automationDenied:
-                            self.onObservation?(.automationDenied(appName: "Ghostty"))
-                            let fallback = hint.fallbackContextID ?? "ghostty:default"
-                            completion(fallback, hint.label ?? "Ghostty", Self.ghosttyBundleID, frame)
-                        case .noWindows, .failed:
-                            let fallback = hint.fallbackContextID ?? "ghostty:default"
-                            completion(fallback, hint.label ?? "Ghostty", Self.ghosttyBundleID, frame)
-                        }
-                    }
-                }
-            }
+            ghosttyWorker.queryTab(
+                ttyPath: hint.ttyPath,
+                completion: finish("Ghostty", TerminalBundleID.ghostty, fallbackID: "ghostty:default")
+            )
 
         case .terminalApp:
-            let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "terminal:default"
-            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.terminalAppBundleID).first?.processIdentifier
-            let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
-            completion(ctxID, hint.label ?? "Terminal", Self.terminalAppBundleID, frame)
+            let done = finish("Terminal", TerminalBundleID.terminalApp, fallbackID: "terminal:default")
+            if let explicitID = hint.explicitContextID {
+                done(.resolved(contextID: explicitID, label: ""))
+            } else {
+                appleScriptWorker.queryTerminalApp(completion: done)
+            }
 
         case .iterm2:
-            let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "iterm2:default"
-            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.iTerm2BundleID).first?.processIdentifier
-            let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
-            completion(ctxID, hint.label ?? "iTerm2", Self.iTerm2BundleID, frame)
+            let done = finish("iTerm2", TerminalBundleID.iTerm2, fallbackID: "iterm2:default")
+            if let explicitID = hint.explicitContextID {
+                done(.resolved(contextID: explicitID, label: ""))
+            } else {
+                appleScriptWorker.queryITerm2(completion: done)
+            }
 
         case .wezterm:
-            let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "wezterm:default"
-            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.weztermBundleID).first?.processIdentifier
-            let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
-            completion(ctxID, hint.label ?? "WezTerm", Self.weztermBundleID, frame)
+            let done = finish("WezTerm", TerminalBundleID.wezterm, fallbackID: "wezterm:default")
+            if let explicitID = hint.explicitContextID {
+                done(.resolved(contextID: explicitID, label: ""))
+            } else if let app = Self.runningApplication(TerminalBundleID.wezterm) {
+                weztermWorker.queryFocusedPane(app: app) { paneID in
+                    done(paneID.map { .resolved(contextID: TerminalContextID.wezterm(paneID: $0), label: "") } ?? .failed)
+                }
+            } else {
+                done(.failed)
+            }
+
+        case .warp:
+            finish("Warp", TerminalBundleID.warp, fallbackID: TerminalContextID.warp)(
+                .resolved(contextID: TerminalContextID.warp, label: "")
+            )
 
         case .other:
             let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "global"
@@ -611,10 +600,10 @@ final class TerminalContextWatcher {
             return
         }
 
-        if Self.trackedTerminalBundleIDs.contains(bundleID) {
+        if TerminalBundleID.tracked.contains(bundleID) {
             lastTerminalApplication = app
-            startPolling(for: bundleID, pid: app.processIdentifier)
-            pollOnce(bundleID: bundleID, pid: app.processIdentifier)
+            startPolling(for: bundleID, app: app)
+            pollOnce(bundleID: bundleID, app: app)
         } else {
             stopPolling()
             onObservation?(.otherApp)
@@ -627,7 +616,7 @@ final class TerminalContextWatcher {
         activePolledBundleID = nil
     }
 
-    private func startPolling(for bundleID: String, pid: pid_t) {
+    private func startPolling(for bundleID: String, app: NSRunningApplication) {
         if activePolledBundleID == bundleID && pollTimer != nil {
             return
         }
@@ -636,8 +625,8 @@ final class TerminalContextWatcher {
 
         let interval: TimeInterval
         switch bundleID {
-        case Self.ghosttyBundleID: interval = 0.25
-        case Self.orcaBundleID: interval = 0.55
+        case TerminalBundleID.ghostty: interval = 0.25
+        case TerminalBundleID.orca, TerminalBundleID.wezterm: interval = 0.55
         default: interval = 0.45
         }
 
@@ -647,47 +636,55 @@ final class TerminalContextWatcher {
                 guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else {
                     return
                 }
-                self.pollOnce(bundleID: bundleID, pid: pid)
+                self.pollOnce(bundleID: bundleID, app: app)
             }
         }
     }
 
-    private func pollOnce(bundleID: String, pid: pid_t) {
-        let frame = Self.frontmostWindowFrame(forPID: pid)
-        switch bundleID {
-        case Self.ghosttyBundleID:
-            ghosttyWorker.queryActiveTab { [weak self] result in
+    /// 問い合わせ結果を，対象のターミナルがまだ前面にある場合だけ通知する．
+    private func report(_ result: TabQueryResult, appName: String, bundleID: String, windowFrame: NSRect?) {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
+        switch result {
+        case .resolved(let contextID, let label):
+            bundleIDsByContext[contextID] = bundleID
+            onObservation?(.terminal(
+                bundleID: bundleID,
+                contextID: contextID,
+                label: label,
+                windowFrame: windowFrame
+            ))
+        case .automationDenied:
+            onObservation?(.automationDenied(appName: appName))
+        case .noMatch:
+            onObservation?(.otherApp)
+        case .failed:
+            break
+        }
+    }
+
+    private func pollOnce(bundleID: String, app: NSRunningApplication) {
+        let frame = Self.frontmostWindowFrame(forPID: app.processIdentifier)
+
+        func reporter(_ appName: String) -> @Sendable (TabQueryResult) -> Void {
+            { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard let self else { return }
-                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.ghosttyBundleID else {
-                            return
-                        }
-                        switch result {
-                        case .resolved(let contextID, let label):
-                            self.onObservation?(.terminal(
-                                bundleID: Self.ghosttyBundleID,
-                                contextID: contextID,
-                                label: label,
-                                windowFrame: frame
-                            ))
-                        case .automationDenied:
-                            self.onObservation?(.automationDenied(appName: "Ghostty"))
-                        case .noWindows:
-                            self.onObservation?(.otherApp)
-                        case .failed:
-                            break
-                        }
+                        self?.report(result, appName: appName, bundleID: bundleID, windowFrame: frame)
                     }
                 }
             }
+        }
 
-        case Self.orcaBundleID:
+        switch bundleID {
+        case TerminalBundleID.ghostty:
+            ghosttyWorker.queryActiveTab(completion: reporter("Ghostty"))
+
+        case TerminalBundleID.orca:
             orcaWorker.queryActiveTab { [weak self] active in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, let active else { return }
-                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.orcaBundleID else {
+                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TerminalBundleID.orca else {
                             return
                         }
                         let ctxID = "orca:\(active.tabID)"
@@ -696,7 +693,7 @@ final class TerminalContextWatcher {
                             self.cachedOrcaTerminalHandles[ctxID] = h
                         }
                         self.onObservation?(.terminal(
-                            bundleID: Self.orcaBundleID,
+                            bundleID: TerminalBundleID.orca,
                             contextID: ctxID,
                             label: active.title,
                             windowFrame: frame
@@ -705,41 +702,25 @@ final class TerminalContextWatcher {
                 }
             }
 
-        case Self.terminalAppBundleID:
-            appleScriptWorker.queryTerminalApp { [weak self] tty, title in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self, let tty, !tty.isEmpty else { return }
-                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.terminalAppBundleID else {
-                            return
-                        }
-                        self.onObservation?(.terminal(
-                            bundleID: Self.terminalAppBundleID,
-                            contextID: "tty:\(tty)",
-                            label: (title?.isEmpty == false) ? title! : "Terminal",
-                            windowFrame: frame
-                        ))
-                    }
-                }
+        case TerminalBundleID.terminalApp:
+            appleScriptWorker.queryTerminalApp(completion: reporter("Terminal"))
+
+        case TerminalBundleID.iTerm2:
+            appleScriptWorker.queryITerm2(completion: reporter("iTerm2"))
+
+        case TerminalBundleID.wezterm:
+            let done = reporter("WezTerm")
+            weztermWorker.queryFocusedPane(app: app) { paneID in
+                done(paneID.map { .resolved(contextID: TerminalContextID.wezterm(paneID: $0), label: "") } ?? .failed)
             }
 
-        case Self.iTerm2BundleID:
-            appleScriptWorker.queryITerm2 { [weak self] sid, name in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self, let sid, !sid.isEmpty else { return }
-                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.iTerm2BundleID else {
-                            return
-                        }
-                        self.onObservation?(.terminal(
-                            bundleID: Self.iTerm2BundleID,
-                            contextID: "iterm2:\(sid)",
-                            label: (name?.isEmpty == false) ? name! : "iTerm2",
-                            windowFrame: frame
-                        ))
-                    }
-                }
-            }
+        case TerminalBundleID.warp:
+            report(
+                .resolved(contextID: TerminalContextID.warp, label: ""),
+                appName: "Warp",
+                bundleID: bundleID,
+                windowFrame: frame
+            )
 
         default:
             break
