@@ -63,7 +63,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 | --- | --- | --- | --- | --- | --- |
 | **Ghostty** | TTY からタブ ID を特定（TTY を取得できない版では前面のタブ） | 対応 | 元のタブへ直接送信 | オートメーション | 1.4.0 で識別と送信を確認 |
 | **WezTerm** | ペイン ID（`WEZTERM_PANE`） | 対応（`wezterm cli`） | 元のペインへ直接送信 | 不要 | 20240203 で追従と送信を確認 |
-| **Orca** | タブ ID（`ORCA_PANE_KEY`） | 対応（`orca` CLI） | 元のターミナルへ直接送信 | 不要 | 今回の変更後は未確認 |
+| **Orca** | タブ ID（`ORCA_PANE_KEY`） | 対応（`orca` CLI） | 元のターミナルへ直接送信 | 不要 | 1.4.261: 追従と送信を確認 |
 | **iTerm2** | セッション ID | 対応 | 元のセッションへ直接送信 | オートメーション | 3.7.10: セッションの識別のみ（追従と送信は未確認） |
 | **Terminal.app** | TTY | 対応 | クリップボードへコピーして前面に表示 | オートメーション | ウインドウの識別のみ（追従とコピーは今回の変更後は未確認） |
 | **Warp** | タブは識別できず、アプリ全体で 1 つのメモを共有 | アプリ単位 | クリップボードへコピーして前面に表示 | 不要 | 未確認 |
@@ -166,11 +166,11 @@ Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.
 
 ### 方法3: Release アーカイブからインストール
 
-1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.5.0-macos-universal.zip` をダウンロードして解凍します。
+1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.5.1-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
 
 ```bash
-cd QuickMemo-v0.5.0-macos-universal
+cd QuickMemo-v0.5.1-macos-universal
 ./install.sh
 ```
 

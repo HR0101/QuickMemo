@@ -44,6 +44,7 @@ struct QuickMemoTestsRunner {
             testMemoSessionStoreAndSubPages()
             testEditorHelpers()
             testOrcaLayoutParser()
+            testOrcaActiveWorkspace()
             testTerminalDetection()
             testControllingTTY()
             testTerminalSendRouter()
@@ -184,6 +185,36 @@ struct QuickMemoTestsRunner {
             EditorTextHelpers.sanitizeExportFilename("foo/bar:baz"),
             "foo-bar-baz",
             "sanitizeExportFilename strips path separators"
+        )
+    }
+
+    private mutating func testOrcaActiveWorkspace() {
+        func worktrees(_ rows: String, ok: Bool = true) -> Data {
+            Data("{\"ok\": \(ok), \"result\": {\"worktrees\": [\(rows)]}}".utf8)
+        }
+        let rows = #"{"worktreeId": "a::/x", "isActive": false}, {"worktreeId": "b::/y", "isActive": true}"#
+        expectEqual(OrcaLayoutParser.parseActiveWorktreeID(from: worktrees(rows)), "b::/y", "the workspace on screen is found")
+        expectEqual(OrcaLayoutParser.parseActiveWorktreeID(from: worktrees(rows, ok: false)), nil, "failed queries are ignored")
+        expectEqual(
+            OrcaLayoutParser.parseActiveWorktreeID(from: worktrees(#"{"worktreeId": "a::/x"}"#)), nil,
+            "Orca versions without isActive are detected"
+        )
+
+        func layout(_ id: String, tab: String) -> String {
+            """
+            {"worktreeId": "\(id)", "root": {"type": "group", "activeTabId": "\(tab)", "tabs": [{"tabId": "\(tab)", "title": "\(tab)"}]}}
+            """
+        }
+        let layouts = Data(
+            "{\"ok\": true, \"result\": {\"visualLayouts\": [\(layout("a::/x", tab: "tab-a")), \(layout("b::/y", tab: "tab-b"))]}}".utf8
+        )
+        expectEqual(
+            OrcaLayoutParser.parseActiveTab(from: layouts, worktreeID: "b::/y")?.tabID, "tab-b",
+            "the tab comes from the workspace on screen, not the first one"
+        )
+        expect(
+            OrcaLayoutParser.parseActiveTab(from: layouts, worktreeID: "c::/z") == nil,
+            "no other workspace's tab is used when the workspace has no terminal"
         )
     }
 
