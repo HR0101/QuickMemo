@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+- **Orca**: memos did not follow tab switches unless QuickMemo happened to be running from the workspace on screen. QuickMemo now asks Orca which workspace is visible.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

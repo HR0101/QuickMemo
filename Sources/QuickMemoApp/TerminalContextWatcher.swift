@@ -131,6 +131,8 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
 
 private final class OrcaQueryWorker: @unchecked Sendable {
     private static let queryTimeout: TimeInterval = 2.0
+    /// 作業場所やタブが多くても，一覧の途中で切れないようにする件数．
+    private static let queryLimit = "1000"
     private static let sendTimeout: TimeInterval = 5.0
 
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.orca-cli", qos: .userInitiated)
@@ -151,19 +153,34 @@ private final class OrcaQueryWorker: @unchecked Sendable {
 
     func queryActiveTab(completion: @escaping @Sendable (OrcaActiveTab?) -> Void) {
         queue.async { [self] in
-            guard let bin = orcaBinaryPath,
-                  let output = ProcessRunner.run(
-                      executablePath: bin,
-                      arguments: ["terminal", "list", "--worktree", "active", "--include-visual-layouts", "--json"],
-                      timeout: Self.queryTimeout
-                  ),
-                  output.succeeded
-            else {
-                completion(nil)
+            // `--worktree active` は画面ではなく実行時のフォルダで決まるため，表示中のワークスペースを先に調べる．
+            if let worktrees = runQuery(["worktree", "ps", "--limit", Self.queryLimit, "--json"]),
+               let worktreeID = OrcaLayoutParser.parseActiveWorktreeID(from: worktrees)
+            {
+                let layouts = runQuery([
+                    "terminal", "list", "--limit", Self.queryLimit, "--include-visual-layouts", "--json",
+                ])
+                completion(layouts.flatMap { OrcaLayoutParser.parseActiveTab(from: $0, worktreeID: worktreeID) })
                 return
             }
-            completion(OrcaLayoutParser.parseActiveTab(from: output.standardOutput))
+            // isActive を返さない Orca では，従来の方法を使う．
+            let layouts = runQuery([
+                "terminal", "list", "--worktree", "active", "--include-visual-layouts", "--json",
+            ])
+            completion(layouts.flatMap { OrcaLayoutParser.parseActiveTab(from: $0) })
         }
+    }
+
+    private func runQuery(_ arguments: [String]) -> Data? {
+        guard let bin = orcaBinaryPath,
+              let output = ProcessRunner.run(
+                  executablePath: bin, arguments: arguments, timeout: Self.queryTimeout
+              ),
+              output.succeeded
+        else {
+            return nil
+        }
+        return output.standardOutput
     }
 
     func sendText(handle: String, text: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {

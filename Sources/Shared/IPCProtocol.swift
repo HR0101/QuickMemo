@@ -554,7 +554,21 @@ public struct OrcaActiveTab: Sendable, Equatable {
 }
 
 public enum OrcaLayoutParser {
-    public static func parseActiveTab(from jsonData: Data) -> OrcaActiveTab? {
+    /// `orca worktree ps --json` の出力から，画面に表示中のワークスペースの ID を取り出す．
+    public static func parseActiveWorktreeID(from jsonData: Data) -> String? {
+        guard
+            let rootObj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+            let ok = rootObj["ok"] as? Bool, ok,
+            let result = rootObj["result"] as? [String: Any],
+            let worktrees = result["worktrees"] as? [[String: Any]]
+        else {
+            return nil
+        }
+        return worktrees.first { $0["isActive"] as? Bool == true }?["worktreeId"] as? String
+    }
+
+    /// - Parameter worktreeID: 指定すると，そのワークスペースのタブだけを対象にする．
+    public static func parseActiveTab(from jsonData: Data, worktreeID targetID: String? = nil) -> OrcaActiveTab? {
         guard
             let rootObj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
             let ok = rootObj["ok"] as? Bool, ok,
@@ -566,6 +580,7 @@ public enum OrcaLayoutParser {
 
         for layout in layouts {
             let worktreeID = layout["worktreeId"] as? String ?? ""
+            if let targetID, worktreeID != targetID { continue }
             guard let rootNode = layout["root"] as? [String: Any] else { continue }
             if let found = findActiveTabInNode(rootNode, worktreeID: worktreeID) {
                 return found
@@ -668,7 +683,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 }
 
 public enum CLIParser {
-    public static let versionString = "0.5.0"
+    public static let versionString = "0.5.1"
 
     public static func parse(
         arguments: [String],

@@ -63,7 +63,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 | --- | --- | --- | --- | --- | --- |
 | **Ghostty** | Tab ID looked up by TTY (front tab on versions that do not expose the TTY) | Yes | Direct, to the originating tab | Automation | 1.4.0: lookup and sending |
 | **WezTerm** | Pane ID (`WEZTERM_PANE`) | Yes (`wezterm cli`) | Direct, to the originating pane | None | 20240203: tracking and sending |
-| **Orca** | Tab ID (`ORCA_PANE_KEY`) | Yes (`orca` CLI) | Direct, to the originating terminal | None | Not since the latest changes |
+| **Orca** | Tab ID (`ORCA_PANE_KEY`) | Yes (`orca` CLI) | Direct, to the originating terminal | None | 1.4.261: tracking and sending |
 | **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | 3.7.10: session identification only (tab following and sending not yet) |
 | **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | Window identification only (tab following and copying not since the latest changes) |
 | **Warp** | Tabs cannot be identified; one memo is shared by the whole app | Per app | Copies to clipboard and focuses the app | None | Not yet |
@@ -166,11 +166,11 @@ This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links
 
 ### Option 3: Download Release Archive
 
-1. Download `QuickMemo-v0.5.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
+1. Download `QuickMemo-v0.5.1-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
 
 ```bash
-cd QuickMemo-v0.5.0-macos-universal
+cd QuickMemo-v0.5.1-macos-universal
 ./install.sh
 ```
 
