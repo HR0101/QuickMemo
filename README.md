@@ -72,6 +72,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 **If the memo's tab is not available, nothing is sent to another tab.** When that tab was closed, the terminal does not respond, or permission is missing, the text is copied to the clipboard and "Copied" is shown instead.
 
 - **Splits**: Ghostty and Orca share one memo per tab, and Ghostty sends to the focused pane of that tab. iTerm2 and WezTerm keep a separate memo per pane.
+- **Terminal.app and other TTY-based terminals**: macOS can reuse a TTY after its tab closes, so a new tab may show the memo of a closed one. Clear memos you no longer need with `!m -c`.
 - **tmux and older Ghostty versions**: The originating tab cannot be determined from inside tmux, or in Ghostty versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
 
 ---
@@ -165,11 +166,11 @@ This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links
 
 ### Option 3: Download Release Archive
 
-1. Download `QuickMemo-v0.4.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
+1. Download `QuickMemo-v0.5.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
 
 ```bash
-cd QuickMemo-v0.4.0-macos-universal
+cd QuickMemo-v0.5.0-macos-universal
 ./install.sh
 ```
 

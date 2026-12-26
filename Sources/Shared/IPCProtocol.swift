@@ -668,7 +668,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 }
 
 public enum CLIParser {
-    public static let versionString = "0.4.0"
+    public static let versionString = "0.5.0"
 
     public static func parse(
         arguments: [String],

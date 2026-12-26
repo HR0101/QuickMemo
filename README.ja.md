@@ -72,6 +72,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 **メモのタブへ送れないときに、別のタブへ送ることはありません。** そのタブが閉じられている、ターミナルが応答しない、権限がないといった場合は、メモをクリップボードへコピーして「クリップボードへ」と表示します。
 
 - **画面分割**: Ghostty と Orca では 1 つのタブで 1 つのメモを共有し、Ghostty ではタブ内で選択中のペインへ送信します。iTerm2 と WezTerm ではペインごとに別のメモになります。
+- **Terminal.app など TTY で識別するターミナル**: タブを閉じた後に macOS が同じ TTY を再利用すると、新しいタブに閉じたタブのメモが表示されることがあります。不要なメモは `!m -c` でクリアしてください。
 - **tmux と古い Ghostty**: tmux の中や、TTY を取得できない版の Ghostty では、元のタブを特定できません。`!m` を実行した時点で前面にあるタブのメモとして扱い、送信先もそのタブになります。
 
 ---
@@ -165,11 +166,11 @@ Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.
 
 ### 方法3: Release アーカイブからインストール
 
-1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.4.0-macos-universal.zip` をダウンロードして解凍します。
+1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.5.0-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
 
 ```bash
-cd QuickMemo-v0.4.0-macos-universal
+cd QuickMemo-v0.5.0-macos-universal
 ./install.sh
 ```
 
