@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-27
 
 ### Added
 - **Saving memos** (off by default): keep memos for 1, 7, or 30 days and restore them after a restart. Memos return to their tab only while the same terminal process is running; otherwise move them with `--restore` or the menu bar.
