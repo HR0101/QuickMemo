@@ -50,6 +50,13 @@ struct QuickMemoTestsRunner {
             testTerminalScripts()
             testWezTermCLI()
             testProcessRunner()
+            try testMemoArchive()
+            try testMemoArchiveFile()
+            testAttachDetachedSession()
+            testDetachSession()
+            testMemoSearch()
+            try testPromptTemplates()
+            try testPersistenceCLIOptions()
             try testCLIParser()
             try testIPCRoundTrip()
         } catch {
@@ -456,6 +463,297 @@ struct QuickMemoTestsRunner {
             badColor = true
         }
         expect(badColor, "invalid --color throws CLIParseError")
+    }
+
+    private func makeTemporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quickmemo-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func permissions(of url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+    }
+
+    private mutating func testMemoArchive() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+
+        func session(_ id: String, _ text: String, age: TimeInterval = 0, excluded: Bool = false) -> MemoSession {
+            MemoSession(
+                contextID: id,
+                label: id,
+                pages: [MemoPage(text: text)],
+                updatedAt: now.addingTimeInterval(-age),
+                isExcludedFromSaving: excluded
+            )
+        }
+
+        let sessions = [
+            session("ghostty:tab-1", "keep"),
+            session("ghostty:tab-2", "secret", excluded: true),
+            session("ghostty:tab-3", " \n"),
+            session("ghostty:tab-4", "old", age: 8 * day),
+        ]
+        func saved(_ retention: MemoRetention) -> [String] {
+            MemoArchiver.savedMemos(from: sessions, retention: retention, now: now, terminal: { _ in nil }).map(\.contextID)
+        }
+        expectEqual(saved(.off), [], "nothing is saved when saving is off")
+        expectEqual(saved(.sevenDays), ["ghostty:tab-1"], "excluded, blank and expired memos are not saved")
+        expectEqual(saved(.thirtyDays), ["ghostty:tab-1", "ghostty:tab-4"], "retention decides what has expired")
+
+        let owner = TerminalOwner(bundleID: TerminalBundleID.ghostty, pid: getpid())
+        expectEqual(owner?.isStillRunning, true, "a live process is recognized")
+        var reused = owner
+        reused?.processIdentifier = "\(getpid())@0.0"
+        expectEqual(reused?.isStillRunning, false, "a reused PID is not mistaken for the same process")
+
+        let memos = [
+            SavedMemo(session: session("ghostty:tab-1", "tab"), terminal: owner),
+            SavedMemo(session: session("tty:/dev/ttys001", "unknown terminal"), terminal: nil),
+            SavedMemo(session: session("global", "global"), terminal: nil),
+            SavedMemo(session: session("global-old", "old", age: 2 * day), terminal: nil),
+        ]
+        func restore(_ retention: MemoRetention, running: Bool) -> [RestoredMemo] {
+            MemoArchiver.restoredMemos(from: memos, retention: retention, now: now, isRunning: { _ in running })
+        }
+        let same = restore(.oneDay, running: true)
+        expectEqual(same.count, 3, "expired memos are not restored")
+        expectEqual(same[0].session.contextID, "ghostty:tab-1", "tab memos stay on their tab while the terminal keeps running")
+        expectEqual(same[0].terminal, owner, "the owning terminal is restored")
+        expect(MemoArchiver.isDetached(same[1].session.contextID), "memos without a known terminal are detached")
+        expectEqual(same[2].session.contextID, "global", "the global memo keeps its ID")
+
+        let restarted = restore(.oneDay, running: false)
+        expect(
+            MemoArchiver.isDetached(restarted[0].session.contextID),
+            "tab memos are detached after the terminal restarts, because tab IDs may be reused"
+        )
+        expectEqual(restarted[0].session.currentPage.text, "tab", "detached memos keep their text")
+        expectEqual(
+            TerminalSendRouter.route(contextID: restarted[0].session.contextID, terminalHandle: nil, knownBundleID: nil),
+            .clipboard(activateBundleID: nil),
+            "detached memos are never sent to a terminal"
+        )
+        expectEqual(restore(.off, running: true), [], "nothing is restored when saving is off")
+    }
+
+    private mutating func testMemoArchiveFile() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("data", isDirectory: true)
+        let file = MemoArchiveFile(url: directory.appendingPathComponent("memos.json"))
+        expectEqual(file.load(), [], "a missing file loads as empty")
+
+        let updatedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let memo = SavedMemo(
+            session: MemoSession(
+                contextID: "global",
+                label: "日本語",
+                pages: [MemoPage(text: "一\n\"二\""), MemoPage(text: "three")],
+                activePageIndex: 1,
+                colorTag: .blue,
+                updatedAt: updatedAt
+            ),
+            terminal: TerminalOwner(bundleID: TerminalBundleID.ghostty, pid: getpid())
+        )
+        try file.save([memo])
+        expectEqual(file.load(), [memo], "saved memos round-trip")
+        expectEqual(permissions(of: file.url), 0o600, "the memo file is private")
+        expectEqual(permissions(of: directory), 0o700, "the data folder is private")
+        let backupValues = try file.url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        expectEqual(backupValues.isExcludedFromBackup, true, "the memo file is excluded from backups")
+
+        try file.save([memo, memo])
+        expectEqual(permissions(of: file.url), 0o600, "overwriting keeps the file private")
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        expectEqual(names, ["memos.json"], "no temporary files are left behind")
+
+        try Data("{broken".utf8).write(to: file.url)
+        expectEqual(file.load(), [], "a corrupt file does not prevent startup")
+        expect(FileManager.default.fileExists(atPath: file.corruptURL.path), "a corrupt file is set aside")
+        expectEqual(permissions(of: file.corruptURL), 0o600, "the corrupt copy is private")
+
+        try file.save([memo])
+        try file.deleteAll()
+        expectEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [], "turning saving off removes every copy")
+
+        try file.save([memo])
+        try file.save([])
+        expect(!FileManager.default.fileExists(atPath: file.url.path), "clearing all memos removes the file")
+    }
+
+    private mutating func testAttachDetachedSession() {
+        func pages(_ count: Int) -> [MemoPage] { (1...count).map { MemoPage(text: "p\($0)") } }
+
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(contextID: "saved:a", pages: pages(2), activePageIndex: 1, colorTag: .red))
+        expectEqual(store.attachDetachedSession("saved:a", to: "ghostty:tab-1"), .attached, "restores into an empty tab")
+        expectEqual(store.session(for: "ghostty:tab-1")?.pages.map(\.text), ["p1", "p2"], "pages move to the tab")
+        expectEqual(store.session(for: "ghostty:tab-1")?.colorTag, .red, "color moves to an empty tab")
+        expect(store.session(for: "saved:a") == nil, "the detached copy is removed")
+
+        store.updateSession(MemoSession(contextID: "saved:b", pages: pages(3), isExcludedFromSaving: true))
+        expectEqual(store.attachDetachedSession("saved:b", to: "ghostty:tab-1"), .attached, "restores next to existing pages")
+        expectEqual(store.session(for: "ghostty:tab-1")?.pages.count, 5, "existing pages are kept")
+        expectEqual(store.session(for: "ghostty:tab-1")?.activePageIndex, 2, "the restored page is shown")
+        expectEqual(store.session(for: "ghostty:tab-1")?.isExcludedFromSaving, true, "never-save is inherited")
+
+        store.updateSession(MemoSession(contextID: "saved:c", pages: pages(1)))
+        expectEqual(store.attachDetachedSession("saved:c", to: "ghostty:tab-1"), .tooManyPages, "the page limit is respected")
+        expect(store.session(for: "saved:c") != nil, "a memo that does not fit is not lost")
+        expectEqual(store.attachDetachedSession("saved:x", to: "ghostty:tab-1"), .notFound, "an unknown ID is reported")
+        expectEqual(store.attachDetachedSession("ghostty:tab-1", to: "global"), .notFound, "other tabs' memos cannot be taken")
+    }
+
+    private mutating func testDetachSession() {
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(
+            contextID: "wezterm:0",
+            label: "old",
+            pages: [MemoPage(text: "one"), MemoPage(text: "two")],
+            activePageIndex: 1,
+            colorTag: .green,
+            terminalHandle: "handle",
+            frame: SessionRect(x: 1, y: 2, width: 3, height: 4),
+            isExcludedFromSaving: true
+        ))
+        let detachedID = store.detachSession("wezterm:0")
+        expect(detachedID.map(MemoArchiver.isDetached) == true, "a memo of a closed terminal gets a detached ID")
+        expect(store.session(for: "wezterm:0") == nil, "a new tab that reuses the ID starts without the old memo")
+        let detached = detachedID.flatMap { store.session(for: $0) }
+        expectEqual(detached?.pages.map(\.text), ["one", "two"], "pages are kept")
+        expectEqual(detached?.activePageIndex, 1, "the shown page is kept")
+        expectEqual(detached?.colorTag, .green, "the color is kept")
+        expectEqual(detached?.frame, SessionRect(x: 1, y: 2, width: 3, height: 4), "the frame is kept")
+        expectEqual(detached?.isExcludedFromSaving, true, "never-save is kept")
+        expectEqual(detached?.terminalHandle, nil, "the stale terminal handle is dropped")
+        expectEqual(store.detachedSessions.map(\.contextID), [detachedID], "the memo can be restored")
+
+        store.updateSession(MemoSession(contextID: "wezterm:1"))
+        expectEqual(store.detachSession("wezterm:1"), nil, "empty memos are dropped")
+        expect(store.session(for: "wezterm:1") == nil, "dropped memos leave nothing behind")
+        store.updateSession(MemoSession(contextID: "global", pages: [MemoPage(text: "g")]))
+        expectEqual(store.detachSession("global"), nil, "the global memo does not belong to a tab")
+        expect(store.session(for: "global") != nil, "the global memo is kept")
+    }
+
+    private mutating func testMemoSearch() {
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let sessions = [
+            MemoSession(contextID: "1", label: "Backend", pages: [MemoPage(text: "first line\nFix the API error")], updatedAt: base),
+            MemoSession(contextID: "2", label: "api notes", pages: [MemoPage(text: "見出し")], updatedAt: base.addingTimeInterval(60)),
+            MemoSession(contextID: "3", label: "Secret", pages: [MemoPage(text: "api key")], updatedAt: base, isExcludedFromSaving: true),
+        ]
+        func ids(_ query: String, since: Date? = nil) -> [String] {
+            MemoSearch.search(sessions, query: query, updatedSince: since).map(\.contextID)
+        }
+        expectEqual(ids("API"), ["2", "1"], "title and body match, newest first, without never-save memos")
+        expectEqual(ids("ＡＰＩ"), ["2", "1"], "full-width text matches")
+        expectEqual(ids("api error"), ["1"], "every word must match")
+        expectEqual(ids("missing"), [], "no match returns nothing")
+        expectEqual(ids("", since: base.addingTimeInterval(30)), ["2"], "memos can be filtered by date alone")
+        expectEqual(MemoSearch.search(sessions, query: "error").first?.snippet, "Fix the API error", "the matching line is shown")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        func since(_ raw: String) -> Date? { SinceParser.parse(raw, now: base, calendar: calendar) }
+        expectEqual(since("2d"), base.addingTimeInterval(-172_800), "days are parsed")
+        expectEqual(since("12h"), base.addingTimeInterval(-43_200), "hours are parsed")
+        expectEqual(since("2026-12-27"), Date(timeIntervalSince1970: 1_798_297_200), "dates start at local midnight")
+        for invalid in ["", "d", "0d", "-1d", "7w", "2026-13-01", "yesterday"] {
+            expectEqual(since(invalid), nil, "invalid --since '\(invalid)' is rejected")
+        }
+    }
+
+    private mutating func testPromptTemplates() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let templates = PromptTemplateStore(directory: root.appendingPathComponent("Templates", isDirectory: true))
+
+        func error(_ body: () throws -> Void) -> PromptTemplateError? {
+            do {
+                try body()
+                return nil
+            } catch {
+                return error as? PromptTemplateError
+            }
+        }
+
+        expectEqual(templates.names(), [], "a missing folder has no templates")
+        try templates.save("レビューして\n", named: "コード レビュー", overwrite: false)
+        try templates.save("b", named: "fix", overwrite: false)
+        expectEqual(templates.names().sorted(), ["fix", "コード レビュー"], "templates are listed by name")
+        expectEqual(try templates.text(named: "コード レビュー"), "レビューして\n", "template text round-trips")
+        expectEqual(
+            permissions(of: templates.directory.appendingPathComponent("fix.md")), 0o600, "template files are private"
+        )
+
+        expectEqual(error { try templates.save("c", named: "fix", overwrite: false) }, .alreadyExists("fix"), "no silent overwrite")
+        try templates.save("c", named: "fix", overwrite: true)
+        expectEqual(try templates.text(named: "fix"), "c", "overwrite replaces the text")
+        expectEqual(error { try templates.save(" \n", named: "blank", overwrite: false) }, .empty, "blank templates are rejected")
+
+        for name in ["", "../evil", "a/b", ".hidden", "a:b", "a\nb", " padded", String(repeating: "x", count: 65)] {
+            expectEqual(
+                error { try templates.save("x", named: name, overwrite: true) }, .invalidName(name), "unsafe name is rejected"
+            )
+            expectEqual(error { _ = try templates.text(named: name) }, .invalidName(name), "unsafe name cannot be read")
+        }
+
+        try templates.delete(named: "fix")
+        expectEqual(error { _ = try templates.text(named: "fix") }, .notFound("fix"), "deleted templates are gone")
+        expectEqual(error { try templates.delete(named: "fix") }, .notFound("fix"), "deleting twice is reported")
+    }
+
+    private mutating func testPersistenceCLIOptions() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func parse(_ arguments: String...) throws -> CLIAction {
+            try CLIParser.parse(arguments: arguments, now: now, templateText: { "<\($0)>" })
+        }
+
+        expectEqual(
+            try parse("--find", "api error", "--since", "1d"),
+            .request(IPCRequest(
+                command: .search, text: "api error", focus: false, updatedSince: now.addingTimeInterval(-86_400)
+            )),
+            "--find with --since"
+        )
+        expectEqual(
+            try parse("--since", "1h"),
+            .request(IPCRequest(command: .search, text: "", focus: false, updatedSince: now.addingTimeInterval(-3_600))),
+            "--since alone lists recent memos"
+        )
+        expectEqual(try parse("--restore"), .request(IPCRequest(command: .restore)), "--restore without an ID")
+        expectEqual(try parse("--restore", "ab12"), .request(IPCRequest(command: .restore, text: "ab12")), "--restore with an ID")
+        expectEqual(
+            try parse("--no-save", "secret"),
+            .request(IPCRequest(command: .open, text: "secret", excludeFromSaving: true)),
+            "--no-save applies to the opened memo"
+        )
+        expectEqual(
+            try parse("--template", "review", "extra"),
+            .request(IPCRequest(command: .open, text: "<review>\nextra")),
+            "--template text precedes other text"
+        )
+        expectEqual(try parse("--templates"), .listTemplates, "--templates")
+        expectEqual(
+            try parse("--save-template", "review", "-r", "--page", "2"),
+            .saveTemplate(name: "review", overwrite: true, request: IPCRequest(command: .print, pageIndex: 2)),
+            "--save-template reads the chosen page"
+        )
+        expectEqual(try parse("--delete-template", "review"), .deleteTemplate(name: "review"), "--delete-template")
+
+        for arguments in [["--since", "soon"], ["--find"], ["--template"], ["--save-template"]] {
+            var rejected = false
+            do {
+                _ = try CLIParser.parse(arguments: arguments, now: now)
+            } catch is CLIParseError {
+                rejected = true
+            }
+            expect(rejected, "\(arguments.joined(separator: " ")) is rejected")
+        }
     }
 
     private mutating func testIPCRoundTrip() throws {

@@ -1,0 +1,82 @@
+import Foundation
+
+public struct MemoSearchResult: Codable, Sendable, Equatable {
+    public var contextID: String
+    public var label: String
+    public var updatedAt: Date
+    /// 本文で最初に一致した行．タイトルだけが一致した場合は本文の最初の行．
+    public var snippet: String
+
+    public init(contextID: String, label: String, updatedAt: Date, snippet: String) {
+        self.contextID = contextID
+        self.label = label
+        self.updatedAt = updatedAt
+        self.snippet = snippet
+    }
+}
+
+public enum MemoSearch {
+    private static let snippetLimit = 80
+
+    /// タイトルまたは本文に，空白で区切ったすべての語を含むメモを新しい順に返す．
+    /// 大文字と小文字，全角と半角は区別しない．語が空なら更新日時だけで絞り込む．
+    public static func search(
+        _ sessions: [MemoSession],
+        query: String,
+        updatedSince: Date? = nil
+    ) -> [MemoSearchResult] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return sessions
+            .filter { session in
+                guard session.isSavable else { return false }
+                if let updatedSince, session.updatedAt < updatedSince { return false }
+                let haystack = ([session.label] + session.pages.map(\.text)).joined(separator: "\n")
+                return terms.allSatisfy { contains(haystack, $0) }
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .map {
+                MemoSearchResult(
+                    contextID: $0.contextID,
+                    label: $0.label,
+                    updatedAt: $0.updatedAt,
+                    snippet: snippet(in: $0, terms: terms)
+                )
+            }
+    }
+
+    private static func contains(_ text: String, _ term: String) -> Bool {
+        text.range(of: term, options: [.caseInsensitive, .widthInsensitive]) != nil
+    }
+
+    private static func snippet(in session: MemoSession, terms: [String]) -> String {
+        let lines = session.pages
+            .flatMap { $0.text.split(whereSeparator: \.isNewline) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let match = lines.first { line in terms.contains { contains(line, $0) } } ?? lines.first ?? ""
+        return match.count > snippetLimit ? match.prefix(snippetLimit) + "…" : match
+    }
+}
+
+/// `--since` の値を日時に変換する．`7d`，`12h`，`2026-12-27` の形式を受け付ける．
+public enum SinceParser {
+    private static let secondsPerHour: TimeInterval = 3_600
+    private static let secondsPerDay: TimeInterval = 86_400
+
+    public static func parse(_ raw: String, now: Date, calendar: Calendar = .current) -> Date? {
+        if let unit = raw.last, let amount = Int(raw.dropLast()), amount > 0 {
+            switch unit {
+            case "h": return now.addingTimeInterval(-TimeInterval(amount) * secondsPerHour)
+            case "d": return now.addingTimeInterval(-TimeInterval(amount) * secondsPerDay)
+            default: break
+            }
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.isLenient = false
+        return formatter.date(from: raw)
+    }
+}

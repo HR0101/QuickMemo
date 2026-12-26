@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotkeyManager: GlobalHotkeyManager?
     private var ipcServer: IPCServer?
     private var statusItem: NSStatusItem?
+    private var memoSaver: MemoSaver?
 
     private var automationWarningText: String?
 
@@ -25,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var opacitySubmenu: NSMenu?
     private var colorSubmenu: NSMenu?
     private var exportDirMenuItem: NSMenuItem?
+    private var quitMenuItem: NSMenuItem?
+    private var templatesMenuController: TemplatesMenuController?
+    private var savingMenuController: SavingMenuController?
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -46,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let controller = MemoWindowController { [weak self] in
+            self?.memoSaver?.scheduleSave()
             self?.refreshStatusMenuItems()
         }
         self.windowController = controller
@@ -100,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.windowController?.updateLabel(newLabel, for: contextID)
         }
 
+        contextWatcher.onTabsInvalidated = { [weak controller] contextIDs in
+            controller?.detachSessions(contextIDs)
+        }
+
         let hkManager = GlobalHotkeyManager()
         hkManager.onHotKeyPressed = { [weak controller] in
             controller?.handleGlobalHotkey()
@@ -107,7 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hkManager.register(preset: AppPreferences.shared.hotkeyPreset)
         self.hotkeyManager = hkManager
 
+        let saver = MemoSaver(controller: controller, watcher: contextWatcher)
+        self.memoSaver = saver
+        self.savingMenuController = SavingMenuController(controller: controller, saver: saver)
+        self.templatesMenuController = TemplatesMenuController(controller: controller)
+
         setupStatusItem()
+        saver.restore()
         contextWatcher.start()
 
         let server = IPCServer { [weak self] request, reply in
@@ -146,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        memoSaver?.saveNow()
         hotkeyManager?.unregisterAll()
         watcher?.stop()
         ipcServer?.stop()
@@ -239,6 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        if let templatesMenuController {
+            menu.addItem(templatesMenuController.makeMenuItem())
+        }
+
         let sessionsMenu = NSMenu(title: L10n.tr(ja: "タブ別メモ一覧", en: "Tab Memos"))
         let sessionsItem = NSMenuItem(title: L10n.tr(ja: "タブ別メモ一覧", en: "Tab Memos"), action: nil, keyEquivalent: "")
         sessionsItem.submenu = sessionsMenu
@@ -286,17 +306,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: ""
         )
         exportDirItem.target = self
+        if let savingMenuController {
+            menu.addItem(savingMenuController.makeMenuItem())
+        }
         menu.addItem(exportDirItem)
         self.exportDirMenuItem = exportDirItem
 
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: L10n.tr(ja: "QuickMemo を終了 (全メモ破棄)", en: "Quit QuickMemo (Discard All Memos)"),
+            title: "",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
         menu.addItem(quitItem)
+        self.quitMenuItem = quitItem
 
         item.menu = menu
         self.statusItem = item
@@ -321,6 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinMenuItem?.state = windowController.isPinned ? .on : .off
         copyMenuItem?.isEnabled = hasText
         clearMenuItem?.isEnabled = hasText
+
+        quitMenuItem?.title = AppPreferences.shared.memoRetention.isEnabled
+            ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
+            : L10n.tr(ja: "QuickMemo を終了 (全メモ破棄)", en: "Quit QuickMemo (Discard All Memos)")
 
         let activePreset = AppPreferences.shared.hotkeyPreset
         hotkeySubmenu?.items.forEach { item in
@@ -422,10 +450,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuClearAllMemos() {
         windowController?.clearAllSessions()
+        memoSaver?.saveNow()
     }
 
     @objc private func menuSelectSession(_ sender: NSMenuItem) {
         guard let contextID = sender.representedObject as? String else { return }
+        // 復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
+        if MemoArchiver.isDetached(contextID),
+           let activeID = windowController?.activeContextID,
+           !MemoArchiver.isDetached(activeID),
+           windowController?.attachDetachedSession(contextID, to: activeID, label: nil, focus: true) == .attached
+        {
+            return
+        }
         windowController?.activateSessionFromMenu(contextID: contextID)
     }
 
@@ -503,8 +540,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
 
+        case .search:
+            guard AppPreferences.shared.memoRetention.isEnabled else {
+                reply(IPCResponse(ok: false, message: Self.savingIsOffMessage))
+                return
+            }
+            let results = MemoSearch.search(
+                windowController.allSessions(), query: request.text ?? "", updatedSince: request.updatedSince
+            )
+            reply(IPCResponse(ok: true, searchResults: results))
+            return
+
         case .clear where request.all == true:
             windowController.clearAllSessions()
+            memoSaver?.saveNow()
             reply(
                 IPCResponse(
                     ok: true,
@@ -521,7 +570,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let explicitHandle = request.context?.terminalHandle
-        watcher.resolveCLIContext(request.context) { contextID, label, _, termFrame in
+        watcher.resolveCLIContext(request.context) { [weak self] contextID, label, _, termFrame in
+            if let excluded = request.excludeFromSaving {
+                windowController.setExcludedFromSaving(excluded, for: contextID)
+                self?.memoSaver?.saveNow()
+            }
             let effectiveHandle = explicitHandle ?? watcher.terminalHandle(for: contextID)
 
             switch request.command {
@@ -673,9 +726,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     )
                 )
 
-            case .ping, .list, .quit:
+            case .restore:
+                reply(Self.restore(
+                    id: request.text,
+                    to: contextID,
+                    label: label,
+                    terminalWindowFrame: termFrame,
+                    focus: request.focus,
+                    controller: windowController
+                ))
+
+            case .ping, .list, .search, .quit:
                 break
             }
+        }
+    }
+}
+
+extension AppDelegate {
+    private static var savingIsOffMessage: String {
+        L10n.tr(
+            ja: "メモの保存がオフのため検索できません．メニューバーの「メモの保存」で期間を選んでください",
+            en: "Search needs saving to be on. Choose a period under \"Save Memos\" in the menu bar"
+        )
+    }
+
+    private static func restore(
+        id: String?,
+        to contextID: String,
+        label: String,
+        terminalWindowFrame: NSRect?,
+        focus: Bool,
+        controller: MemoWindowController
+    ) -> IPCResponse {
+        let requestedID = id.map { MemoArchiver.isDetached($0) ? $0 : MemoArchiver.detachedPrefix + $0 }
+        guard let sourceID = requestedID ?? controller.detachedSessions.first?.contextID else {
+            return IPCResponse(ok: false, message: L10n.tr(ja: "復元できるメモはありません", en: "No memos to restore"))
+        }
+        switch controller.attachDetachedSession(
+            sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus
+        ) {
+        case .attached:
+            return IPCResponse(ok: true, visible: controller.isWindowVisible, contextID: contextID, label: label)
+        case .notFound:
+            return IPCResponse(
+                ok: false, message: L10n.tr(ja: "メモが見つかりません: \(sourceID)", en: "Memo not found: \(sourceID)")
+            )
+        case .tooManyPages:
+            return IPCResponse(ok: false, message: L10n.tr(
+                ja: "このタブのメモと合わせて\(MemoSession.maxPages)ページを超えるため復元できません",
+                en: "Restoring would exceed \(MemoSession.maxPages) pages in this tab"
+            ))
         }
     }
 }

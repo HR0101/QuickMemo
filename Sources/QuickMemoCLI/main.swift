@@ -133,7 +133,9 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
         return response.visible == true
     case .clear:
         return request.show == true
-    case .hide, .copy, .print, .setPin, .list, .export, .quit, .ping:
+    case .restore:
+        return response.ok
+    case .hide, .copy, .print, .setPin, .list, .export, .search, .quit, .ping:
         return false
     }
 }
@@ -151,17 +153,64 @@ private func formatSessionsList(_ sessions: [SessionSummary]) {
     }
 }
 
+private func formatSearchResults(_ results: [MemoSearchResult]) {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "yyyy-MM-dd HH:mm"
+    for result in results {
+        print("\(formatter.string(from: result.updatedAt))  \(result.label)  [\(result.contextID)]")
+        print("    \(result.snippet)")
+    }
+}
+
+/// 応答の内容を表示し，終了コードを返す．
+private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
+    switch request.command {
+    case .print:
+        if let text = response.text, !text.isEmpty {
+            print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
+        }
+    case .list:
+        formatSessionsList(response.sessions ?? [])
+    case .search where response.ok:
+        formatSearchResults(response.searchResults ?? [])
+    case .export where response.ok:
+        if let path = response.exportPath { print(path) }
+    case .export:
+        fputs("Error exporting memo: \(response.message ?? "unknown error")\n", stderr)
+    case .search, .restore:
+        if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
+    default:
+        break
+    }
+    return response.ok ? 0 : 1
+}
+
+/// 起動していなくても，保存されたメモが対象になり得る操作か．
+private func needsSavedMemos(_ command: MemoCommand) -> Bool {
+    switch command {
+    case .print, .list, .clear, .copy, .export, .search, .restore: return true
+    case .open, .toggle, .hide, .setPin, .quit, .ping: return false
+    }
+}
+
 private func runCLI() -> Int32 {
     let programName = URL(fileURLWithPath: CommandLine.arguments.first ?? "memo").lastPathComponent
     let args = Array(CommandLine.arguments.dropFirst())
     let context = detectTerminalContext()
 
+    let templates = PromptTemplateStore()
+
     let action: CLIAction
     do {
-        action = try CLIParser.parse(arguments: args, context: context) {
-            let data = FileHandle.standardInput.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
-        }
+        action = try CLIParser.parse(
+            arguments: args,
+            context: context,
+            templateText: { try templates.text(named: $0) },
+            stdinText: {
+                let data = FileHandle.standardInput.readDataToEndOfFile()
+                return String(data: data, encoding: .utf8) ?? ""
+            }
+        )
     } catch {
         fputs("Error: \(error.localizedDescription)\n", stderr)
         return 2
@@ -174,11 +223,33 @@ private func runCLI() -> Int32 {
     case .version:
         print("quick-memo \(CLIParser.versionString)")
         return 0
+    case .listTemplates:
+        templates.names().forEach { print($0) }
+        return 0
+    case .saveTemplate(let name, let overwrite, let request):
+        do {
+            let client = IPCClient()
+            let text = client.isServerReachable() ? try client.send(request, timeoutMs: 2500).text ?? "" : ""
+            try templates.save(text, named: name, overwrite: overwrite)
+            return 0
+        } catch {
+            fputs("Error: \(error.localizedDescription)\n", stderr)
+            return 1
+        }
+    case .deleteTemplate(let name):
+        do {
+            try templates.delete(named: name)
+            return 0
+        } catch {
+            fputs("Error: \(error.localizedDescription)\n", stderr)
+            return 1
+        }
     case .request(let request):
         let client = IPCClient()
         let alreadyRunning = client.isServerReachable()
+        let hasSavedMemos = FileManager.default.fileExists(atPath: MemoArchiveFile().url.path)
 
-        if !alreadyRunning {
+        if !alreadyRunning, !(hasSavedMemos && needsSavedMemos(request.command)) {
             switch request.command {
             case .quit, .hide, .print, .list:
                 return 0
@@ -195,21 +266,10 @@ private func runCLI() -> Int32 {
         if alreadyRunning {
             do {
                 let response = try client.send(request, timeoutMs: 2500)
-                if request.command == .print, let text = response.text, !text.isEmpty {
-                    print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
-                } else if request.command == .list, let sessions = response.sessions {
-                    formatSessionsList(sessions)
-                } else if request.command == .export {
-                    if response.ok, let path = response.exportPath {
-                        print(path)
-                    } else if let msg = response.message {
-                        fputs("Error exporting memo: \(msg)\n", stderr)
-                    }
-                }
                 if shouldActivateAfterResponse(request, response), let appURL = resolveAppBundleURL() {
                     _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
                 }
-                return response.ok ? 0 : 1
+                return report(response, for: request)
             } catch {
                 fputs("Error communicating with QuickMemo: \(error.localizedDescription)\n", stderr)
                 return 1
@@ -221,7 +281,9 @@ private func runCLI() -> Int32 {
             return 1
         }
 
-        let launched = launchViaOpen(appBundleURL: appURL, focus: request.focus, waitForIPC: true)
+        let launched = launchViaOpen(
+            appBundleURL: appURL, focus: request.focus && !needsSavedMemos(request.command), waitForIPC: true
+        )
             || launchDirectDetached(appBundleURL: appURL, waitForIPC: true)
         guard launched else {
             fputs("Error: Failed to launch QuickMemo.app at \(appURL.path)\n", stderr)
@@ -229,8 +291,7 @@ private func runCLI() -> Int32 {
         }
 
         do {
-            let response = try waitForServerAndSend(client: client, request: request)
-            return response.ok ? 0 : 1
+            return report(try waitForServerAndSend(client: client, request: request), for: request)
         } catch {
             fputs("Error: QuickMemo launched but IPC did not respond: \(error.localizedDescription)\n", stderr)
             return 1

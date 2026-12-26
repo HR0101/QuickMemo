@@ -229,6 +229,84 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return session.currentPage.text
     }
 
+    func allSessions() -> [MemoSession] {
+        saveCurrentSessionUIState()
+        return Array(store.sessions.values)
+    }
+
+    func addRestoredSessions(_ sessions: [MemoSession]) {
+        for session in sessions where store.session(for: session.contextID) == nil {
+            store.updateSession(session)
+        }
+        onStateChanged?()
+    }
+
+    var detachedSessions: [MemoSession] {
+        store.detachedSessions
+    }
+
+    /// 終了したターミナルのメモをタブから切り離す．
+    func detachSessions(_ contextIDs: [String]) {
+        saveCurrentSessionUIState()
+        for contextID in contextIDs where !MemoArchiver.isTabIndependent(contextID) {
+            let detachedID = store.detachSession(contextID)
+            if store.activeContextID == contextID {
+                store.activeContextID = detachedID
+            }
+            if loadedContextID == contextID {
+                // 編集中に消えないよう，表示中のメモは新しい ID のまま表示を続ける．
+                loadedContextID = detachedID
+                if detachedID == nil {
+                    loadedPageID = nil
+                    panel.orderOut(nil)
+                }
+            }
+        }
+        onStateChanged?()
+    }
+
+    /// 復元したメモを指定したタブへ移して表示する．
+    func attachDetachedSession(
+        _ detachedID: String,
+        to contextID: String,
+        label: String?,
+        terminalWindowFrame: NSRect? = nil,
+        focus: Bool
+    ) -> MemoSessionStore.AttachResult {
+        saveCurrentSessionUIState()
+        let result = store.attachDetachedSession(detachedID, to: contextID)
+        guard result == .attached else { return result }
+        // 移動元や移動先を表示中のまま保存し直すと，移したページが古い内容に戻ってしまう．
+        if loadedContextID == detachedID || loadedContextID == contextID {
+            loadedContextID = nil
+            loadedPageID = nil
+        }
+        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        return result
+    }
+
+    var isActiveSessionExcludedFromSaving: Bool {
+        store.activeContextID.flatMap { store.session(for: $0) }?.isExcludedFromSaving ?? false
+    }
+
+    func setExcludedFromSaving(_ excluded: Bool, for contextID: String? = nil) {
+        let targetID = contextID ?? store.activeContextID ?? "global"
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: targetID)
+        session.isExcludedFromSaving = excluded
+        store.updateSession(session)
+        onStateChanged?()
+    }
+
+    /// テンプレートなどの文字列を，取り消し可能な形でカーソル位置に挿入する．
+    func insertAtCursor(_ text: String) {
+        if !panel.isVisible {
+            reopenLastActiveOrDefault()
+        }
+        textView.insertText(text, replacementRange: textView.selectedRange())
+        presentPanel(focus: true, moveCursorToEnd: false)
+    }
+
     func sessionSummaries() -> [SessionSummary] {
         saveCurrentSessionUIState()
         return store.summaries()

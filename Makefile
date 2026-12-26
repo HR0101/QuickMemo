@@ -10,7 +10,10 @@ test:
 		Sources/Shared/IPCProtocol.swift \
 		Sources/Shared/IPCSocket.swift \
 		Sources/Shared/EditorHelpers.swift \
+		Sources/Shared/MemoArchive.swift \
+		Sources/Shared/MemoSearch.swift \
 		Sources/Shared/ProcessRunner.swift \
+		Sources/Shared/PromptTemplates.swift \
 		Sources/Shared/TerminalContext.swift \
 		Sources/Shared/TerminalDelivery.swift \
 		Tests/QuickMemoTests.swift \

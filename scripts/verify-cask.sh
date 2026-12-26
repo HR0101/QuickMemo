@@ -18,7 +18,10 @@ WORK_DIR="$(mktemp -d)"
 APP_DIR="$WORK_DIR/Applications"
 BREW_BIN="$(brew --prefix)/bin"
 COMMANDS=(quick-memo memo m)
-PREFERENCES="$HOME/Library/Preferences/io.github.hr0101.quickmemo.plist"
+USER_FILES=(
+  "$HOME/Library/Application Support/QuickMemo"
+  "$HOME/Library/Preferences/io.github.hr0101.quickmemo.plist"
+)
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_CASK_OPTS="--appdir=$APP_DIR"
@@ -35,9 +38,11 @@ for name in "${COMMANDS[@]}"; do
   if [[ -e "$BREW_BIN/$name" || -L "$BREW_BIN/$name" ]]; then fail "$BREW_BIN/$name already exists"; fi
 done
 
-# --zap は設定も削除するため，既存の設定がない環境（CI など）でだけ検証する．
-UNINSTALL_OPTIONS=(--cask)
-if [[ ! -e "$PREFERENCES" ]]; then UNINSTALL_OPTIONS+=(--zap); fi
+# --zap は設定，保存したメモ，テンプレートも削除するため，それらがない環境（CI など）でだけ検証する．
+UNINSTALL_OPTIONS=(--cask --zap)
+for path in "${USER_FILES[@]}"; do
+  if [[ -e "$path" ]]; then UNINSTALL_OPTIONS=(--cask); fi
+done
 
 cleanup() {
   "$BREW_BIN/quick-memo" -q >/dev/null 2>&1 || true
