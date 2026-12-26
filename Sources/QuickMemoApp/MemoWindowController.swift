@@ -245,6 +245,26 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         store.detachedSessions
     }
 
+    /// 終了したターミナルのメモをタブから切り離す．
+    func detachSessions(_ contextIDs: [String]) {
+        saveCurrentSessionUIState()
+        for contextID in contextIDs where !MemoArchiver.isTabIndependent(contextID) {
+            let detachedID = store.detachSession(contextID)
+            if store.activeContextID == contextID {
+                store.activeContextID = detachedID
+            }
+            if loadedContextID == contextID {
+                // 編集中に消えないよう，表示中のメモは新しい ID のまま表示を続ける．
+                loadedContextID = detachedID
+                if detachedID == nil {
+                    loadedPageID = nil
+                    panel.orderOut(nil)
+                }
+            }
+        }
+        onStateChanged?()
+    }
+
     /// 復元したメモを指定したタブへ移して表示する．
     func attachDetachedSession(
         _ detachedID: String,

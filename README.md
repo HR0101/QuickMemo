@@ -109,12 +109,12 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 Saving is **off by default**. To turn it on, choose 1, 7, or 30 days under **Save Memos** in the menu bar.
 
-- **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running.
-- **After the terminal restarts**: Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
+- **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running. They start hidden, so run `!m` in a tab to show its memo.
+- **After the terminal quits**: This applies even when saving is off, as long as QuickMemo keeps running. Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
 - **Deleting**: Clearing a memo also removes it from the saved file. Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
 
-> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Never Save This Tab's Memo**.
+> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Tab's Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
 Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`, and are stored regardless of the saving setting. Edit or delete them in any editor.
 
@@ -235,7 +235,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | `-f, --find <text>` | Search saved memos by title and text, newest first |
 | `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
 | `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
-| `--no-save` / `--allow-save` | Never write the current tab's memo to disk / allow it again |
+| `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again |
 | `--template <name>` | Insert a prompt template into the current page |
 | `--templates` | List prompt templates |
 | `--save-template <name>` | Save the current page as a template (`-r` to overwrite) |

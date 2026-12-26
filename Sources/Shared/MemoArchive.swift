@@ -82,7 +82,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
 public struct RestoredMemo: Sendable, Equatable {
     public var session: MemoSession
     /// タブに結び付いたまま復元できた場合のターミナル．
-    public var terminalBundleID: String?
+    public var terminal: TerminalOwner?
 }
 
 public enum MemoArchiver {
@@ -121,7 +121,7 @@ public enum MemoArchiver {
                 }
                 if let terminal = memo.terminal, isRunning(terminal) {
                     return RestoredMemo(
-                        session: memo.makeSession(contextID: memo.contextID), terminalBundleID: terminal.bundleID
+                        session: memo.makeSession(contextID: memo.contextID), terminal: terminal
                     )
                 }
                 return RestoredMemo(session: memo.makeSession(contextID: makeDetachedID()))
@@ -136,7 +136,7 @@ public enum MemoArchiver {
         detachedPrefix + UUID().uuidString.lowercased().prefix(detachedIDLength)
     }
 
-    private static func isTabIndependent(_ contextID: String) -> Bool {
+    public static func isTabIndependent(_ contextID: String) -> Bool {
         contextID == TerminalContextID.global || contextID == TerminalContextID.warp || isDetached(contextID)
     }
 }

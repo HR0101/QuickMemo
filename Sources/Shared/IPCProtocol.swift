@@ -438,6 +438,31 @@ public struct MemoSessionStore: Sendable {
         return .attached
     }
 
+    /// 終了したターミナルのタブからメモを切り離し，新しい ID を返す．同じ ID が別のタブに再利用されても，
+    /// そのタブに表示や送信をしないようにする．空のメモは残さず nil を返す．
+    @discardableResult
+    public mutating func detachSession(_ contextID: String) -> String? {
+        guard !MemoArchiver.isTabIndependent(contextID), let source = sessions[contextID] else { return nil }
+        sessions[contextID] = nil
+        guard source.hasText else { return nil }
+        let detachedID = MemoArchiver.makeDetachedID()
+        sessions[detachedID] = MemoSession(
+            contextID: detachedID,
+            label: source.label,
+            pages: source.pages,
+            activePageIndex: source.activePageIndex,
+            isPinnedOnTop: source.isPinnedOnTop,
+            isOpen: source.isOpen,
+            isCollapsed: source.isCollapsed,
+            colorTag: source.colorTag,
+            frame: source.frame,
+            expandedHeight: source.expandedHeight,
+            updatedAt: source.updatedAt,
+            isExcludedFromSaving: source.isExcludedFromSaving
+        )
+        return detachedID
+    }
+
     /// 新しい順に並べた，タブから切り離されたメモ．
     public var detachedSessions: [MemoSession] {
         sessions.values
@@ -971,7 +996,7 @@ public enum CLIParser {
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
               --restore [id]     Move a restored memo into the current tab (default: most recent)
-              --no-save          Never write current tab's memo to disk (--allow-save to undo)
+              --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
               --template <name>  Insert a prompt template into the current page
               --templates        List prompt templates
               --save-template <name>    Save the current page as a template (-r to overwrite)

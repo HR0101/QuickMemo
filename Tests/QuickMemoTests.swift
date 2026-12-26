@@ -53,6 +53,7 @@ struct QuickMemoTestsRunner {
             try testMemoArchive()
             try testMemoArchiveFile()
             testAttachDetachedSession()
+            testDetachSession()
             testMemoSearch()
             try testPromptTemplates()
             try testPersistenceCLIOptions()
@@ -520,7 +521,7 @@ struct QuickMemoTestsRunner {
         let same = restore(.oneDay, running: true)
         expectEqual(same.count, 3, "expired memos are not restored")
         expectEqual(same[0].session.contextID, "ghostty:tab-1", "tab memos stay on their tab while the terminal keeps running")
-        expectEqual(same[0].terminalBundleID, TerminalBundleID.ghostty, "the owning terminal is restored")
+        expectEqual(same[0].terminal, owner, "the owning terminal is restored")
         expect(MemoArchiver.isDetached(same[1].session.contextID), "memos without a known terminal are detached")
         expectEqual(same[2].session.contextID, "global", "the global memo keeps its ID")
 
@@ -604,6 +605,38 @@ struct QuickMemoTestsRunner {
         expect(store.session(for: "saved:c") != nil, "a memo that does not fit is not lost")
         expectEqual(store.attachDetachedSession("saved:x", to: "ghostty:tab-1"), .notFound, "an unknown ID is reported")
         expectEqual(store.attachDetachedSession("ghostty:tab-1", to: "global"), .notFound, "other tabs' memos cannot be taken")
+    }
+
+    private mutating func testDetachSession() {
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(
+            contextID: "wezterm:0",
+            label: "old",
+            pages: [MemoPage(text: "one"), MemoPage(text: "two")],
+            activePageIndex: 1,
+            colorTag: .green,
+            terminalHandle: "handle",
+            frame: SessionRect(x: 1, y: 2, width: 3, height: 4),
+            isExcludedFromSaving: true
+        ))
+        let detachedID = store.detachSession("wezterm:0")
+        expect(detachedID.map(MemoArchiver.isDetached) == true, "a memo of a closed terminal gets a detached ID")
+        expect(store.session(for: "wezterm:0") == nil, "a new tab that reuses the ID starts without the old memo")
+        let detached = detachedID.flatMap { store.session(for: $0) }
+        expectEqual(detached?.pages.map(\.text), ["one", "two"], "pages are kept")
+        expectEqual(detached?.activePageIndex, 1, "the shown page is kept")
+        expectEqual(detached?.colorTag, .green, "the color is kept")
+        expectEqual(detached?.frame, SessionRect(x: 1, y: 2, width: 3, height: 4), "the frame is kept")
+        expectEqual(detached?.isExcludedFromSaving, true, "never-save is kept")
+        expectEqual(detached?.terminalHandle, nil, "the stale terminal handle is dropped")
+        expectEqual(store.detachedSessions.map(\.contextID), [detachedID], "the memo can be restored")
+
+        store.updateSession(MemoSession(contextID: "wezterm:1"))
+        expectEqual(store.detachSession("wezterm:1"), nil, "empty memos are dropped")
+        expect(store.session(for: "wezterm:1") == nil, "dropped memos leave nothing behind")
+        store.updateSession(MemoSession(contextID: "global", pages: [MemoPage(text: "g")]))
+        expectEqual(store.detachSession("global"), nil, "the global memo does not belong to a tab")
+        expect(store.session(for: "global") != nil, "the global memo is kept")
     }
 
     private mutating func testMemoSearch() {

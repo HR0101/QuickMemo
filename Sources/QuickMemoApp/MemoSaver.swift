@@ -28,8 +28,8 @@ final class MemoSaver {
         guard retention.isEnabled else { return }
         let restored = MemoArchiver.restoredMemos(from: file.load(), retention: retention, now: Date())
         for memo in restored {
-            guard let bundleID = memo.terminalBundleID else { continue }
-            watcher?.registerTerminal(bundleID: bundleID, for: memo.session.contextID)
+            guard let terminal = memo.terminal else { continue }
+            watcher?.registerOwner(terminal, for: memo.session.contextID)
         }
         controller?.addRestoredSessions(restored.map(\.session))
     }

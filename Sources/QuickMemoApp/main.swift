@@ -105,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.windowController?.updateLabel(newLabel, for: contextID)
         }
 
+        contextWatcher.onTabsInvalidated = { [weak controller] contextIDs in
+            controller?.detachSessions(contextIDs)
+        }
+
         let hkManager = GlobalHotkeyManager()
         hkManager.onHotKeyPressed = { [weak controller] in
             controller?.handleGlobalHotkey()

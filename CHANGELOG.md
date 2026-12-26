@@ -4,9 +4,12 @@
 
 ### Added
 - **Saving memos** (off by default): keep memos for 1, 7, or 30 days and restore them after a restart. Memos return to their tab only while the same terminal process is running; otherwise move them with `--restore` or the menu bar.
-- `--no-save` and "Never Save This Tab's Memo" keep sensitive memos off the disk.
+- `--no-save` and "Don't Save This Tab's Memo" keep sensitive memos off the disk until QuickMemo quits.
 - **Search** (`--find`, `--since`) across the title, text, and update time of saved memos.
 - **Prompt templates** (`--template`, `--save-template`, `--templates`, `--delete-template`, and the menu bar).
+
+### Fixed
+- When a terminal quit while QuickMemo kept running, its memos stayed on the old tab IDs. A new terminal that reused an ID (WezTerm pane IDs start at 0 every time) could show the old memo and receive text sent from it. These memos are now kept separately and can be moved with `--restore`.
 
 ## [0.4.0] - 2026-12-27
 

@@ -340,28 +340,44 @@ final class TerminalContextWatcher {
     private(set) var lastTerminalApplication: NSRunningApplication?
     private var cachedOrcaTabTitles: [String: String] = [:]
     private var cachedOrcaTerminalHandles: [String: String] = [:]
-    /// メモを開いたターミナル．ID だけではアプリが分からない `tty:` のメモで使う．
-    private var bundleIDsByContext: [String: String] = [:]
+    /// メモを開いたターミナルのプロセス．タブ ID はこのプロセスが動いている間だけ有効．
+    private var ownersByContext: [String: TerminalOwner] = [:]
+    private var terminationObserver: NSObjectProtocol?
 
     var onObservation: ((TerminalObservation) -> Void)?
     var onLabelUpdated: ((String, String) -> Void)?
+    /// ターミナルが終了し，タブ ID が無効になったメモを知らせる．
+    var onTabsInvalidated: (([String]) -> Void)?
 
     func terminalHandle(for contextID: String) -> String? {
         cachedOrcaTerminalHandles[contextID]
     }
 
-    /// contextID のタブを持つターミナルのプロセス．起動していなければ nil．
+    /// contextID のタブを見つけたときのターミナル．後から起動した同じアプリとは区別する．
     func terminalOwner(for contextID: String) -> TerminalOwner? {
-        guard let bundleID = bundleIDsByContext[contextID] ?? TerminalSendRouter.bundleID(forContextID: contextID),
-              let app = Self.runningApplication(bundleID)
-        else {
-            return nil
-        }
-        return TerminalOwner(bundleID: bundleID, pid: app.processIdentifier)
+        ownersByContext[contextID]
     }
 
-    func registerTerminal(bundleID: String, for contextID: String) {
-        bundleIDsByContext[contextID] = bundleID
+    func registerOwner(_ owner: TerminalOwner, for contextID: String) {
+        ownersByContext[contextID] = owner
+    }
+
+    private func recordOwner(bundleID: String, pid: pid_t?, for contextID: String) {
+        guard let pid, ownersByContext[contextID]?.pid != pid else { return }
+        ownersByContext[contextID] = TerminalOwner(bundleID: bundleID, pid: pid)
+    }
+
+    private func handleTerminatedApplication(_ app: NSRunningApplication?) {
+        guard let app, let bundleID = app.bundleIdentifier, TerminalBundleID.tracked.contains(bundleID) else { return }
+        let contextIDs = ownersByContext.filter { $0.value.pid == app.processIdentifier }.map(\.key)
+        for contextID in contextIDs {
+            ownersByContext[contextID] = nil
+            cachedOrcaTabTitles[contextID] = nil
+            cachedOrcaTerminalHandles[contextID] = nil
+        }
+        if !contextIDs.isEmpty {
+            onTabsInvalidated?(contextIDs)
+        }
     }
 
     func sendTextToTerminal(
@@ -374,7 +390,7 @@ final class TerminalContextWatcher {
         let route = TerminalSendRouter.route(
             contextID: contextID,
             terminalHandle: explicitTerminalHandle ?? contextID.flatMap { cachedOrcaTerminalHandles[$0] },
-            knownBundleID: contextID.flatMap { bundleIDsByContext[$0] }
+            knownBundleID: contextID.flatMap { ownersByContext[$0]?.bundleID }
         )
 
         // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
@@ -457,6 +473,18 @@ final class TerminalContextWatcher {
                 }
             }
         }
+        if terminationObserver == nil {
+            terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didTerminateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    self?.handleTerminatedApplication(app)
+                }
+            }
+        }
         if let frontApp = NSWorkspace.shared.frontmostApplication {
             handleActivatedApplication(frontApp)
         }
@@ -468,6 +496,10 @@ final class TerminalContextWatcher {
         if let obs = activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             activationObserver = nil
+        }
+        if let obs = terminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            terminationObserver = nil
         }
     }
 
@@ -516,8 +548,8 @@ final class TerminalContextWatcher {
             { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        let frame = Self.runningApplication(bundleID)
-                            .flatMap { Self.frontmostWindowFrame(forPID: $0.processIdentifier) }
+                        let pid = Self.runningApplication(bundleID)?.processIdentifier
+                        let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
                         var contextID = hint.fallbackContextID ?? fallbackID
                         var label = hint.label ?? appName
                         switch result {
@@ -529,7 +561,7 @@ final class TerminalContextWatcher {
                         case .noMatch, .failed:
                             break
                         }
-                        self?.bundleIDsByContext[contextID] = bundleID
+                        self?.recordOwner(bundleID: bundleID, pid: pid, for: contextID)
                         completion(contextID, label, bundleID, frame)
                     }
                 }
@@ -544,6 +576,7 @@ final class TerminalContextWatcher {
             }
             let pid = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.orca).first?.processIdentifier
             let frame = pid.flatMap { Self.frontmostWindowFrame(forPID: $0) }
+            recordOwner(bundleID: TerminalBundleID.orca, pid: pid, for: ctxID)
             let initialLabel = cachedOrcaTabTitles[ctxID] ?? hint.label ?? "Orca"
             completion(ctxID, initialLabel, TerminalBundleID.orca, frame)
             // Refresh tab title and terminal handle in background if Orca can provide it
@@ -656,11 +689,17 @@ final class TerminalContextWatcher {
     }
 
     /// 問い合わせ結果を，対象のターミナルがまだ前面にある場合だけ通知する．
-    private func report(_ result: TabQueryResult, appName: String, bundleID: String, windowFrame: NSRect?) {
+    private func report(
+        _ result: TabQueryResult,
+        appName: String,
+        bundleID: String,
+        pid: pid_t,
+        windowFrame: NSRect?
+    ) {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
         switch result {
         case .resolved(let contextID, let label):
-            bundleIDsByContext[contextID] = bundleID
+            recordOwner(bundleID: bundleID, pid: pid, for: contextID)
             onObservation?(.terminal(
                 bundleID: bundleID,
                 contextID: contextID,
@@ -677,13 +716,14 @@ final class TerminalContextWatcher {
     }
 
     private func pollOnce(bundleID: String, app: NSRunningApplication) {
-        let frame = Self.frontmostWindowFrame(forPID: app.processIdentifier)
+        let pid = app.processIdentifier
+        let frame = Self.frontmostWindowFrame(forPID: pid)
 
         func reporter(_ appName: String) -> @Sendable (TabQueryResult) -> Void {
             { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.report(result, appName: appName, bundleID: bundleID, windowFrame: frame)
+                        self?.report(result, appName: appName, bundleID: bundleID, pid: pid, windowFrame: frame)
                     }
                 }
             }
@@ -702,6 +742,7 @@ final class TerminalContextWatcher {
                             return
                         }
                         let ctxID = "orca:\(active.tabID)"
+                        self.recordOwner(bundleID: TerminalBundleID.orca, pid: pid, for: ctxID)
                         self.cachedOrcaTabTitles[ctxID] = active.title
                         if let h = active.activeTerminalHandle, !h.isEmpty {
                             self.cachedOrcaTerminalHandles[ctxID] = h
@@ -733,6 +774,7 @@ final class TerminalContextWatcher {
                 .resolved(contextID: TerminalContextID.warp, label: ""),
                 appName: "Warp",
                 bundleID: bundleID,
+                pid: pid,
                 windowFrame: frame
             )
 

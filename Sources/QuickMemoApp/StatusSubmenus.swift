@@ -33,7 +33,9 @@ final class SavingMenuController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         let excludeItem = menu.addItem(
-            withTitle: L10n.tr(ja: "このタブのメモは保存しない", en: "Never Save This Tab's Memo"),
+            withTitle: L10n.tr(
+                ja: "このタブのメモは保存しない（QuickMemo の終了まで）", en: "Don't Save This Tab's Memo (Until QuickMemo Quits)"
+            ),
             action: #selector(toggleExclusion),
             keyEquivalent: ""
         )
