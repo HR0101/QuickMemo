@@ -100,7 +100,23 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 - **Up to 5 Sub-Pages per Tab (`⌘T`, `⌘⇧[`, `⌘⇧]`, `⌘⇧W`)**: Keep investigation notes on Page 1 and prompt drafts on Page 2—each with its own independent Undo stack.
 - **Plain-Text Markdown & Clickable Checklists**: Highlights `# Headings`, `**bold**`, `` `inline code` ``, `> quotes`, and ` ```fenced blocks``` `. Click `- [ ]` / `- [x]` directly or press `⌘L`, auto-continue lists on `Return`, and indent with `Tab` / `⇧Tab` without interfering with Japanese/CJK IME composition.
 - **Mini-Bar Collapse (`⌘M`) & Opacity (`⌘[` / `⌘]`)**: Shrink down to a 36px floating bar or dial opacity between `45%` and `100%` to read terminal output underneath.
-- **Ephemeral by Design + Markdown Export**: Notes stay strictly in RAM and vanish on Quit (`⌘Q` / `!m -q`), or save cleanly anytime with `⌘S`, `⌘⇧S`, or `!m --export`.
+- **Ephemeral by Default + Markdown Export**: Notes stay in RAM and vanish on Quit (`⌘Q` / `!m -q`), or export anytime with `⌘S`, `⌘⇧S`, or `!m --export`. If you want them back after a restart, turn on [saving](#saving-restoring-and-searching-memos).
+- **Prompt Templates**: Save prompts you reuse and insert them with `!m --template <name>` or from the menu bar.
+
+---
+
+## Saving, Restoring, and Searching Memos
+
+Saving is **off by default**. To turn it on, choose 1, 7, or 30 days under **Save Memos** in the menu bar.
+
+- **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running.
+- **After the terminal restarts**: Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
+- **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
+- **Deleting**: Clearing a memo also removes it from the saved file. Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
+
+> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Never Save This Tab's Memo**.
+
+Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`, and are stored regardless of the saving setting. Edit or delete them in any editor.
 
 ---
 
@@ -132,7 +148,7 @@ brew uninstall --cask quickmemo            # uninstall (add --zap to remove pref
 This also installs the `quick-memo`, `memo`, and `m` commands. Before you use it:
 
 - **You must allow it after installing and after every upgrade**: QuickMemo is not signed with a paid Apple Developer ID, so macOS blocks it by default. Once you have checked that you trust the release, run the `xattr` command that Homebrew prints. macOS may also ask for Automation permission again after an upgrade.
-- **Upgrading or uninstalling discards your memos**: Both quit QuickMemo, and memos live only in memory. Run `!m --export` first for anything you need. Exported files are never removed.
+- **Upgrading or uninstalling discards your memos unless saving is on**: Both quit QuickMemo. Run `!m --export` first for anything you need. Exported files are never removed, but `--zap` also deletes saved memos and templates.
 - **If you previously used `install.sh` or `make install`**: The `quick-memo`, `memo`, and `m` links in `~/.local/bin` may take precedence, so remove them first.
 
 ### Option 2: Build from Source
@@ -189,7 +205,11 @@ export PATH="$HOME/.local/bin:$PATH"
 !m -H                              # Hide current tab's memo (keep in memory)
 !m -p                              # Print current tab's memo to stdout
 !m -y                              # Copy current tab's memo to clipboard
-!m -q                              # Quit QuickMemo background app (discard all notes)
+!m -q                              # Quit QuickMemo (discards all notes unless saving is on)
+!m --template review               # Insert the "review" prompt template
+!m --save-template review          # Save the current page as a template (-r to overwrite)
+!m --find "api error" --since 7d   # Search saved memos (saving must be on)
+!m --restore                       # Move the latest restored memo into the current tab
 !git diff --stat | m -             # Append piped stdin to current tab's memo
 ```
 
@@ -211,7 +231,15 @@ export PATH="$HOME/.local/bin:$PATH"
 | `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
 | `--no-focus` | Open or update memo without stealing focus from terminal |
 | `-, --stdin` | Read text from stdin and append to current tab's memo |
-| `-q, --quit` | Quit QuickMemo background app and discard all temporary memos |
+| `-q, --quit` | Quit QuickMemo background app (discards all memos unless saving is on) |
+| `-f, --find <text>` | Search saved memos by title and text, newest first |
+| `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
+| `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
+| `--no-save` / `--allow-save` | Never write the current tab's memo to disk / allow it again |
+| `--template <name>` | Insert a prompt template into the current page |
+| `--templates` | List prompt templates |
+| `--save-template <name>` | Save the current page as a template (`-r` to overwrite) |
+| `--delete-template <name>` | Delete a template |
 
 </details>
 
@@ -235,7 +263,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | | `⌘P` | Toggle always-on-top floating mode |
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
-| | `⌘Q` | Quit QuickMemo (discard all temporary memos) |
+| | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 
 ---
 

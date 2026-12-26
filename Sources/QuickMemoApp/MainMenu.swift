@@ -9,7 +9,7 @@ enum MainMenuBuilder {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "QuickMemo")
         appMenu.addItem(
-            withTitle: L10n.tr(ja: "QuickMemo を終了 (全メモ破棄)", en: "Quit QuickMemo (Discard All Memos)"),
+            withTitle: L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo"),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )

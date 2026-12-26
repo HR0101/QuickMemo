@@ -36,6 +36,7 @@ final class AppPreferences {
         static let opacity = "QuickMemo.opacity"
         static let hotkeyPreset = "QuickMemo.hotkeyPreset"
         static let quickExportDirectory = "QuickMemo.quickExportDirectory"
+        static let memoRetentionDays = "QuickMemo.memoRetentionDays"
     }
 
     private let defaults = UserDefaults.standard
@@ -49,6 +50,11 @@ final class AppPreferences {
             let clamped = min(max(newValue, 0.45), 1.0)
             defaults.set(clamped, forKey: Keys.opacity)
         }
+    }
+
+    var memoRetention: MemoRetention {
+        get { MemoRetention(rawValue: defaults.integer(forKey: Keys.memoRetentionDays)) ?? .off }
+        set { defaults.set(newValue.rawValue, forKey: Keys.memoRetentionDays) }
     }
 
     var hotkeyPreset: GlobalHotkeyPreset {

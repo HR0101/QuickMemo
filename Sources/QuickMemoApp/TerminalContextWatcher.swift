@@ -350,6 +350,20 @@ final class TerminalContextWatcher {
         cachedOrcaTerminalHandles[contextID]
     }
 
+    /// contextID のタブを持つターミナルのプロセス．起動していなければ nil．
+    func terminalOwner(for contextID: String) -> TerminalOwner? {
+        guard let bundleID = bundleIDsByContext[contextID] ?? TerminalSendRouter.bundleID(forContextID: contextID),
+              let app = Self.runningApplication(bundleID)
+        else {
+            return nil
+        }
+        return TerminalOwner(bundleID: bundleID, pid: app.processIdentifier)
+    }
+
+    func registerTerminal(bundleID: String, for contextID: String) {
+        bundleIDsByContext[contextID] = bundleID
+    }
+
     func sendTextToTerminal(
         contextID: String?,
         explicitTerminalHandle: String?,

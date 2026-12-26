@@ -1,0 +1,250 @@
+import Darwin
+import Foundation
+
+/// メモをディスクに残す期間．既定は残さない．
+public enum MemoRetention: Int, CaseIterable, Sendable {
+    case off = 0
+    case oneDay = 1
+    case sevenDays = 7
+    case thirtyDays = 30
+
+    private static let secondsPerDay: TimeInterval = 86_400
+
+    public var isEnabled: Bool { self != .off }
+
+    public var displayName: String {
+        self == .off
+            ? L10n.tr(ja: "保存しない", en: "Do Not Save")
+            : L10n.tr(ja: "\(rawValue)日間保存", en: "Keep for \(rawValue) Day\(rawValue == 1 ? "" : "s")")
+    }
+
+    public func isExpired(updatedAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(updatedAt) > TimeInterval(rawValue) * Self.secondsPerDay
+    }
+}
+
+/// メモを開いたターミナルのプロセス．
+public struct TerminalOwner: Codable, Sendable, Equatable {
+    public var bundleID: String
+    public var pid: pid_t
+    /// 起動時刻を含む識別子．PID が別のプロセスに再利用されても区別できる．
+    public var processIdentifier: String
+
+    public init?(bundleID: String, pid: pid_t) {
+        guard let identifier = ProcessIdentity.identifier(of: pid) else { return nil }
+        self.bundleID = bundleID
+        self.pid = pid
+        self.processIdentifier = identifier
+    }
+
+    /// 保存したときと同じプロセスが今も動いているか．
+    public var isStillRunning: Bool {
+        ProcessIdentity.identifier(of: pid) == processIdentifier
+    }
+}
+
+/// ディスクに書き出すメモ 1 件分．
+public struct SavedMemo: Codable, Sendable, Equatable {
+    public var contextID: String
+    public var label: String
+    public var pages: [String]
+    public var activePageIndex: Int
+    public var colorTag: MemoColorTag
+    public var isPinnedOnTop: Bool
+    public var updatedAt: Date
+    /// 保存時のターミナル．同じプロセスが続いている間だけタブ ID を信用できる．
+    public var terminal: TerminalOwner?
+
+    public init(session: MemoSession, terminal: TerminalOwner?) {
+        contextID = session.contextID
+        label = session.label
+        pages = session.pages.map(\.text)
+        activePageIndex = session.activePageIndex
+        colorTag = session.colorTag
+        isPinnedOnTop = session.isPinnedOnTop
+        updatedAt = session.updatedAt
+        self.terminal = terminal
+    }
+
+    func makeSession(contextID: String) -> MemoSession {
+        MemoSession(
+            contextID: contextID,
+            label: label,
+            pages: pages.prefix(MemoSession.maxPages).map { MemoPage(text: $0) },
+            activePageIndex: activePageIndex,
+            isPinnedOnTop: isPinnedOnTop,
+            colorTag: colorTag,
+            updatedAt: updatedAt
+        )
+    }
+}
+
+public struct RestoredMemo: Sendable, Equatable {
+    public var session: MemoSession
+    /// タブに結び付いたまま復元できた場合のターミナル．
+    public var terminalBundleID: String?
+}
+
+public enum MemoArchiver {
+    /// タブに結び付けられない復元メモの ID の接頭辞．
+    public static let detachedPrefix = "saved:"
+    private static let detachedIDLength = 8
+
+    /// 書き出す対象を選ぶ．空のメモ，保存しないと指定されたメモ，期限切れのメモは含めない．
+    public static func savedMemos(
+        from sessions: [MemoSession],
+        retention: MemoRetention,
+        now: Date,
+        terminal: (String) -> TerminalOwner?
+    ) -> [SavedMemo] {
+        guard retention.isEnabled else { return [] }
+        return sessions
+            .filter { $0.isSavable && !retention.isExpired(updatedAt: $0.updatedAt, now: now) }
+            .sorted { $0.contextID < $1.contextID }
+            .map { SavedMemo(session: $0, terminal: terminal($0.contextID)) }
+    }
+
+    /// 復元する．ターミナルが再起動するとタブ ID は別のタブに再利用されることがあるため，
+    /// 同じプロセスだと確認できないメモはタブから切り離し，誤ったタブへの表示と送信を防ぐ．
+    public static func restoredMemos(
+        from memos: [SavedMemo],
+        retention: MemoRetention,
+        now: Date,
+        isRunning: (TerminalOwner) -> Bool = { $0.isStillRunning }
+    ) -> [RestoredMemo] {
+        guard retention.isEnabled else { return [] }
+        return memos
+            .filter { !retention.isExpired(updatedAt: $0.updatedAt, now: now) }
+            .map { memo in
+                if isTabIndependent(memo.contextID) {
+                    return RestoredMemo(session: memo.makeSession(contextID: memo.contextID))
+                }
+                if let terminal = memo.terminal, isRunning(terminal) {
+                    return RestoredMemo(
+                        session: memo.makeSession(contextID: memo.contextID), terminalBundleID: terminal.bundleID
+                    )
+                }
+                return RestoredMemo(session: memo.makeSession(contextID: makeDetachedID()))
+            }
+    }
+
+    public static func isDetached(_ contextID: String) -> Bool {
+        contextID.hasPrefix(detachedPrefix)
+    }
+
+    public static func makeDetachedID() -> String {
+        detachedPrefix + UUID().uuidString.lowercased().prefix(detachedIDLength)
+    }
+
+    private static func isTabIndependent(_ contextID: String) -> Bool {
+        contextID == TerminalContextID.global || contextID == TerminalContextID.warp || isDetached(contextID)
+    }
+}
+
+/// 所有者だけが読み書きできるファイルの操作．
+public enum PrivateFile {
+    public static let fileMode: mode_t = 0o600
+    public static let directoryMode: mode_t = 0o700
+
+    public static func ensureDirectory(_ url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: Int(directoryMode)]
+        )
+        guard chmod(url.path, directoryMode) == 0 else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: url.path])
+        }
+    }
+
+    /// 途中で終了しても元のファイルが壊れないよう，一時ファイルに書いてから置き換える．
+    /// 一時ファイルは最初から 0600 で作り，他のユーザーが読める瞬間を作らない．
+    public static func write(_ data: Data, to url: URL) throws {
+        let temporary = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, fileMode)
+        guard descriptor >= 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temporary.path])
+        }
+        do {
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+            }
+        } catch {
+            unlink(temporary.path)
+            throw error
+        }
+    }
+}
+
+/// 保存ファイルの読み書き．
+public struct MemoArchiveFile: Sendable {
+    private struct Document: Codable {
+        var version: Int
+        var memos: [SavedMemo]
+    }
+
+    private static let currentVersion = 1
+
+    public let url: URL
+
+    public init(url: URL = QuickMemoPaths.dataDirectory().appendingPathComponent("memos.json")) {
+        self.url = url
+    }
+
+    /// 読めないファイルを退避する先．
+    public var corruptURL: URL {
+        url.deletingPathExtension().appendingPathExtension("corrupt.json")
+    }
+
+    /// 壊れたファイルは退避し，空として扱う．上書きで失わせず，起動も妨げない．
+    public func load() -> [SavedMemo] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        if let document = try? decoder.decode(Document.self, from: data), document.version == Self.currentVersion {
+            return document.memos
+        }
+        _ = rename(url.path, corruptURL.path)
+        _ = chmod(corruptURL.path, PrivateFile.fileMode)
+        return []
+    }
+
+    public func save(_ memos: [SavedMemo]) throws {
+        guard !memos.isEmpty else {
+            try removeIfExists(url)
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(Document(version: Self.currentVersion, memos: memos))
+        let directory = url.deletingLastPathComponent()
+        try PrivateFile.ensureDirectory(directory)
+        try PrivateFile.write(data, to: url)
+
+        // Time Machine などのバックアップに，期限切れや削除済みのメモを残さない．
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try target.setResourceValues(values)
+    }
+
+    /// 保存をやめたときに，退避したファイルも含めて消す．
+    public func deleteAll() throws {
+        try removeIfExists(url)
+        try removeIfExists(corruptURL)
+    }
+
+    private func removeIfExists(_ target: URL) throws {
+        do {
+            try FileManager.default.removeItem(at: target)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        }
+    }
+}

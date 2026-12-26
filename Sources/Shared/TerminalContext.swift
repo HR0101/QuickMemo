@@ -170,6 +170,24 @@ public enum TerminalEnvironmentDetector {
     }
 }
 
+/// PID は再利用されるため，起動時刻と組み合わせてプロセスを識別する．
+public enum ProcessIdentity {
+    static func processInfo(_ pid: pid_t) -> kinfo_proc? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else {
+            return nil
+        }
+        return info
+    }
+
+    public static func identifier(of pid: pid_t) -> String? {
+        guard let started = processInfo(pid)?.kp_proc.p_un.__p_starttime else { return nil }
+        return "\(pid)@\(started.tv_sec).\(started.tv_usec)"
+    }
+}
+
 /// 制御端末の TTY を求める．AI CLI は標準入出力をパイプにした子プロセスを端末から切り離して
 /// 起動するため，`ttyname` だけでは TTY が分からない．その場合は親プロセスをさかのぼる．
 public enum ControllingTTY {
@@ -209,12 +227,7 @@ public enum ControllingTTY {
     }
 
     public static func systemLookup(_ pid: pid_t) -> ProcessNode? {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else {
-            return nil
-        }
+        guard let info = ProcessIdentity.processInfo(pid) else { return nil }
 
         let device = info.kp_eproc.e_tdev
         let noDevice: dev_t = -1

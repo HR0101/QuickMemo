@@ -16,6 +16,9 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/L10n.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
+  "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
+  "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
@@ -26,6 +29,8 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MemoWindowController.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MainMenu.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/MemoSaver.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/StatusSubmenus.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/main.swift"
 )
 
@@ -33,6 +38,9 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/L10n.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
+  "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
+  "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
   "$ROOT_DIR/Sources/QuickMemoCLI/main.swift"
 )

@@ -123,6 +123,8 @@ public enum MemoCommand: String, Codable, Sendable {
     case setPin
     case list
     case export
+    case search
+    case restore
     case quit
     case ping
 }
@@ -138,6 +140,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var pageIndex: Int?
     public var color: MemoColorTag?
     public var exportPath: String?
+    public var updatedSince: Date?
+    public var excludeFromSaving: Bool?
     public var context: TerminalContextHint?
 
     public init(
@@ -151,6 +155,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         pageIndex: Int? = nil,
         color: MemoColorTag? = nil,
         exportPath: String? = nil,
+        updatedSince: Date? = nil,
+        excludeFromSaving: Bool? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -163,6 +169,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.pageIndex = pageIndex
         self.color = color
         self.exportPath = exportPath
+        self.updatedSince = updatedSince
+        self.excludeFromSaving = excludeFromSaving
         self.context = context
     }
 }
@@ -177,6 +185,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var label: String?
     public var exportPath: String?
     public var sessions: [SessionSummary]?
+    public var searchResults: [MemoSearchResult]?
 
     public init(
         ok: Bool,
@@ -187,7 +196,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         contextID: String? = nil,
         label: String? = nil,
         exportPath: String? = nil,
-        sessions: [SessionSummary]? = nil
+        sessions: [SessionSummary]? = nil,
+        searchResults: [MemoSearchResult]? = nil
     ) {
         self.ok = ok
         self.message = message
@@ -198,6 +208,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.label = label
         self.exportPath = exportPath
         self.sessions = sessions
+        self.searchResults = searchResults
     }
 }
 
@@ -274,6 +285,8 @@ public struct MemoSession: Sendable, Equatable {
     public var frame: SessionRect?
     public var expandedHeight: Double?
     public var updatedAt: Date
+    /// 機密情報を含むメモなど，保存が有効でもディスクに残さない．
+    public var isExcludedFromSaving: Bool
 
     public init(
         contextID: String,
@@ -287,7 +300,8 @@ public struct MemoSession: Sendable, Equatable {
         terminalHandle: String? = nil,
         frame: SessionRect? = nil,
         expandedHeight: Double? = nil,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        isExcludedFromSaving: Bool = false
     ) {
         self.contextID = contextID
         self.label = label
@@ -301,6 +315,16 @@ public struct MemoSession: Sendable, Equatable {
         self.frame = frame
         self.expandedHeight = expandedHeight
         self.updatedAt = updatedAt
+        self.isExcludedFromSaving = isExcludedFromSaving
+    }
+
+    public var hasText: Bool {
+        pages.contains { !$0.text.allSatisfy(\.isWhitespace) }
+    }
+
+    /// 保存と検索の対象になるか．
+    public var isSavable: Bool {
+        !isExcludedFromSaving && hasText
     }
 
     public var currentPage: MemoPage {
@@ -383,6 +407,42 @@ public struct MemoSessionStore: Sendable {
 
     public mutating func updateSession(_ session: MemoSession) {
         sessions[session.contextID] = session
+    }
+
+    public enum AttachResult: Sendable, Equatable {
+        case attached
+        case notFound
+        case tooManyPages
+    }
+
+    /// タブから切り離されたメモを指定したタブへ移す．既にメモがあるタブでは，後ろのページとして加える．
+    public mutating func attachDetachedSession(_ detachedID: String, to contextID: String) -> AttachResult {
+        guard MemoArchiver.isDetached(detachedID), let source = sessions[detachedID] else { return .notFound }
+        guard detachedID != contextID else { return .attached }
+
+        var target = ensureSession(contextID: contextID)
+        if target.hasText {
+            guard target.pages.count + source.pages.count <= MemoSession.maxPages else { return .tooManyPages }
+            let firstAdded = target.pages.count
+            target.pages += source.pages
+            target.activePageIndex = firstAdded + source.activePageIndex
+        } else {
+            target.pages = source.pages
+            target.activePageIndex = source.activePageIndex
+            target.colorTag = source.colorTag
+        }
+        target.isExcludedFromSaving = target.isExcludedFromSaving || source.isExcludedFromSaving
+        target.updatedAt = Date()
+        sessions[contextID] = target
+        sessions[detachedID] = nil
+        return .attached
+    }
+
+    /// 新しい順に並べた，タブから切り離されたメモ．
+    public var detachedSessions: [MemoSession] {
+        sessions.values
+            .filter { MemoArchiver.isDetached($0.contextID) && $0.hasText }
+            .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     public mutating func updateLabel(_ label: String?, for contextID: String) {
@@ -548,6 +608,15 @@ public enum QuickMemoPaths {
         "/tmp/quick-memo-\(uid)"
     }
 
+    /// 保存したメモとテンプレートの置き場所．
+    public static func dataDirectory() -> URL {
+        if let override = ProcessInfo.processInfo.environment["QUICK_MEMO_DATA_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QuickMemo", isDirectory: true)
+    }
+
     public static func socketPath(uid: uid_t = getuid()) -> String {
         "\(socketDirectory(uid: uid))/ipc.sock"
     }
@@ -555,6 +624,10 @@ public enum QuickMemoPaths {
 
 public enum CLIAction: Sendable, Equatable {
     case request(IPCRequest)
+    case listTemplates
+    /// 現在のページの本文を request で取得し，テンプレートとして保存する．
+    case saveTemplate(name: String, overwrite: Bool, request: IPCRequest)
+    case deleteTemplate(name: String)
     case help
     case version
 }
@@ -575,8 +648,19 @@ public enum CLIParser {
     public static func parse(
         arguments: [String],
         context: TerminalContextHint? = nil,
+        now: Date = Date(),
+        templateText: ((String) throws -> String)? = nil,
         stdinText: (() throws -> String)? = nil
     ) throws -> CLIAction {
+        var findQuery: String? = nil
+        var updatedSince: Date? = nil
+        var shouldRestore = false
+        var restoreID: String? = nil
+        var excludeFromSaving: Bool? = nil
+        var templateName: String? = nil
+        var saveTemplateName: String? = nil
+        var deleteTemplateName: String? = nil
+        var shouldListTemplates = false
         var replace = false
         var clear = false
         var toggle = false
@@ -625,9 +709,43 @@ public enum CLIParser {
                 continue
             }
 
+            func value(_ description: String) throws -> String {
+                index += 1
+                guard index < arguments.count else {
+                    throw CLIParseError("\(arg) requires \(description)")
+                }
+                return arguments[index]
+            }
+
             switch arg {
             case "--":
                 stopFlags = true
+            case "-f", "--find":
+                findQuery = try value("search text")
+            case "--since":
+                let raw = try value("a period or date (e.g. 7d, 12h, 2026-12-27)")
+                guard let date = SinceParser.parse(raw, now: now) else {
+                    throw CLIParseError("Invalid --since '\(raw)'. Use e.g. 7d, 12h, or 2026-12-27.")
+                }
+                updatedSince = date
+            case "--restore":
+                shouldRestore = true
+                if index + 1 < arguments.count && !arguments[index + 1].hasPrefix("-") {
+                    index += 1
+                    restoreID = arguments[index]
+                }
+            case "--no-save":
+                excludeFromSaving = true
+            case "--allow-save":
+                excludeFromSaving = false
+            case "--template":
+                templateName = try value("a template name")
+            case "--templates":
+                shouldListTemplates = true
+            case "--save-template":
+                saveTemplateName = try value("a template name")
+            case "--delete-template":
+                deleteTemplateName = try value("a template name")
             case "-h", "--help":
                 return .help
             case "-v", "--version":
@@ -693,6 +811,29 @@ public enum CLIParser {
         if shouldList {
             return .request(IPCRequest(command: .list, context: context))
         }
+        if shouldListTemplates {
+            return .listTemplates
+        }
+        if let deleteTemplateName {
+            return .deleteTemplate(name: deleteTemplateName)
+        }
+        if let saveTemplateName {
+            return .saveTemplate(
+                name: saveTemplateName,
+                overwrite: replace,
+                request: IPCRequest(command: .print, pageIndex: pageIndex, context: context)
+            )
+        }
+        if findQuery != nil || updatedSince != nil {
+            return .request(
+                IPCRequest(
+                    command: .search, text: findQuery ?? "", focus: false, updatedSince: updatedSince, context: context
+                )
+            )
+        }
+        if shouldRestore {
+            return .request(IPCRequest(command: .restore, text: restoreID, focus: focus, context: context))
+        }
         if shouldExport {
             return .request(
                 IPCRequest(command: .export, pageIndex: pageIndex, exportPath: exportPath, context: context)
@@ -709,6 +850,10 @@ public enum CLIParser {
         }
 
         var combinedText: String? = textParts.isEmpty ? nil : textParts.joined(separator: " ")
+        if let templateName {
+            let template = try templateText?(templateName) ?? ""
+            combinedText = [template, combinedText].compactMap { $0 }.joined(separator: "\n")
+        }
         if readStdin {
             let piped = try stdinText?() ?? ""
             let trimmedTrailingNewline = piped.hasSuffix("\n") ? String(piped.dropLast()) : piped
@@ -733,6 +878,7 @@ public enum CLIParser {
                         show: true,
                         pageIndex: pageIndex,
                         color: colorTag,
+                        excludeFromSaving: excludeFromSaving,
                         context: context
                     )
                 )
@@ -760,12 +906,13 @@ public enum CLIParser {
                     pin: pinOverride,
                     pageIndex: pageIndex,
                     color: colorTag,
+                    excludeFromSaving: excludeFromSaving,
                     context: context
                 )
             )
         }
 
-        if let pin = pinOverride, combinedText == nil, colorTag == nil, pageIndex == nil {
+        if let pin = pinOverride, combinedText == nil, colorTag == nil, pageIndex == nil, excludeFromSaving == nil {
             return .request(
                 IPCRequest(command: .setPin, focus: focus, pin: pin, context: context)
             )
@@ -780,6 +927,7 @@ public enum CLIParser {
                 pin: pinOverride,
                 pageIndex: pageIndex,
                 color: colorTag,
+                excludeFromSaving: excludeFromSaving,
                 context: context
             )
         )
@@ -820,11 +968,19 @@ public enum CLIParser {
           -y, --copy             Copy current tab's memo text to clipboard
           -l, --list             List tabs with active temporary memos
           -a, --all              Apply --clear to all tabs
+          -f, --find <text>      Search saved memos by title and text (requires saving to be on)
+              --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
+              --restore [id]     Move a restored memo into the current tab (default: most recent)
+              --no-save          Never write current tab's memo to disk (--allow-save to undo)
+              --template <name>  Insert a prompt template into the current page
+              --templates        List prompt templates
+              --save-template <name>    Save the current page as a template (-r to overwrite)
+              --delete-template <name>  Delete a template
               --pin              Keep current tab's memo window always on top
               --unpin            Disable always-on-top for current tab
               --no-focus         Open/update without stealing focus from terminal
           -,  --stdin            Read text from stdin and append to current tab's memo
-          -q, --quit             Quit QuickMemo background app and discard all temporary memos
+          -q, --quit             Quit QuickMemo (discards all memos unless saving is on)
           -h, --help             Show this help message
           -v, --version          Show version
 

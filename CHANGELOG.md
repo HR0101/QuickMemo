@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Saving memos** (off by default): keep memos for 1, 7, or 30 days and restore them after a restart. Memos return to their tab only while the same terminal process is running; otherwise move them with `--restore` or the menu bar.
+- `--no-save` and "Never Save This Tab's Memo" keep sensitive memos off the disk.
+- **Search** (`--find`, `--since`) across the title, text, and update time of saved memos.
+- **Prompt templates** (`--template`, `--save-template`, `--templates`, `--delete-template`, and the menu bar).
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

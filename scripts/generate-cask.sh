@@ -45,7 +45,10 @@ cask "quickmemo" do
 
   uninstall quit: "io.github.hr0101.quickmemo"
 
-  zap trash: "~/Library/Preferences/io.github.hr0101.quickmemo.plist"
+  zap trash: [
+    "~/Library/Application Support/QuickMemo",
+    "~/Library/Preferences/io.github.hr0101.quickmemo.plist",
+  ]
 
   caveats <<~EOS
     QuickMemo is ad-hoc signed and not notarized by Apple, so macOS blocks it
@@ -53,8 +56,8 @@ cask "quickmemo" do
       xattr -dr com.apple.quarantine "#{appdir}/QuickMemo.app" "#{staged_path}"
     This is needed again after every upgrade.
 
-    Memos are kept in memory only. Upgrading or uninstalling quits QuickMemo
-    and discards them, so export anything you need first (memo --export).
+    Upgrading or uninstalling quits QuickMemo. Unless you turned on saving,
+    this discards all memos, so export anything you need first (memo --export).
   EOS
 end
 RUBY
