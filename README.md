@@ -64,8 +64,8 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 | **Ghostty** | Tab ID looked up by TTY (front tab on versions that do not expose the TTY) | Yes | Direct, to the originating tab | Automation | 1.4.0: lookup and sending |
 | **WezTerm** | Pane ID (`WEZTERM_PANE`) | Yes (`wezterm cli`) | Direct, to the originating pane | None | 20240203: tracking and sending |
 | **Orca** | Tab ID (`ORCA_PANE_KEY`) | Yes (`orca` CLI) | Direct, to the originating terminal | None | 1.4.261: tracking and sending |
-| **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | 3.7.10: session identification only (tab following and sending not yet) |
-| **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | Window identification only (tab following and copying not since the latest changes) |
+| **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | 3.7.10: tracking and sending |
+| **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | macOS 26: window following and copying |
 | **Warp** | Tabs cannot be identified; one memo is shared by the whole app | Per app | Copies to clipboard and focuses the app | None | Not yet |
 | **Others** | TTY | No (hidden when you switch apps; run `!m` to show it again) | Copies to clipboard | None | Not yet |
 
@@ -73,6 +73,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 
 - **Splits**: Ghostty and Orca share one memo per tab, and Ghostty sends to the focused pane of that tab. iTerm2 and WezTerm keep a separate memo per pane.
 - **Terminal.app and other TTY-based terminals**: macOS can reuse a TTY after its tab closes, so a new tab may show the memo of a closed one. Clear memos you no longer need with `!m -c`.
+- **AI CLIs**: `!m` was tested on Codex CLI 0.180.0 and Antigravity CLI 1.6.4 in addition to Claude Code. Gemini CLI has not been tested.
 - **tmux and older Ghostty versions**: The originating tab cannot be determined from inside tmux, or in Ghostty versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
 
 ---
@@ -84,10 +85,10 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 </div>
 
 - **Selection-aware**: Highlight specific lines to send only the selection, or leave unselected to send the entire page.
-- **Multi-line safe**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, or `orca terminal send`. iTerm2 uses `write text` (multi-line behavior not yet tested).
+- **Multi-line safe**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.
 - **Two send modes**:
   - `⌘↩` — Paste draft into the originating terminal's input box (ideal for reviewing or adding `@file` context before running).
-  - `⇧⌘↩` — Paste and press Enter immediately.
+  - `⇧⌘↩` — Paste and press Enter immediately. If you have remapped Enter to insert a newline in your AI CLI, the text is not submitted; press your own submit key.
 
 ---
 
@@ -166,11 +167,11 @@ This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links
 
 ### Option 3: Download Release Archive
 
-1. Download `QuickMemo-v0.5.1-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
+1. Download `QuickMemo-v0.5.2-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
 
 ```bash
-cd QuickMemo-v0.5.1-macos-universal
+cd QuickMemo-v0.5.2-macos-universal
 ./install.sh
 ```
 
