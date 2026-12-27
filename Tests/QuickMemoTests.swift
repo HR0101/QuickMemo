@@ -61,6 +61,7 @@ struct QuickMemoTestsRunner {
             try testNoteArchive()
             try testNoteArchiveFailures()
             testClosedTabDetector()
+            try testTTYUsage()
             testAttachDetachedSession()
             testDetachSession()
             testMemoSearch()
@@ -431,13 +432,16 @@ struct QuickMemoTestsRunner {
         expectEqual(WezTermCLI.focusedPaneID(fromClientsJSON: json, guiPID: 999), nil, "an unknown client returns nil")
         expectEqual(WezTermCLI.focusedPaneID(fromClientsJSON: Data("oops".utf8), guiPID: 200), nil, "invalid JSON returns nil")
         expectEqual(
-            WezTermCLI.paneIDs(fromListJSON: Data(#"[{"pane_id": 0}, {"pane_id": 3}]"#.utf8)), [0, 3], "open panes are listed"
+            WezTermCLI.paneTTYs(fromListJSON: Data(#"[{"pane_id": 0, "tty_name": "/dev/ttys001"}, {"pane_id": 3}]"#.utf8)),
+            [0: "/dev/ttys001", 3: ""], "open panes are listed with their TTY"
         )
         expectEqual(
-            WezTermCLI.paneIDs(fromListJSON: Data(#"[{"pane_id": 0}, {"tab_id": 3}]"#.utf8)), nil,
+            WezTermCLI.paneTTYs(fromListJSON: Data(#"[{"pane_id": 0}, {"tab_id": 3}]"#.utf8)), nil,
             "a partly unreadable list is rejected"
         )
-        expectEqual(WezTermCLI.paneIDs(fromListJSON: Data("oops".utf8)), nil, "an invalid list is not an empty list")
+        expectEqual(
+            WezTermCLI.paneTTYs(fromListJSON: Data("oops".utf8)), nil, "an invalid list is not an empty list"
+        )
     }
 
     private mutating func testProcessRunner() {
@@ -818,6 +822,12 @@ struct QuickMemoTestsRunner {
             "later memos are appended and blank pages are skipped"
         )
 
+        // /private の有無で表記が変わる場所
+        let privateRoot = URL(fileURLWithPath: "/private/tmp/quickmemo-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: privateRoot, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: privateRoot) }
+        try NoteArchive(folder: privateRoot, timeZone: Self.utc).append(noteSession(["x"]), now: Self.noteDate)
+
         // Obsidian の Vault
         try write(#"{"folder":"Daily","format":"YYYY/YYYY-MM-DD","template":"T/daily"}"#, ".obsidian/daily-notes.json")
         try write("# {{title}}\n{{date}} {{date:YYYY[年]}} {{time}}", "T/daily.md")
@@ -908,15 +918,48 @@ struct QuickMemoTestsRunner {
 
     private mutating func testClosedTabDetector() {
         var detector = ClosedTabDetector()
-        let tabs: Set<String> = ["a", "b"]
-        expectEqual(detector.closedTabs(among: tabs, open: ["a"]), [], "tabs are not closed on first sight")
-        expectEqual(detector.closedTabs(among: tabs, open: []), [], "one missing listing is not enough")
-        expectEqual(detector.closedTabs(among: tabs, open: ["a"]), [], "a tab that comes back is still open")
-        expectEqual(detector.closedTabs(among: tabs, open: []), [], "the count restarts after it comes back")
-        expectEqual(detector.closedTabs(among: tabs, open: []), ["a"], "a tab missing twice in a row is closed")
-        expectEqual(detector.closedTabs(among: tabs, open: []), ["a"], "a failed append is retried")
+        var ttysInUse: Set<String> = ["ta1", "ta2"]
+        func closed(_ open: [String: Set<String>]) -> [String] {
+            detector.closedTabs(among: ["a", "b", "c"], open: open, isInUse: ttysInUse.contains)
+        }
+        let listed: [String: Set<String>] = ["a": ["ta1", "ta2"], "c": [""]]
+
+        expectEqual(closed(listed), [], "tabs are not closed on first sight")
+        for _ in 0..<3 {
+            expectEqual(closed([:]), [], "a hidden or minimized tab whose shell is alive is still open")
+        }
+        ttysInUse = ["ta2"]
+        expectEqual(closed([:]), [], "a split tab stays open while any of its shells is alive")
+        ttysInUse = []
+        expectEqual(closed([:]), [], "one check is not enough")
+        expectEqual(closed(listed), [], "a tab that comes back is still open")
+        expectEqual(closed([:]), [], "the count restarts after it comes back")
+        expectEqual(closed([:]), ["a"], "closed; unlisted tabs and tabs without a known TTY never are")
+        expectEqual(closed([:]), ["a"], "a failed append is retried")
         detector.forget("a")
-        expectEqual(detector.closedTabs(among: tabs, open: []), [], "a never-listed tab is never treated as closed")
+        expectEqual(closed([:]), [], "a forgotten tab is not reported again")
+
+        expectEqual(
+            ClosedTabDetector.groupTabs(["1", "x", "1", "y", "2", "z"]) { "g:" + $0 },
+            ["g:1": ["x", "y"], "g:2": ["z"]], "split panes are grouped by tab"
+        )
+        expectEqual(ClosedTabDetector.groupTabs(["1"]) { $0 }, nil, "an incomplete list is rejected")
+    }
+
+    private mutating func testTTYUsage() throws {
+        var controller: Int32 = -1
+        var terminal: Int32 = -1
+        var name = [CChar](repeating: 0, count: 128)
+        guard openpty(&controller, &terminal, &name, nil, nil) == 0 else {
+            expect(false, "openpty failed")
+            return
+        }
+        let path = String(cString: name)
+        expectEqual(TTYUsage.isInUse(path), false, "a terminal without processes is free")
+        close(terminal)
+        close(controller)
+        expectEqual(TTYUsage.isInUse("/dev/ttys-missing"), false, "a missing terminal is free")
+        expectEqual(TTYUsage.isInUse("/etc/hosts"), true, "a path that is not a terminal is never treated as free")
     }
 
     private mutating func testAttachDetachedSession() {

@@ -122,6 +122,26 @@ Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templat
 
 ---
 
+## Moving Finished Memos to Obsidian or a Folder
+
+Choose a folder under **Append to Notes** in the menu bar (off until you do). Finished memos are then appended as Markdown and cleared, all pages together:
+
+- **When you say so**: the check mark in the memo, `⇧⌘D`, or `!m --done`.
+- **When the tab closes** (optional, **Append and Clear When a Tab Closes**): works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running. Checked by closing tabs in Terminal.app; iTerm2 has not been tested. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.
+
+| Folder | Where memos go |
+| --- | --- |
+| Obsidian vault | Today's daily note, using the folder, date format, and template set in Obsidian |
+| Any other folder | One file per day, such as `2026-12-27.md` |
+
+- **A memo is cleared only after it has been written.** If the note cannot be written, the memo stays and the reason is shown.
+- Memos marked **Don't Save This Tab's Memo** (`--no-save`) are never appended automatically. Quitting the terminal does not append anything either.
+- Daily note formats with month or weekday names, and templates using Templater or other plugins, are not supported. For such templates, open today's note in Obsidian first; QuickMemo then appends to it.
+
+> **Notes are not encrypted**, and a synced vault uploads them. Do not append memos containing API keys or other secrets.
+
+---
+
 ## Hiding Memos While Screen Sharing
 
 - **Privacy Mode** (the crossed-out eye in the memo, `⇧⌘H`, or the menu bar): hides every memo with one click and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.
@@ -210,6 +230,7 @@ export PATH="$HOME/.local/bin:$PATH"
 !m -r fresh scratchpad             # Replace current page text
 !m -l                              # List all tabs holding memos
 !m --export                        # Export current tab's memo as Markdown
+!m --done                          # Append current tab's memo to your notes, then clear it
 !m -c                              # Clear current tab's memo
 !m -c -a                           # Clear all tabs' memos
 !m -t                              # Toggle current tab's memo window
@@ -233,6 +254,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab |
 | `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
 | `--export [path]` | Export current tab's memo to a Markdown file |
+| `--done` | Append the whole memo to the [note folder](#moving-finished-memos-to-obsidian-or-a-folder), then clear it |
 | `-c, --clear` | Clear current tab's memo (combine with `-a/--all` or `-o/--open`) |
 | `-t, --toggle` | Toggle current tab's memo window visibility |
 | `-H, --hide` | Hide current tab's memo window (keep contents in RAM) |
@@ -275,6 +297,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | | `⇧⌘H` | Turn on Privacy Mode (turn it off from the menu bar) |
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
+| | `⇧⌘D` | Append to notes and clear |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 
 ---

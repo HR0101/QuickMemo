@@ -273,7 +273,7 @@ private final class WezTermWorker: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.wezterm-cli", qos: .userInitiated)
 
-    func listPanes(app: NSRunningApplication, completion: @escaping @Sendable ([Int]?) -> Void) {
+    func listPanes(app: NSRunningApplication, completion: @escaping @Sendable ([Int: String]?) -> Void) {
         let pid = app.processIdentifier
         let cliPath = Self.cliPath(for: app)
         queue.async {
@@ -283,7 +283,7 @@ private final class WezTermWorker: @unchecked Sendable {
                 completion(nil)
                 return
             }
-            completion(WezTermCLI.paneIDs(fromListJSON: output.standardOutput))
+            completion(WezTermCLI.paneTTYs(fromListJSON: output.standardOutput))
         }
     }
 
@@ -401,35 +401,41 @@ final class TerminalContextWatcher {
         }
     }
 
-    /// 開いているタブのメモ ID を調べる．取得できない場合と，対応していないターミナルでは nil を返す．
-    /// Orca は休止中のタブが一覧から外れることがあり，閉じたかどうかを確かめられないため対象にしない．
-    func listOpenTabs(bundleID: String, completion: @escaping @MainActor (Set<String>?) -> Void) {
+    /// 開いているタブのメモ ID と端末を調べる．取得できない場合と，対応していないターミナルでは nil を返す．
+    /// Orca は休止中のタブが一覧から外れることがあり，Warp はタブを識別できないため対象にしない．
+    func listOpenTabs(bundleID: String, completion: @escaping @MainActor ([String: Set<String>]?) -> Void) {
         // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard running.count == 1, let app = running.first else {
             completion(nil)
             return
         }
-        let finish: @Sendable ([String]?) -> Void = { contextIDs in
+        let finish: @Sendable ([String: Set<String>]?) -> Void = { tabs in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    completion(contextIDs.map(Set.init))
+                    completion(tabs)
                 }
             }
         }
         switch bundleID {
         case TerminalBundleID.ghostty:
-            ghosttyWorker.listTabs { finish($0?.map(TerminalContextID.ghostty(tabID:))) }
+            ghosttyWorker.listTabs { pairs in
+                finish(pairs.flatMap { ClosedTabDetector.groupTabs($0, makeContextID: TerminalContextID.ghostty(tabID:)) })
+            }
         case TerminalBundleID.iTerm2:
-            appleScriptWorker.listTabs(TerminalScripts.iTerm2OpenSessions) {
-                finish($0?.map(TerminalContextID.iTerm2(sessionID:)))
+            appleScriptWorker.listTabs(TerminalScripts.iTerm2OpenSessions) { pairs in
+                finish(pairs.flatMap { ClosedTabDetector.groupTabs($0, makeContextID: TerminalContextID.iTerm2(sessionID:)) })
             }
         case TerminalBundleID.terminalApp:
-            appleScriptWorker.listTabs(TerminalScripts.terminalAppOpenTabs) {
-                finish($0?.map(TerminalContextID.tty))
+            appleScriptWorker.listTabs(TerminalScripts.terminalAppOpenTabs) { pairs in
+                finish(pairs.flatMap { ClosedTabDetector.groupTabs($0, makeContextID: TerminalContextID.tty) })
             }
         case TerminalBundleID.wezterm:
-            weztermWorker.listPanes(app: app) { finish($0?.map(TerminalContextID.wezterm(paneID:))) }
+            weztermWorker.listPanes(app: app) { panes in
+                finish(panes.map { panes in
+                    Dictionary(uniqueKeysWithValues: panes.map { (TerminalContextID.wezterm(paneID: $0.key), [$0.value]) })
+                })
+            }
         default:
             completion(nil)
         }

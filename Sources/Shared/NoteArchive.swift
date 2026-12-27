@@ -175,8 +175,10 @@ public struct NoteArchive: Sendable {
 
     /// 設定に `..` が含まれていても，Vault の外は読み書きしない．
     private func vaultFile(_ components: [String]) throws -> URL {
-        let url = components.filter { !$0.isEmpty }.reduce(folder) { $0.appendingPathComponent($1) }.standardizedFileURL
-        guard url.path.hasPrefix(folder.standardizedFileURL.path + "/") else {
+        let path = components.filter { !$0.isEmpty }.joined(separator: "/")
+        let url = folder.appendingPathComponent(path)
+        // パスを正規化すると /private の有無などが変わることがあるため，文字列の前方一致では比べない．
+        guard !path.split(separator: "/").contains("..") else {
             throw NoteArchiveError.outsideVault(url.path)
         }
         return url
@@ -276,36 +278,5 @@ public struct NoteArchive: Sendable {
     private static func isDirectory(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
-    }
-}
-
-/// 開いているタブの一覧を定期的に受け取り，閉じられたタブを見つける．
-public struct ClosedTabDetector: Sendable {
-    /// タブの移動中などに一時的に消えただけのタブを，閉じたとみなさないための回数．
-    private static let requiredMisses = 2
-
-    /// 一度でも一覧で見つけたタブと，その後に続けて見つからなかった回数．
-    private var misses: [String: Int] = [:]
-
-    public init() {}
-
-    /// 一覧に一度も現れていないタブは，ID の形式が違うだけの可能性があるため閉じたとみなさない．
-    public mutating func closedTabs(among candidates: Set<String>, open: Set<String>) -> [String] {
-        var closed: [String] = []
-        for contextID in candidates {
-            if open.contains(contextID) {
-                misses[contextID] = 0
-            } else if let count = misses[contextID] {
-                misses[contextID] = count + 1
-                if count + 1 >= Self.requiredMisses {
-                    closed.append(contextID)
-                }
-            }
-        }
-        return closed.sorted()
-    }
-
-    public mutating func forget(_ contextID: String) {
-        misses[contextID] = nil
     }
 }

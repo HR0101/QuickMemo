@@ -19,6 +19,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
   "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
   "$ROOT_DIR/Sources/Shared/NoteArchive.swift"
+  "$ROOT_DIR/Sources/Shared/ClosedTabDetector.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
