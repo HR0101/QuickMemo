@@ -49,9 +49,10 @@ private func resolveAppBundleURL() -> URL? {
     return candidates.first(where: { fm.fileExists(atPath: $0.path) })
 }
 
+/// `open` が応答しないときに CLI を待たせ続けないための上限（秒）．
+private let launchTimeout: TimeInterval = 10
+
 private func launchViaOpen(appBundleURL: URL, focus: Bool, waitForIPC: Bool) -> Bool {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     var args: [String] = []
     if !focus {
         args.append("-g")
@@ -60,18 +61,8 @@ private func launchViaOpen(appBundleURL: URL, focus: Bool, waitForIPC: Bool) -> 
     if waitForIPC {
         args.append(contentsOf: ["--args", "--wait-ipc"])
     }
-    process.arguments = args
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-
-    do {
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus == 0
-    } catch {
-        return false
-    }
+    let output = ProcessRunner.run(executablePath: "/usr/bin/open", arguments: args, timeout: launchTimeout)
+    return output?.succeeded == true
 }
 
 private func launchDirectDetached(appBundleURL: URL, waitForIPC: Bool) -> Bool {
@@ -125,7 +116,7 @@ private func waitForServerAndSend(client: IPCClient, request: IPCRequest, timeou
 }
 
 private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCResponse) -> Bool {
-    guard request.focus else { return false }
+    guard request.focus, response.hiddenForPrivacy != true else { return false }
     switch request.command {
     case .open:
         return true
@@ -162,6 +153,14 @@ private func formatSearchResults(_ results: [MemoSearchResult]) {
     }
 }
 
+private func showsWindow(_ request: IPCRequest) -> Bool {
+    switch request.command {
+    case .open, .toggle, .restore: return true
+    case .clear: return request.show == true
+    case .hide, .copy, .print, .setPin, .list, .export, .search, .quit, .ping: return false
+    }
+}
+
 /// 応答の内容を表示し，終了コードを返す．
 private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     switch request.command {
@@ -181,6 +180,13 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
         if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
     default:
         break
+    }
+    if response.ok, response.hiddenForPrivacy == true, showsWindow(request) {
+        let message = L10n.tr(
+            ja: "プライバシーモードのため，メモは表示していません．メニューバーの QuickMemo から解除できます",
+            en: "The memo is hidden by Privacy Mode. Turn it off from QuickMemo in the menu bar"
+        )
+        fputs("\(message)\n", stderr)
     }
     return response.ok ? 0 : 1
 }

@@ -89,15 +89,7 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
 
     private func activeTab() -> TabQueryResult {
         if compiledScript == nil {
-            let source = """
-            tell application "Ghostty"
-                if (count of windows) is 0 then return {}
-                set w to front window
-                set t to selected tab of w
-                return {id of w, id of t, name of t}
-            end tell
-            """
-            let script = NSAppleScript(source: source)
+            let script = NSAppleScript(source: TerminalScripts.ghosttyActiveTab)
             var compileErr: NSDictionary?
             script?.compileAndReturnError(&compileErr)
             compiledScript = script
@@ -190,12 +182,7 @@ private final class OrcaQueryWorker: @unchecked Sendable {
                 return
             }
 
-            let payload = submit ? text : BracketedPaste.wrapIfMultiline(text)
-            var args = ["terminal", "send", "--terminal", handle, "--text", payload]
-            if submit {
-                args.append("--enter")
-            }
-            args.append("--json")
+            let args = OrcaCLI.sendArguments(handle: handle, text: text, submit: submit)
             let output = ProcessRunner.run(executablePath: bin, arguments: args, timeout: Self.sendTimeout)
             completion(output?.succeeded == true)
         }
@@ -206,27 +193,17 @@ private final class AppleTerminalScriptWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.apple-terminal", qos: .userInteractive)
 
     func queryTerminalApp(completion: @escaping @Sendable (TabQueryResult) -> Void) {
-        let source = """
-        tell application "Terminal"
-            if (count of windows) is 0 then return {}
-            set t to selected tab of front window
-            return {tty of t, custom title of t}
-        end tell
-        """
-        query(source, defaultLabel: "Terminal", makeContextID: TerminalContextID.tty, completion: completion)
+        query(
+            TerminalScripts.terminalAppActiveTab,
+            defaultLabel: "Terminal",
+            makeContextID: TerminalContextID.tty,
+            completion: completion
+        )
     }
 
     func queryITerm2(completion: @escaping @Sendable (TabQueryResult) -> Void) {
-        let source = """
-        tell application "iTerm2"
-            if (count of windows) is 0 then return {}
-            tell current session of current window
-                return {unique ID, name}
-            end tell
-        end tell
-        """
         query(
-            source,
+            TerminalScripts.iTerm2ActiveSession,
             defaultLabel: "iTerm2",
             makeContextID: TerminalContextID.iTerm2(sessionID:),
             completion: completion
@@ -345,6 +322,8 @@ final class TerminalContextWatcher {
     private var pollTimer: Timer?
     private var activationObserver: NSObjectProtocol?
     private var activePolledBundleID: String?
+    /// 応答待ちのターミナル．応答しない間に問い合わせが積み重なり，送信まで待たされるのを防ぐ．
+    private var pendingQueries: Set<String> = []
     private(set) var lastTerminalApplication: NSRunningApplication?
     private var cachedOrcaTabTitles: [String: String] = [:]
     private var cachedOrcaTerminalHandles: [String: String] = [:]
@@ -724,6 +703,7 @@ final class TerminalContextWatcher {
     }
 
     private func pollOnce(bundleID: String, app: NSRunningApplication) {
+        guard pendingQueries.insert(bundleID).inserted else { return }
         let pid = app.processIdentifier
         let frame = Self.frontmostWindowFrame(forPID: pid)
 
@@ -731,6 +711,7 @@ final class TerminalContextWatcher {
             { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
+                        self?.pendingQueries.remove(bundleID)
                         self?.report(result, appName: appName, bundleID: bundleID, pid: pid, windowFrame: frame)
                     }
                 }
@@ -745,6 +726,7 @@ final class TerminalContextWatcher {
             orcaWorker.queryActiveTab { [weak self] active in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
+                        self?.pendingQueries.remove(bundleID)
                         guard let self, let active else { return }
                         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TerminalBundleID.orca else {
                             return
@@ -778,6 +760,7 @@ final class TerminalContextWatcher {
             }
 
         case TerminalBundleID.warp:
+            pendingQueries.remove(bundleID)
             report(
                 .resolved(contextID: TerminalContextID.warp, label: ""),
                 appName: "Warp",
@@ -787,7 +770,7 @@ final class TerminalContextWatcher {
             )
 
         default:
-            break
+            pendingQueries.remove(bundleID)
         }
     }
 

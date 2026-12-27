@@ -84,6 +84,15 @@ enum MainMenuBuilder {
 
         memoMenu.addItem(.separator())
 
+        let privacyItem = NSMenuItem(
+            title: L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)"),
+            action: #selector(MemoWindowController.turnOnPrivacyMode),
+            keyEquivalent: "H"
+        )
+        privacyItem.keyEquivalentModifierMask = [.command, .shift]
+        privacyItem.target = controller
+        memoMenu.addItem(privacyItem)
+
         let copyAllItem = NSMenuItem(
             title: L10n.tr(ja: "全文をコピー", en: "Copy All"),
             action: #selector(MemoWindowController.copyAll),

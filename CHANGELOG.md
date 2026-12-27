@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Privacy Mode**: hides every memo with one click (`⇧⌘H`, the memo's header, or the menu bar) and keeps them hidden until you turn it off, including after a restart.
+- **Exclude Memos from Screen Sharing and Recording** in the menu bar (off by default).
+
+### Security
+- **Orca**: a one-line memo starting with `--` was read as options of the `orca` command, so text such as `--terminal=...` could change where a memo was sent. Memo text is now always passed as a value.
+- Exported Markdown files, and folders created for them, are readable only by you. Existing folders keep their permissions, and files exported earlier are not changed.
+- Half-written copies of saved memos left by a crash are removed at the next launch, or when saving is turned off.
+
+### Fixed
+- **Orca**: `⇧⌘↩` sent multi-line text line by line, so a shell ran each line separately. It now arrives as one paste followed by Enter.
+- A terminal that stops responding no longer piles up tab queries and delays sending.
+
 ## [0.5.2] - 2026-12-27
 
 ### Fixed

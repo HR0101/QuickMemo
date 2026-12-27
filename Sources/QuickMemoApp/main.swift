@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var warningMenuItem: NSMenuItem?
     private var toggleMenuItem: NSMenuItem?
+    private var privacyMenuItem: NSMenuItem?
+    private var captureMenuItem: NSMenuItem?
     private var pinMenuItem: NSMenuItem?
     private var copyMenuItem: NSMenuItem?
     private var clearMenuItem: NSMenuItem?
@@ -170,7 +172,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "QuickMemo")
             button.toolTip = L10n.tr(ja: "QuickMemo (タブ別一時メモ)", en: "QuickMemo (Per-Tab Notes)")
         }
 
@@ -195,6 +196,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
         self.toggleMenuItem = toggleItem
+
+        let privacyItem = NSMenuItem(
+            title: L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)"),
+            action: #selector(menuTogglePrivacyMode),
+            keyEquivalent: ""
+        )
+        privacyItem.target = self
+        menu.addItem(privacyItem)
+        self.privacyMenuItem = privacyItem
+
+        let captureItem = NSMenuItem(
+            title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),
+            action: #selector(menuToggleCaptureExclusion),
+            keyEquivalent: ""
+        )
+        captureItem.target = self
+        menu.addItem(captureItem)
+        self.captureMenuItem = captureItem
 
         let pinItem = NSMenuItem(
             title: L10n.tr(ja: "常に最前面に表示", en: "Always on Top"),
@@ -342,6 +361,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggleMenuItem?.title = visible
             ? L10n.tr(ja: "現在のタブのメモを閉じる", en: "Close Current Tab Memo")
             : L10n.tr(ja: "現在のタブのメモを表示", en: "Show Current Tab Memo")
+        let isPrivacyModeOn = windowController.isPrivacyModeOn
+        toggleMenuItem?.isHidden = isPrivacyModeOn
+        privacyMenuItem?.state = isPrivacyModeOn ? .on : .off
+        captureMenuItem?.state = AppPreferences.shared.isExcludedFromCapture ? .on : .off
+        updateStatusIcon(isPrivacyModeOn: isPrivacyModeOn)
         pinMenuItem?.state = windowController.isPinned ? .on : .off
         copyMenuItem?.isEnabled = hasText
         clearMenuItem?.isEnabled = hasText
@@ -404,6 +428,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// メモが出ない理由に気付けるよう，プライバシーモード中はアイコンを変える．
+    private func updateStatusIcon(isPrivacyModeOn: Bool) {
+        let description = isPrivacyModeOn
+            ? L10n.tr(ja: "QuickMemo（プライバシーモード）", en: "QuickMemo (Privacy Mode)")
+            : "QuickMemo"
+        guard let button = statusItem?.button, button.image?.accessibilityDescription != description else { return }
+        button.image = NSImage(
+            systemSymbolName: isPrivacyModeOn ? "eye.slash" : "note.text", accessibilityDescription: description
+        )
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         refreshStatusMenuItems()
     }
@@ -421,6 +456,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             windowController.reopenLastActiveOrDefault()
         }
+    }
+
+    @objc private func menuTogglePrivacyMode() {
+        guard let windowController else { return }
+        windowController.setPrivacyMode(!windowController.isPrivacyModeOn)
+    }
+
+    @objc private func menuToggleCaptureExclusion() {
+        windowController?.setExcludedFromCapture(!AppPreferences.shared.isExcludedFromCapture)
     }
 
     @objc private func menuTogglePin() {
@@ -496,7 +540,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func handleIPCRequest(_ request: IPCRequest, reply: @escaping @Sendable (IPCResponse) -> Void) {
+    private func handleIPCRequest(_ request: IPCRequest, reply sendReply: @escaping @Sendable (IPCResponse) -> Void) {
+        let hiddenForPrivacy = AppPreferences.shared.isPrivacyModeOn ? true : nil
+        let reply: @Sendable (IPCResponse) -> Void = { response in
+            var response = response
+            response.hiddenForPrivacy = hiddenForPrivacy
+            sendReply(response)
+        }
         guard let windowController, let watcher else {
             reply(IPCResponse(ok: false, message: "Application not ready"))
             return

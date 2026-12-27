@@ -37,6 +37,8 @@ final class AppPreferences {
         static let hotkeyPreset = "QuickMemo.hotkeyPreset"
         static let quickExportDirectory = "QuickMemo.quickExportDirectory"
         static let memoRetentionDays = "QuickMemo.memoRetentionDays"
+        static let privacyMode = "QuickMemo.privacyMode"
+        static let excludeFromCapture = "QuickMemo.excludeFromCapture"
     }
 
     private let defaults = UserDefaults.standard
@@ -55,6 +57,18 @@ final class AppPreferences {
     var memoRetention: MemoRetention {
         get { MemoRetention(rawValue: defaults.integer(forKey: Keys.memoRetentionDays)) ?? .off }
         set { defaults.set(newValue.rawValue, forKey: Keys.memoRetentionDays) }
+    }
+
+    /// メモを画面に一切出さない．画面共有中に再起動しても表示されないよう，終了後も引き継ぐ．
+    var isPrivacyModeOn: Bool {
+        get { defaults.bool(forKey: Keys.privacyMode) }
+        set { defaults.set(newValue, forKey: Keys.privacyMode) }
+    }
+
+    /// 自分の画面には表示したまま，画面共有や録画には映さない．
+    var isExcludedFromCapture: Bool {
+        get { defaults.bool(forKey: Keys.excludeFromCapture) }
+        set { defaults.set(newValue, forKey: Keys.excludeFromCapture) }
     }
 
     var hotkeyPreset: GlobalHotkeyPreset {
