@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-27
 
 ### Added
 - **Append to Notes**: choose an Obsidian vault or any folder in the menu bar, and finished memos are appended to today's daily note (or a file per day) and cleared with `⇧⌘D`, the memo's check mark, or `!m --done`. A memo is cleared only after it has been written.

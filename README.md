@@ -196,11 +196,11 @@ This builds the Universal Binary `QuickMemo.app` and `quick-memo` CLI, and links
 
 ### Option 3: Download Release Archive
 
-1. Download `QuickMemo-v0.5.2-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
+1. Download `QuickMemo-v0.6.0-macos-universal.zip` from [GitHub Releases](https://github.com/HR0101/QuickMemo/releases).
 2. Unzip and run the included installer:
 
 ```bash
-cd QuickMemo-v0.5.2-macos-universal
+cd QuickMemo-v0.6.0-macos-universal
 ./install.sh
 ```
 
