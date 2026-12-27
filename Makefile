@@ -12,6 +12,8 @@ test:
 		Sources/Shared/EditorHelpers.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
+		Sources/Shared/NoteArchive.swift \
+		Sources/Shared/ClosedTabDetector.swift \
 		Sources/Shared/ProcessRunner.swift \
 		Sources/Shared/PromptTemplates.swift \
 		Sources/Shared/TerminalContext.swift \

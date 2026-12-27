@@ -123,6 +123,7 @@ public enum MemoCommand: String, Codable, Sendable {
     case setPin
     case list
     case export
+    case archive
     case search
     case restore
     case quit
@@ -474,6 +475,21 @@ public struct MemoSessionStore: Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    public mutating func removeSession(_ contextID: String) {
+        sessions[contextID] = nil
+    }
+
+    /// 終わったメモを空の 1 ページに戻して閉じる．
+    /// タブは使い続けるため，色や最前面表示に加え，「保存しない」の指定も残す．
+    public mutating func resetSession(_ contextID: String) {
+        guard var existing = sessions[contextID] else { return }
+        existing.pages = [MemoPage()]
+        existing.activePageIndex = 0
+        existing.isOpen = false
+        existing.updatedAt = Date()
+        sessions[contextID] = existing
+    }
+
     public mutating func updateLabel(_ label: String?, for contextID: String) {
         guard let label, !label.isEmpty, var existing = sessions[contextID] else { return }
         existing.label = label
@@ -687,7 +703,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 }
 
 public enum CLIParser {
-    public static let versionString = "0.5.2"
+    public static let versionString = "0.6.0"
 
     public static func parse(
         arguments: [String],
@@ -714,6 +730,7 @@ public enum CLIParser {
         var shouldList = false
         var shouldQuit = false
         var shouldExport = false
+        var shouldArchive = false
         var exportPath: String? = nil
         var readStdin = false
         var openAfterClear = false
@@ -838,6 +855,8 @@ public enum CLIParser {
                     index += 1
                     exportPath = arguments[index]
                 }
+            case "--done":
+                shouldArchive = true
             case "-", "--stdin":
                 readStdin = true
             default:
@@ -877,6 +896,12 @@ public enum CLIParser {
         }
         if shouldRestore {
             return .request(IPCRequest(command: .restore, text: restoreID, focus: focus, context: context))
+        }
+        if shouldArchive {
+            guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
+                throw CLIParseError("--done appends and clears the whole memo. It takes no text, page, or template.")
+            }
+            return .request(IPCRequest(command: .archive, focus: false, context: context))
         }
         if shouldExport {
             return .request(
@@ -1004,6 +1029,7 @@ public enum CLIParser {
               --page <1..5>      Target sub-page (1..5) in the current terminal tab
               --color <name>     Set tab color tag (none, blue, green, amber, red, purple)
               --export [path]    Export current tab's memo to a Markdown file
+              --done             Append current tab's memo to your note folder, then clear it
           -c, --clear            Clear current tab's memo (combine with -a/--all or -o)
           -o, --open             Open window when combined with --clear
           -t, --toggle           Toggle current tab's memo window visibility

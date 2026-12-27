@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitMenuItem: NSMenuItem?
     private var templatesMenuController: TemplatesMenuController?
     private var savingMenuController: SavingMenuController?
+    private var noteArchiver: NoteArchiver?
+    private var noteMenuController: NoteMenuController?
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -122,6 +124,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.memoSaver = saver
         self.savingMenuController = SavingMenuController(controller: controller, saver: saver)
         self.templatesMenuController = TemplatesMenuController(controller: controller)
+
+        let archiver = NoteArchiver(controller: controller, watcher: contextWatcher)
+        archiver.onArchived = { [weak saver] in
+            saver?.saveNow()
+        }
+        controller.onFinishRequested = { [weak archiver] contextID in
+            archiver?.archive(contextID) ?? .failure(NoteFolderNotSetError())
+        }
+        self.noteArchiver = archiver
+        self.noteMenuController = NoteMenuController(controller: controller, archiver: archiver)
+        archiver.updateTimer()
 
         setupStatusItem()
         saver.restore()
@@ -327,6 +340,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         exportDirItem.target = self
         if let savingMenuController {
             menu.addItem(savingMenuController.makeMenuItem())
+        }
+        if let noteMenuController {
+            menu.addItem(noteMenuController.makeMenuItem())
         }
         menu.addItem(exportDirItem)
         self.exportDirMenuItem = exportDirItem
@@ -761,6 +777,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             contextID: contextID
                         )
                     )
+                }
+
+            case .archive:
+                guard let archiver = self?.noteArchiver else {
+                    reply(IPCResponse(ok: false, message: "Application not ready"))
+                    return
+                }
+                switch archiver.archive(contextID) {
+                case .success(let url):
+                    reply(IPCResponse(ok: true, contextID: contextID, label: label, exportPath: url.path))
+                case .failure(let error):
+                    reply(IPCResponse(ok: false, message: error.localizedDescription, contextID: contextID))
                 }
 
             case .setPin:

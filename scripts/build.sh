@@ -18,6 +18,8 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
   "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
+  "$ROOT_DIR/Sources/Shared/NoteArchive.swift"
+  "$ROOT_DIR/Sources/Shared/ClosedTabDetector.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
@@ -30,6 +32,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/MemoWindowController.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MainMenu.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MemoSaver.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/NoteArchiver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/StatusSubmenus.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/main.swift"
 )

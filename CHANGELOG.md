@@ -1,8 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-27
 
 ### Added
+- **Append to Notes**: choose an Obsidian vault or any folder in the menu bar, and finished memos are appended to today's daily note (or a file per day) and cleared with `⇧⌘D`, the memo's check mark, or `!m --done`. A memo is cleared only after it has been written.
+- Optionally, memos are appended and cleared when their tab closes (Ghostty 1.4, WezTerm, iTerm2, and Terminal.app; off by default).
 - **Privacy Mode**: hides every memo with one click (`⇧⌘H`, the memo's header, or the menu bar) and keeps them hidden until you turn it off, including after a restart.
 - **Exclude Memos from Screen Sharing and Recording** in the menu bar (off by default).
 

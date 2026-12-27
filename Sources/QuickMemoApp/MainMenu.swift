@@ -84,6 +84,15 @@ enum MainMenuBuilder {
 
         memoMenu.addItem(.separator())
 
+        let finishItem = NSMenuItem(
+            title: L10n.tr(ja: "完了：ノートに追記してクリア", en: "Done: Append to Notes and Clear"),
+            action: #selector(MemoWindowController.finishMemo),
+            keyEquivalent: "D"
+        )
+        finishItem.keyEquivalentModifierMask = [.command, .shift]
+        finishItem.target = controller
+        memoMenu.addItem(finishItem)
+
         let privacyItem = NSMenuItem(
             title: L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)"),
             action: #selector(MemoWindowController.turnOnPrivacyMode),

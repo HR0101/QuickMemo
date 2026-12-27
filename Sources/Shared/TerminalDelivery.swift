@@ -106,6 +106,58 @@ public enum TerminalScripts {
         end timeout
         """
 
+    /// 表示中のウインドウにあるすべてのタブを `{ID, TTY, ID, TTY, …}` で返す．
+    /// どのターミナルも，隠したウインドウや最小化したウインドウは含まないことがある．
+    /// `tty` プロパティがない古い Ghostty ではエラーになる．
+    public static let ghosttyOpenTabs = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "Ghostty"
+                set found to {}
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in terminals of t
+                            set end of found to id of t
+                            set end of found to tty of s
+                        end repeat
+                    end repeat
+                end repeat
+                return found
+            end tell
+        end timeout
+        """
+
+    public static let terminalAppOpenTabs = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "Terminal"
+                set found to {}
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        set end of found to tty of t
+                        set end of found to tty of t
+                    end repeat
+                end repeat
+                return found
+            end tell
+        end timeout
+        """
+
+    public static let iTerm2OpenSessions = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "iTerm2"
+                set found to {}
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in sessions of t
+                            set end of found to unique ID of s
+                            set end of found to tty of s
+                        end repeat
+                    end repeat
+                end repeat
+                return found
+            end tell
+        end timeout
+        """
+
     /// 指定した TTY を持つ Ghostty のタブを `{id, name}` で返す．見つからなければ `{}`．
     /// `tty` プロパティがない古い Ghostty ではエラーになる．
     public static func ghosttyFindTab(ttyPath: String) -> String {
@@ -208,6 +260,17 @@ public enum WezTermCLI {
     /// 実行中の GUI プロセスのソケットを直接指定する．
     public static func socketPath(homeDirectory: String, guiPID: pid_t) -> String {
         "\(homeDirectory)/.local/share/wezterm/gui-sock-\(guiPID)"
+    }
+
+    /// 開いているペインと，その端末．一部でも読み取れなければ，閉じたタブと取り違えないよう nil を返す．
+    public static func paneTTYs(fromListJSON data: Data) -> [Int: String]? {
+        guard let panes = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+        var ttys: [Int: String] = [:]
+        for pane in panes {
+            guard let paneID = pane["pane_id"] as? Int else { return nil }
+            ttys[paneID] = pane["tty_name"] as? String ?? ""
+        }
+        return ttys
     }
 
     public static func focusedPaneID(fromClientsJSON data: Data, guiPID: pid_t) -> Int? {
