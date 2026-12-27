@@ -479,6 +479,17 @@ public struct MemoSessionStore: Sendable {
         sessions[contextID] = nil
     }
 
+    /// 終わったメモを空の 1 ページに戻して閉じる．
+    /// タブは使い続けるため，色や最前面表示に加え，「保存しない」の指定も残す．
+    public mutating func resetSession(_ contextID: String) {
+        guard var existing = sessions[contextID] else { return }
+        existing.pages = [MemoPage()]
+        existing.activePageIndex = 0
+        existing.isOpen = false
+        existing.updatedAt = Date()
+        sessions[contextID] = existing
+    }
+
     public mutating func updateLabel(_ label: String?, for contextID: String) {
         guard let label, !label.isEmpty, var existing = sessions[contextID] else { return }
         existing.label = label

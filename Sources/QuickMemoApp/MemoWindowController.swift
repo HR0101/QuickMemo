@@ -275,13 +275,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return store.session(for: contextID)
     }
 
-    /// 追記を終えたメモを，全ページまとめて消す．
-    func removeSession(_ contextID: String) {
+    /// 追記を終えたメモを，全ページまとめて消す．閉じたタブのメモは，設定も含めて取り除く．
+    func discardFinishedMemo(_ contextID: String, isTabClosed: Bool) {
         saveCurrentSessionUIState()
         for page in store.session(for: contextID)?.pages ?? [] {
             undoManagers[page.id] = nil
         }
-        store.removeSession(contextID)
+        if isTabClosed {
+            store.removeSession(contextID)
+        } else {
+            store.resetSession(contextID)
+        }
         if loadedContextID == contextID {
             // 表示中の内容が，消したメモとして保存し直されるのを防ぐ．
             loadedContextID = nil

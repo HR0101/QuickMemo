@@ -57,7 +57,7 @@ final class NoteArchiver {
     }
 
     @discardableResult
-    func archive(_ contextID: String) -> Result<URL, Error> {
+    func archive(_ contextID: String, isTabClosed: Bool = false) -> Result<URL, Error> {
         guard let controller, let session = controller.sessionSnapshot(for: contextID) else {
             return .failure(NoteArchiveError.emptyMemo)
         }
@@ -66,7 +66,7 @@ final class NoteArchiver {
         }
         do {
             let note = try NoteArchive(folder: folder).append(session)
-            controller.removeSession(contextID)
+            controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed)
             detector.forget(contextID)
             lastErrorMessage = nil
             onArchived?()
@@ -93,7 +93,7 @@ final class NoteArchiver {
                 guard self.isAutomatic, let openTabs else { return }
                 for contextID in self.detector.closedTabs(among: Set(contextIDs), open: openTabs)
                 where self.controller?.sessionSnapshot(for: contextID)?.isSavable == true {
-                    self.archive(contextID)
+                    self.archive(contextID, isTabClosed: true)
                 }
             }
         }

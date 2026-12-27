@@ -61,6 +61,8 @@ struct QuickMemoTestsRunner {
             try testNoteArchive()
             try testNoteArchiveFailures()
             testClosedTabDetector()
+            testResetSession()
+            testContextFallback()
             try testTTYUsage()
             testAttachDetachedSession()
             testDetachSession()
@@ -944,6 +946,40 @@ struct QuickMemoTestsRunner {
             ["g:1": ["x", "y"], "g:2": ["z"]], "split panes are grouped by tab"
         )
         expectEqual(ClosedTabDetector.groupTabs(["1"]) { $0 }, nil, "an incomplete list is rejected")
+    }
+
+    private mutating func testContextFallback() {
+        func detect(_ program: String, tty: String?) -> TerminalContextHint {
+            TerminalEnvironmentDetector.detect(environment: ["TERM_PROGRAM": program], ttyPath: tty, label: nil)
+        }
+        for (program, fallback) in [
+            ("ghostty", "ghostty:default"), ("iTerm.app", "iterm2:default"), ("WezTerm", "wezterm:default"),
+        ] {
+            let known = detect(program, tty: "/dev/ttys001")
+            expectEqual(known.explicitContextID, nil, "\(program) without a tab ID is not guessed")
+            expectEqual(known.fallbackContextID, "tty:/dev/ttys001", "\(program) falls back to the TTY")
+            expectEqual(detect(program, tty: nil).fallbackContextID, fallback, "\(program) falls back to a default memo")
+        }
+        expectEqual(detect("unknown", tty: nil).explicitContextID, "global", "an unknown terminal uses the shared memo")
+    }
+
+    private mutating func testResetSession() {
+        var store = MemoSessionStore()
+        store.updateSession(
+            MemoSession(
+                contextID: "a", label: "l", pages: [MemoPage(text: "1"), MemoPage(text: "2")], activePageIndex: 1,
+                isPinnedOnTop: false, isOpen: true, colorTag: .blue, isExcludedFromSaving: true
+            )
+        )
+        store.resetSession("a")
+        let session = store.session(for: "a")
+        expectEqual(session?.pages.map(\.text), [""], "a finished memo starts over with one empty page")
+        expectEqual(session?.isOpen, false, "a finished memo is closed")
+        expectEqual(session?.isExcludedFromSaving, true, "a finished memo keeps its do-not-save setting")
+        expectEqual(session?.colorTag, .blue, "a finished memo keeps its color")
+        expectEqual(session?.isPinnedOnTop, false, "a finished memo keeps its pin setting")
+        store.applyText("secret", replace: false, for: "a")
+        expectEqual(store.session(for: "a")?.isSavable, false, "text added after Done is still not saved")
     }
 
     private mutating func testTTYUsage() throws {

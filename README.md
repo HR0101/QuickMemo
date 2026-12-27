@@ -127,7 +127,7 @@ Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templat
 Choose a folder under **Append to Notes** in the menu bar (off until you do). Finished memos are then appended as Markdown and cleared, all pages together:
 
 - **When you say so**: the check mark in the memo, `⇧⌘D`, or `!m --done`.
-- **When the tab closes** (optional, **Append and Clear When a Tab Closes**): works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running. Checked by closing tabs in Terminal.app; iTerm2 has not been tested. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.
+- **When the tab closes** (optional, **Append and Clear When a Tab Closes**): works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running. Checked by closing tabs in Terminal.app and WezTerm; closing tabs in Ghostty and iTerm2 has not been tested yet. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.
 
 | Folder | Where memos go |
 | --- | --- |
