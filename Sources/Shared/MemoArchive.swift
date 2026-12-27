@@ -157,11 +157,37 @@ public enum PrivateFile {
         }
     }
 
+    private static let temporaryPrefix = ".quickmemo."
+    private static let temporarySuffix = ".tmp"
+
+    /// メモを書き出す．利用者が選んだ既存のフォルダの権限は変えず，新しく作るフォルダだけを非公開にする．
+    /// 書き出し先がシンボリックリンクなら，リンクを残したままリンク先を更新する．
+    public static func export(_ text: String, to url: URL) throws {
+        let destination = url.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: Int(directoryMode)]
+        )
+        try write(Data(text.utf8), to: destination)
+    }
+
+    /// 書き込み中の異常終了で残った一時ファイルを消す．
+    /// `legacyName` には，v0.5.2 以前の一時ファイル名に使われていた元のファイル名を渡す．
+    public static func removeTemporaryFiles(in directory: URL, legacyName: String) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasSuffix(temporarySuffix)
+            && (name.hasPrefix(temporaryPrefix) || name.hasPrefix(".\(legacyName)."))
+        {
+            unlink(directory.appendingPathComponent(name).path)
+        }
+    }
+
     /// 途中で終了しても元のファイルが壊れないよう，一時ファイルに書いてから置き換える．
     /// 一時ファイルは最初から 0600 で作り，他のユーザーが読める瞬間を作らない．
     public static func write(_ data: Data, to url: URL) throws {
         let temporary = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+            .appendingPathComponent(temporaryPrefix + UUID().uuidString + temporarySuffix)
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, fileMode)
         guard descriptor >= 0 else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temporary.path])
@@ -203,6 +229,7 @@ public struct MemoArchiveFile: Sendable {
 
     /// 壊れたファイルは退避し，空として扱う．上書きで失わせず，起動も妨げない．
     public func load() -> [SavedMemo] {
+        removeTemporaryFiles()
         guard let data = try? Data(contentsOf: url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
@@ -236,8 +263,13 @@ public struct MemoArchiveFile: Sendable {
 
     /// 保存をやめたときに，退避したファイルも含めて消す．
     public func deleteAll() throws {
+        removeTemporaryFiles()
         try removeIfExists(url)
         try removeIfExists(corruptURL)
+    }
+
+    private func removeTemporaryFiles() {
+        PrivateFile.removeTemporaryFiles(in: url.deletingLastPathComponent(), legacyName: url.lastPathComponent)
     }
 
     private func removeIfExists(_ target: URL) throws {

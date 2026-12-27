@@ -186,6 +186,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var exportPath: String?
     public var sessions: [SessionSummary]?
     public var searchResults: [MemoSearchResult]?
+    /// プライバシーモードのため，メモを画面に出していない．
+    public var hiddenForPrivacy: Bool?
 
     public init(
         ok: Bool,
@@ -197,7 +199,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         label: String? = nil,
         exportPath: String? = nil,
         sessions: [SessionSummary]? = nil,
-        searchResults: [MemoSearchResult]? = nil
+        searchResults: [MemoSearchResult]? = nil,
+        hiddenForPrivacy: Bool? = nil
     ) {
         self.ok = ok
         self.message = message
@@ -209,6 +212,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.exportPath = exportPath
         self.sessions = sessions
         self.searchResults = searchResults
+        self.hiddenForPrivacy = hiddenForPrivacy
     }
 }
 

@@ -41,6 +41,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
   "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
+  "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
   "$ROOT_DIR/Sources/QuickMemoCLI/main.swift"
 )

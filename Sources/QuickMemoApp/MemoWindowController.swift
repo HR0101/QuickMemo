@@ -178,6 +178,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let pagesStack: NSStackView
     private let countLabel: NSTextField
     private let sendButton: NSButton
+    private let privacyButton: NSButton
     private let collapseButton: NSButton
     private let pinButton: NSButton
     private let copyButton: NSButton
@@ -201,6 +202,38 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     var activeContextID: String? {
         store.activeContextID
+    }
+
+    var isPrivacyModeOn: Bool {
+        AppPreferences.shared.isPrivacyModeOn
+    }
+
+    /// オフにしたときは，前面のターミナルのメモが次の追従で表示される．
+    func setPrivacyMode(_ isOn: Bool) {
+        AppPreferences.shared.isPrivacyModeOn = isOn
+        guard isOn else {
+            onStateChanged?()
+            return
+        }
+        let wasActive = NSApp.isActive
+        hideTemporarily()
+        if wasActive {
+            onReturnFocusToTerminal?()
+        }
+    }
+
+    @objc func turnOnPrivacyMode() {
+        setPrivacyMode(true)
+    }
+
+    func setExcludedFromCapture(_ isExcluded: Bool) {
+        AppPreferences.shared.isExcludedFromCapture = isExcluded
+        applyCaptureExclusion()
+        onStateChanged?()
+    }
+
+    private func applyCaptureExclusion() {
+        panel.sharingType = AppPreferences.shared.isExcludedFromCapture ? .none : .readOnly
     }
 
     var isPinned: Bool {
@@ -331,6 +364,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         self.pagesStack = NSStackView()
         self.countLabel = NSTextField(labelWithString: L10n.charCount(0))
         self.sendButton = NSButton()
+        self.privacyButton = NSButton()
         self.collapseButton = NSButton()
         self.pinButton = NSButton()
         self.copyButton = NSButton()
@@ -341,6 +375,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         configureWindow()
         configureUI()
         applyOpacity(AppPreferences.shared.opacity, persist: false)
+        applyCaptureExclusion()
     }
 
     @available(*, unavailable)
@@ -413,7 +448,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         countLabel.textColor = .tertiaryLabelColor
-        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 幅が足りないときは，タイトル，文字数の順に縮める．
+        countLabel.lineBreakMode = .byTruncatingTail
+        countLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         countLabel.translatesAutoresizingMaskIntoConstraints = false
 
         configureHeaderButton(
@@ -421,6 +458,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             symbolName: "paperplane",
             toolTip: L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)"),
             action: #selector(handleSendButtonClick)
+        )
+        configureHeaderButton(
+            privacyButton,
+            symbolName: "eye.slash",
+            toolTip: L10n.tr(ja: "プライバシーモード: メモを隠す (⇧⌘H)", en: "Privacy Mode: Hide Memos (⇧⌘H)"),
+            action: #selector(turnOnPrivacyMode)
         )
         configureHeaderButton(
             collapseButton,
@@ -447,7 +490,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             action: #selector(clearMemo)
         )
 
-        let buttonStack = NSStackView(views: [countLabel, sendButton, collapseButton, pinButton, copyButton, clearButton])
+        let buttonStack = NSStackView(views: [countLabel, sendButton, privacyButton, collapseButton, pinButton, copyButton, clearButton])
         buttonStack.orientation = .horizontal
         buttonStack.alignment = .centerY
         buttonStack.spacing = 4
@@ -655,7 +698,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             store.updateSession(session)
         }
 
-        if session.isOpen {
+        if session.isOpen && isPrivacyModeOn {
+            // 表示しない間は，追従のたびに画面を作り直さない．
+        } else if session.isOpen {
             let needsReload = loadedContextID != contextID || loadedPageID != session.currentPage.id || !panel.isVisible
             if needsReload {
                 loadSessionIntoUI(
@@ -823,6 +868,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func handleGlobalHotkey() {
+        guard !isPrivacyModeOn else {
+            NSSound.beep()
+            return
+        }
         if NSApp.isActive && panel.isVisible {
             onReturnFocusToTerminal?()
             return
@@ -916,11 +965,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
 
         do {
-            try FileManager.default.createDirectory(
-                at: destinationURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try markdown.write(to: destinationURL, atomically: true, encoding: .utf8)
+            try PrivateFile.export(markdown, to: destinationURL)
             if targetID == store.activeContextID && panel.isVisible {
                 showStatusToast(L10n.tr(ja: "保存しました", en: "Saved"))
             }
@@ -1296,7 +1341,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updateCollapseAppearance(isCollapsed: session.isCollapsed)
     }
 
+    /// メモを画面に出す唯一の経路．プライバシーモードはここで止める．
     private func presentPanel(focus: Bool, moveCursorToEnd: Bool) {
+        guard !isPrivacyModeOn else {
+            if focus && NSApp.isActive {
+                onReturnFocusToTerminal?()
+            }
+            return
+        }
         if focus {
             NSApp.unhide(nil)
             activateCurrentApp()

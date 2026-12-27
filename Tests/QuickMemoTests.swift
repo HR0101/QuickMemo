@@ -50,9 +50,13 @@ struct QuickMemoTestsRunner {
             testTerminalSendRouter()
             testTerminalScripts()
             testWezTermCLI()
+            testOrcaSendArguments()
             testProcessRunner()
+            testProcessRunnerKillsStubbornCommand()
             try testMemoArchive()
             try testMemoArchiveFile()
+            try testInterruptedSave()
+            try testExport()
             testAttachDetachedSession()
             testDetachSession()
             testMemoSearch()
@@ -60,6 +64,8 @@ struct QuickMemoTestsRunner {
             try testPersistenceCLIOptions()
             try testCLIParser()
             try testIPCRoundTrip()
+            try testIPCMalformedRequests()
+            try testIPCSocketSafety()
         } catch {
             failures.append("Uncaught error: \(error)")
         }
@@ -455,6 +461,48 @@ struct QuickMemoTestsRunner {
         expect(Date().timeIntervalSince(started) < 3, "a hung command is stopped promptly")
     }
 
+    private mutating func testOrcaSendArguments() {
+        let hostile = "--enter --terminal other"
+        expectEqual(
+            OrcaCLI.sendArguments(handle: "term_1", text: hostile, submit: false),
+            ["terminal", "send", "--terminal=term_1", "--text=--enter --terminal other", "--json"],
+            "a memo starting with dashes is not read as Orca options"
+        )
+        expectEqual(
+            OrcaCLI.sendArguments(handle: "term_1", text: "a\nb", submit: true),
+            ["terminal", "send", "--terminal=term_1", "--text=\u{1b}[200~a\nb\u{1b}[201~", "--enter", "--json"],
+            "multi-line text is one paste even when it is submitted"
+        )
+    }
+
+    /// 終了要求を無視するコマンドも強制終了し，プロセスを残さない．
+    private mutating func testProcessRunnerKillsStubbornCommand() {
+        let marker = "quick-memo-test-\(UUID().uuidString)"
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent(marker)
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+
+        let started = Date()
+        let result = ProcessRunner.run(
+            executablePath: "/bin/sh",
+            arguments: ["-c", "echo $$ > \"$0\"; trap '' TERM; while :; do :; done", pidFile.path],
+            timeout: 0.5
+        )
+        expect(result == nil, "a command that ignores SIGTERM times out")
+        expect(Date().timeIntervalSince(started) < 4, "a command that ignores SIGTERM is stopped promptly")
+
+        let pidText = (try? String(contentsOf: pidFile, encoding: .utf8)) ?? ""
+        guard let pid = pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            expect(false, "the stubborn command started")
+            return
+        }
+        // 回収されていないゾンビにも kill(pid, 0) は成功するため，どちらも残っていないことを確かめられる．
+        let deadline = Date().addingTimeInterval(3)
+        while kill(pid, 0) == 0, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        expect(kill(pid, 0) != 0 && errno == ESRCH, "no process or zombie is left behind")
+    }
+
     private mutating func testCLIParser() throws {
         let ctx = TerminalContextHint(
             terminalKind: .orca,
@@ -631,6 +679,80 @@ struct QuickMemoTestsRunner {
         try file.save([memo])
         try file.save([])
         expect(!FileManager.default.fileExists(atPath: file.url.path), "clearing all memos removes the file")
+    }
+
+    /// 書き込み中にアプリが落ちた状態から起動し直す．
+    private mutating func testInterruptedSave() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = MemoArchiveFile(url: directory.appendingPathComponent("memos.json"))
+        let memo = SavedMemo(
+            session: MemoSession(contextID: "global", label: "x", pages: [MemoPage(text: "kept")]), terminal: nil
+        )
+        try file.save([memo])
+
+        func leaveOrphans() throws {
+            for name in [".quickmemo.ABC.tmp", ".memos.json.ABC.tmp"] {
+                try Data("half-written".utf8).write(to: directory.appendingPathComponent(name))
+            }
+        }
+        try leaveOrphans()
+        try Data("mine".utf8).write(to: directory.appendingPathComponent("notes.tmp"))
+        expectEqual(file.load().map { $0.pages }, [["kept"]], "the last complete save survives a crash")
+        expectEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
+            ["memos.json", "notes.tmp"],
+            "half-written copies are removed and other files are kept"
+        )
+
+        try leaveOrphans()
+        try file.deleteAll()
+        expectEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path),
+            ["notes.tmp"],
+            "turning saving off also removes half-written copies"
+        )
+
+        let blocked = MemoArchiveFile(url: directory.appendingPathComponent("notes.tmp/memos.json"))
+        do {
+            try blocked.save([memo])
+            expect(false, "saving under a file must fail")
+        } catch {
+            expect(true, "an unwritable location throws instead of crashing")
+        }
+    }
+
+    private mutating func testExport() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: shared, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755]
+        )
+
+        let exported = shared.appendingPathComponent("new/deep/memo.md")
+        try PrivateFile.export("秘密\n", to: exported)
+        expectEqual(try String(contentsOf: exported, encoding: .utf8), "秘密\n", "the exported text round-trips")
+        expectEqual(permissions(of: exported), 0o600, "an exported memo is private")
+        expectEqual(permissions(of: shared), 0o755, "an existing folder keeps its permissions")
+        expectEqual(permissions(of: shared.appendingPathComponent("new")), 0o700, "a new folder is private")
+
+        let target = shared.appendingPathComponent("target.md")
+        try Data("old".utf8).write(to: target)
+        chmod(target.path, 0o644)
+        let link = shared.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        try PrivateFile.export("new", to: link)
+        expectEqual(try String(contentsOf: target, encoding: .utf8), "new", "exporting to a link updates its target")
+        expectEqual(permissions(of: target), 0o600, "overwriting makes the file private")
+        expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil, "the link is kept")
+
+        let longName = String(repeating: "あ", count: 80) + ".md"
+        try PrivateFile.export("x", to: shared.appendingPathComponent(longName))
+        expect(
+            FileManager.default.fileExists(atPath: shared.appendingPathComponent(longName).path),
+            "a long file name does not break the temporary file"
+        )
     }
 
     private mutating func testAttachDetachedSession() {
@@ -883,5 +1005,83 @@ struct QuickMemoTestsRunner {
         server.stop()
         Thread.sleep(forTimeInterval: 0.05)
         expect(access(sock, F_OK) != 0, "socket file should be removed after stop()")
+    }
+
+    /// クライアントを使わず，壊れた内容をそのまま送る．
+    private func sendRaw(_ data: Data, toSocket path: String) -> Data? {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+        _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        Darwin.shutdown(fd, SHUT_WR)
+        var response = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while case let count = Darwin.read(fd, &buffer, buffer.count), count > 0 {
+            response.append(contentsOf: buffer[0..<count])
+        }
+        return response
+    }
+
+    private mutating func testIPCMalformedRequests() throws {
+        let dir = "/tmp/qm-test-bad-\(getpid())"
+        let sock = "\(dir)/ipc.sock"
+        defer {
+            _ = Darwin.unlink(sock)
+            _ = Darwin.rmdir(dir)
+        }
+        let server = IPCServer(socketPath: sock) { _, reply in reply(IPCResponse(ok: true)) }
+        try server.start()
+        defer { server.stop() }
+
+        let malformed = ["{broken\n", "\n", "{\"command\":\"no-such-command\"}\n", "[1,2,3]"]
+        for text in malformed {
+            let response = sendRaw(Data(text.utf8), toSocket: sock)
+                .flatMap { try? JSONDecoder().decode(IPCResponse.self, from: $0) }
+            expectEqual(response?.ok, false, "a malformed request is rejected: \(text.debugDescription)")
+        }
+        _ = sendRaw(Data([0xFF, 0x00, 0xFE]), toSocket: sock)
+        _ = sendRaw(Data(), toSocket: sock)
+        expect(IPCClient(socketPath: sock).isServerReachable(), "the server keeps running after malformed requests")
+    }
+
+    private mutating func testIPCSocketSafety() throws {
+        let base = "/tmp/qm-test-safe-\(getpid())"
+        let sock = "\(base)/ipc.sock"
+        let link = "\(base)-link"
+        defer {
+            _ = Darwin.unlink(link)
+            _ = Darwin.unlink(sock)
+            _ = Darwin.rmdir(base)
+        }
+
+        // 異常終了で残ったソケットファイルがあっても起動できる．
+        _ = Darwin.mkdir(base, 0o755)
+        try Data().write(to: URL(fileURLWithPath: sock))
+        let server = IPCServer(socketPath: sock) { _, reply in reply(IPCResponse(ok: true)) }
+        try server.start()
+        expect(IPCClient(socketPath: sock).isServerReachable(), "a stale socket file does not block startup")
+        expectEqual(permissions(of: URL(fileURLWithPath: base)), 0o700, "the socket folder is private")
+        expectEqual(permissions(of: URL(fileURLWithPath: sock)), 0o600, "the socket is private")
+        server.stop()
+
+        // 他の場所へのリンクにすり替えられたフォルダは使わない．
+        _ = Darwin.symlink(base, link)
+        do {
+            try ensureSecureSocketDirectory(link)
+            expect(false, "a symlinked socket folder must be rejected")
+        } catch {
+            expect(true, "a symlinked socket folder is rejected")
+        }
     }
 }

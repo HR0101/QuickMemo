@@ -102,7 +102,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 - **Up to 5 Sub-Pages per Tab (`⌘T`, `⌘⇧[`, `⌘⇧]`, `⌘⇧W`)**: Keep investigation notes on Page 1 and prompt drafts on Page 2—each with its own independent Undo stack.
 - **Plain-Text Markdown & Clickable Checklists**: Highlights `# Headings`, `**bold**`, `` `inline code` ``, `> quotes`, and ` ```fenced blocks``` `. Click `- [ ]` / `- [x]` directly or press `⌘L`, auto-continue lists on `Return`, and indent with `Tab` / `⇧Tab` without interfering with Japanese/CJK IME composition.
 - **Mini-Bar Collapse (`⌘M`) & Opacity (`⌘[` / `⌘]`)**: Shrink down to a 36px floating bar or dial opacity between `45%` and `100%` to read terminal output underneath.
-- **Ephemeral by Default + Markdown Export**: Notes stay in RAM and vanish on Quit (`⌘Q` / `!m -q`), or export anytime with `⌘S`, `⌘⇧S`, or `!m --export`. If you want them back after a restart, turn on [saving](#saving-restoring-and-searching-memos).
+- **Ephemeral by Default + Markdown Export**: Notes stay in RAM and vanish on Quit (`⌘Q` / `!m -q`), or export anytime with `⌘S`, `⌘⇧S`, or `!m --export` (files are readable only by you, `0600`). If you want them back after a restart, turn on [saving](#saving-restoring-and-searching-memos).
 - **Prompt Templates**: Save prompts you reuse and insert them with `!m --template <name>` or from the menu bar.
 
 ---
@@ -119,6 +119,15 @@ Saving is **off by default**. To turn it on, choose 1, 7, or 30 days under **Sav
 > **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Tab's Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
 Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`, and are stored regardless of the saving setting. Edit or delete them in any editor.
+
+---
+
+## Hiding Memos While Screen Sharing
+
+- **Privacy Mode** (the crossed-out eye in the memo, `⇧⌘H`, or the menu bar): hides every memo with one click and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.
+- **Exclude Memos from Screen Sharing and Recording** (menu bar, off by default): memos stay on your own screen but do not appear in captures. Checked on macOS 26.7 with live ScreenCaptureKit capture; other versions and meeting apps have not been tested.
+
+> The exclusion setting covers only the memo window. Menus and dialogs, including the tab names in **Tab Memos**, can still be captured. Use Privacy Mode when a memo must not be seen, and check with a test recording before you rely on the exclusion.
 
 ---
 
@@ -263,6 +272,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | **Window & Export** | `⌘M` | Collapse to mini-bar / expand |
 | | `⌘[` / `⌘]` | Decrease / increase window opacity (`45%`–`100%`) |
 | | `⌘P` | Toggle always-on-top floating mode |
+| | `⇧⌘H` | Turn on Privacy Mode (turn it off from the menu bar) |
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |

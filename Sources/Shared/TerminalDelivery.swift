@@ -68,6 +68,43 @@ public enum BracketedPaste {
 public enum TerminalScripts {
     /// 応答しないターミナルを待ち続けないための上限（秒）．
     static let timeoutSeconds = 5
+    /// 前面のタブを繰り返し調べるときの上限（秒）．
+    static let queryTimeoutSeconds = 2
+
+    /// 前面のタブを `{ウインドウ ID, タブ ID, 名前}` で返す．ウインドウがなければ `{}`．
+    public static let ghosttyActiveTab = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "Ghostty"
+                if (count of windows) is 0 then return {}
+                set w to front window
+                set t to selected tab of w
+                return {id of w, id of t, name of t}
+            end tell
+        end timeout
+        """
+
+    /// 前面のタブを `{TTY, 名前}` で返す．ウインドウがなければ `{}`．
+    public static let terminalAppActiveTab = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "Terminal"
+                if (count of windows) is 0 then return {}
+                set t to selected tab of front window
+                return {tty of t, custom title of t}
+            end tell
+        end timeout
+        """
+
+    /// 前面のセッションを `{ID, 名前}` で返す．ウインドウがなければ `{}`．
+    public static let iTerm2ActiveSession = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "iTerm2"
+                if (count of windows) is 0 then return {}
+                tell current session of current window
+                    return {unique ID, name}
+                end tell
+            end tell
+        end timeout
+        """
 
     /// 指定した TTY を持つ Ghostty のタブを `{id, name}` で返す．見つからなければ `{}`．
     /// `tty` プロパティがない古い Ghostty ではエラーになる．
@@ -148,6 +185,20 @@ public enum TerminalScripts {
             end tell
         end timeout
         """
+    }
+}
+
+/// `orca terminal send` に渡す引数の組み立て．
+public enum OrcaCLI {
+    /// `--` で始まるメモがオプションとして解釈されないよう，値は `=` でつなぐ．
+    public static func sendArguments(handle: String, text: String, submit: Bool) -> [String] {
+        var arguments = [
+            "terminal", "send", "--terminal=\(handle)", "--text=\(BracketedPaste.wrapIfMultiline(text))",
+        ]
+        if submit {
+            arguments.append("--enter")
+        }
+        return arguments + ["--json"]
     }
 }
 
