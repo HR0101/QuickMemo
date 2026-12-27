@@ -51,6 +51,19 @@ public enum TerminalSendRouter {
     }
 }
 
+/// 複数行を「貼り付け」として届けるための制御文字（bracketed paste）．
+/// 付けないと，シェルは改行のたびにその行を実行してしまう．
+public enum BracketedPaste {
+    private static let escape = "\u{1b}"
+
+    /// 複数行の場合だけ囲む．本文の ESC は，貼り付けを途中で終わらせられないよう取り除く．
+    public static func wrapIfMultiline(_ text: String) -> String {
+        guard text.contains(where: \.isNewline) else { return text }
+        let sanitized = text.replacingOccurrences(of: escape, with: "")
+        return "\(escape)[200~\(sanitized)\(escape)[201~"
+    }
+}
+
 /// ターミナル操作用 AppleScript の組み立て．文字列は必ずエスケープ済みリテラルとして埋め込む．
 public enum TerminalScripts {
     /// 応答しないターミナルを待ち続けないための上限（秒）．
@@ -106,7 +119,14 @@ public enum TerminalScripts {
 
     /// 指定したセッションへ送信する．セッションが見つからなければ何も送らず false を返す．
     public static func iTerm2Send(text: String, sessionID: String, submit: Bool) -> String {
-        """
+        // `write text` は貼り付けとして扱われないため，複数行は自分で囲む．
+        let payload = EditorTextHelpers.appleScriptStringLiteral(BracketedPaste.wrapIfMultiline(text))
+        // Enter は貼り付けの一部として扱われないよう，別に送る．
+        let submitPart = submit ? """
+            delay 0.05
+                                tell s to write text "" newline YES
+            """ : ""
+        return """
         with timeout of \(timeoutSeconds) seconds
             tell application "iTerm2"
                 set wantedID to \(EditorTextHelpers.appleScriptStringLiteral(sessionID))
@@ -117,7 +137,8 @@ public enum TerminalScripts {
                                 select w
                                 select t
                                 select s
-                                tell s to write text \(EditorTextHelpers.appleScriptStringLiteral(text)) newline \(submit ? "YES" : "NO")
+                                tell s to write text \(payload) newline NO
+                                \(submitPart)
                                 return true
                             end if
                         end repeat

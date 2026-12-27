@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2] - 2026-12-27
+
+### Fixed
+- **iTerm2**: pasting a multi-line memo with `⌘↩` into a shell ran every line except the last. Multi-line text now arrives as one paste, and nothing runs until you press Enter.
+
+### Documentation
+- Recorded test results for iTerm2, Terminal.app, and Antigravity CLI.
+
 ## [0.5.1] - 2026-12-27
 
 ### Fixed

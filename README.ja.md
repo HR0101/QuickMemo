@@ -64,8 +64,8 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 | **Ghostty** | TTY からタブ ID を特定（TTY を取得できない版では前面のタブ） | 対応 | 元のタブへ直接送信 | オートメーション | 1.4.0 で識別と送信を確認 |
 | **WezTerm** | ペイン ID（`WEZTERM_PANE`） | 対応（`wezterm cli`） | 元のペインへ直接送信 | 不要 | 20240203 で追従と送信を確認 |
 | **Orca** | タブ ID（`ORCA_PANE_KEY`） | 対応（`orca` CLI） | 元のターミナルへ直接送信 | 不要 | 1.4.261: 追従と送信を確認 |
-| **iTerm2** | セッション ID | 対応 | 元のセッションへ直接送信 | オートメーション | 3.7.10: セッションの識別のみ（追従と送信は未確認） |
-| **Terminal.app** | TTY | 対応 | クリップボードへコピーして前面に表示 | オートメーション | ウインドウの識別のみ（追従とコピーは今回の変更後は未確認） |
+| **iTerm2** | セッション ID | 対応 | 元のセッションへ直接送信 | オートメーション | 3.7.11: 追従と送信を確認 |
+| **Terminal.app** | TTY | 対応 | クリップボードへコピーして前面に表示 | オートメーション | macOS 26: ウインドウの追従とコピーを確認 |
 | **Warp** | タブは識別できず、アプリ全体で 1 つのメモを共有 | アプリ単位 | クリップボードへコピーして前面に表示 | 不要 | 未確認 |
 | **その他** | TTY | 非対応（別アプリへ移ると隠れるため、`!m` で再表示） | クリップボードへコピー | 不要 | 未確認 |
 
@@ -73,6 +73,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 
 - **画面分割**: Ghostty と Orca では 1 つのタブで 1 つのメモを共有し、Ghostty ではタブ内で選択中のペインへ送信します。iTerm2 と WezTerm ではペインごとに別のメモになります。
 - **Terminal.app など TTY で識別するターミナル**: タブを閉じた後に macOS が同じ TTY を再利用すると、新しいタブに閉じたタブのメモが表示されることがあります。不要なメモは `!m -c` でクリアしてください。
+- **AI CLI**: `!m` は Claude Code のほか、Codex CLI 0.180.0 と Antigravity CLI 1.6.4 で動作を確認しています。Gemini CLI は未確認です。
 - **tmux と古い Ghostty**: tmux の中や、TTY を取得できない版の Ghostty では、元のタブを特定できません。`!m` を実行した時点で前面にあるタブのメモとして扱い、送信先もそのタブになります。
 
 ---
@@ -84,10 +85,10 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
 </div>
 
 - **選択範囲を賢く送信**: 一部を選択していればその選択部分だけを、未選択時は現在のページ全文を送信します。
-- **複数行プロンプトも安全**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send` で、まとめて貼り付けます。iTerm2 は `write text` を使います（複数行の動作は未確認です）。
+- **複数行プロンプトも安全**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send`、iTerm2 の `write text`（bracketed paste 付き）で、まとめて貼り付けます。Orca と iTerm2 では、macOS 標準の bash 3.2 のように bracketed paste に対応しないシェルへ送ると、改行のたびにその行が実行され、`00~` などの余分な文字も入ります。
 - **2つの送信モード**:
   - `⌘↩` — 元のターミナルの入力欄へ貼り付け（送信前に `@file` 指定や微調整をしたい時に最適）。
-  - `⇧⌘↩` — 貼り付けてそのまま Enter 送信。
+  - `⇧⌘↩` — 貼り付けてそのまま Enter 送信。AI CLI の設定で Enter を改行に割り当てている場合は送信されないため、ご自身の送信キーを押してください。
 
 ---
 
@@ -166,11 +167,11 @@ Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.
 
 ### 方法3: Release アーカイブからインストール
 
-1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.5.1-macos-universal.zip` をダウンロードして解凍します。
+1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.5.2-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
 
 ```bash
-cd QuickMemo-v0.5.1-macos-universal
+cd QuickMemo-v0.5.2-macos-universal
 ./install.sh
 ```
 

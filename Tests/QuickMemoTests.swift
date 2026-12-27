@@ -392,6 +392,24 @@ struct QuickMemoTestsRunner {
         let iTerm = TerminalScripts.iTerm2Send(text: "x", sessionID: "UUID-1", submit: false)
         expect(iTerm.contains("\"UUID-1\"") && iTerm.contains("newline NO"), "iTerm2 send targets a session without Enter")
         expect(!iTerm.contains("current session"), "iTerm2 send never falls back to the current session")
+        expect(!iTerm.contains("[200~"), "a single line is sent to iTerm2 as is")
+        let multiline = TerminalScripts.iTerm2Send(text: "a\nb", sessionID: "UUID-1", submit: false)
+        expect(
+            multiline.contains("\"\u{1b}[200~a\" & linefeed & \"b\u{1b}[201~\" newline NO"),
+            "multi-line text reaches iTerm2 as one paste"
+        )
+        expect(!multiline.contains("newline YES"), "a multi-line paste to iTerm2 does not press Enter")
+        let submitted = TerminalScripts.iTerm2Send(text: "a\nb", sessionID: "UUID-1", submit: true)
+        expect(
+            submitted.contains("b\u{1b}[201~\" newline NO") && submitted.contains("write text \"\" newline YES"),
+            "submit presses Enter after the paste has ended"
+        )
+        expectEqual(BracketedPaste.wrapIfMultiline("one line"), "one line", "a single line is not wrapped")
+        expectEqual(
+            BracketedPaste.wrapIfMultiline("a\u{1b}[20\u{1b}[201~1~\nrm"),
+            "\u{1b}[200~a[20[201~1~\nrm\u{1b}[201~",
+            "text cannot end the paste early"
+        )
     }
 
     private mutating func testWezTermCLI() {

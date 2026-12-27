@@ -190,16 +190,7 @@ private final class OrcaQueryWorker: @unchecked Sendable {
                 return
             }
 
-            let payload: String
-            if !submit && text.contains("\n") {
-                let sanitized = text
-                    .replacingOccurrences(of: "\u{1b}[200~", with: "")
-                    .replacingOccurrences(of: "\u{1b}[201~", with: "")
-                payload = "\u{1b}[200~" + sanitized + "\u{1b}[201~"
-            } else {
-                payload = text
-            }
-
+            let payload = submit ? text : BracketedPaste.wrapIfMultiline(text)
             var args = ["terminal", "send", "--terminal", handle, "--text", payload]
             if submit {
                 args.append("--enter")
