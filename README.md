@@ -127,7 +127,7 @@ Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templat
 Choose a folder under **Append to Notes** in the menu bar (off until you do). Finished memos are then appended as Markdown and cleared, all pages together:
 
 - **When you say so**: the check mark in the memo, `⇧⌘D`, or `!m --done`.
-- **When the tab closes** (optional, **Append and Clear When a Tab Closes**): works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running. Memos are appended about 5 to 15 seconds after the tab closes. Checked by closing tabs in Ghostty 1.4.0, Terminal.app, and WezTerm; iTerm2 has not been tested yet. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.
+- **When the tab closes** (optional, **Append and Clear When a Tab Closes**): works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running. Memos are appended about 5 to 15 seconds after the tab closes. Checked by closing tabs in Ghostty 1.4.0, iTerm2 3.7.11, Terminal.app, and WezTerm. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.
 
 | Folder | Where memos go |
 | --- | --- |
@@ -135,6 +135,7 @@ Choose a folder under **Append to Notes** in the menu bar (off until you do). Fi
 | Any other folder | One file per day, such as `2026-12-27.md` |
 
 - **A memo is cleared only after it has been written.** If the note cannot be written, the memo stays and the reason is shown.
+- You can keep the note open in Obsidian. Text you were typing and the appended memo were both kept (tested with Obsidian 1.12.7).
 - Memos marked **Don't Save This Tab's Memo** (`--no-save`) are never appended automatically. Quitting the terminal does not append anything either.
 - Daily note formats with month or weekday names, and templates using Templater or other plugins, are not supported. For such templates, open today's note in Obsidian first; QuickMemo then appends to it.
 
