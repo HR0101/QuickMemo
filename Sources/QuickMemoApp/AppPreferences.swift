@@ -39,6 +39,8 @@ final class AppPreferences {
         static let memoRetentionDays = "QuickMemo.memoRetentionDays"
         static let privacyMode = "QuickMemo.privacyMode"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
+        static let noteFolder = "QuickMemo.noteFolder"
+        static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
     }
 
     private let defaults = UserDefaults.standard
@@ -69,6 +71,21 @@ final class AppPreferences {
     var isExcludedFromCapture: Bool {
         get { defaults.bool(forKey: Keys.excludeFromCapture) }
         set { defaults.set(newValue, forKey: Keys.excludeFromCapture) }
+    }
+
+    /// 終わったメモの追記先．Obsidian の Vault または任意のフォルダ．
+    var noteFolder: URL? {
+        get {
+            guard let path = defaults.string(forKey: Keys.noteFolder), !path.isEmpty else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        set { defaults.set(newValue?.path, forKey: Keys.noteFolder) }
+    }
+
+    /// タブが閉じられたとき，そのメモを自動で追記してクリアする．
+    var archivesClosedTabs: Bool {
+        get { defaults.bool(forKey: Keys.archivesClosedTabs) }
+        set { defaults.set(newValue, forKey: Keys.archivesClosedTabs) }
     }
 
     var hotkeyPreset: GlobalHotkeyPreset {

@@ -57,6 +57,10 @@ struct QuickMemoTestsRunner {
             try testMemoArchiveFile()
             try testInterruptedSave()
             try testExport()
+            try testMomentDateFormat()
+            try testNoteArchive()
+            try testNoteArchiveFailures()
+            testClosedTabDetector()
             testAttachDetachedSession()
             testDetachSession()
             testMemoSearch()
@@ -426,6 +430,14 @@ struct QuickMemoTestsRunner {
         expectEqual(WezTermCLI.focusedPaneID(fromClientsJSON: json, guiPID: 300), nil, "no focused pane returns nil")
         expectEqual(WezTermCLI.focusedPaneID(fromClientsJSON: json, guiPID: 999), nil, "an unknown client returns nil")
         expectEqual(WezTermCLI.focusedPaneID(fromClientsJSON: Data("oops".utf8), guiPID: 200), nil, "invalid JSON returns nil")
+        expectEqual(
+            WezTermCLI.paneIDs(fromListJSON: Data(#"[{"pane_id": 0}, {"pane_id": 3}]"#.utf8)), [0, 3], "open panes are listed"
+        )
+        expectEqual(
+            WezTermCLI.paneIDs(fromListJSON: Data(#"[{"pane_id": 0}, {"tab_id": 3}]"#.utf8)), nil,
+            "a partly unreadable list is rejected"
+        )
+        expectEqual(WezTermCLI.paneIDs(fromListJSON: Data("oops".utf8)), nil, "an invalid list is not an empty list")
     }
 
     private mutating func testProcessRunner() {
@@ -755,6 +767,158 @@ struct QuickMemoTestsRunner {
         )
     }
 
+    private static let utc = TimeZone(identifier: "UTC")!
+    /// 2027-01-03（日）08:05:09 UTC．ISO 週番号では前年の第 53 週にあたる．
+    private static let noteDate = Date(timeIntervalSince1970: 1_798_963_509)
+
+    private mutating func testMomentDateFormat() throws {
+        func format(_ value: String) throws -> String {
+            try MomentDateFormat.string(from: Self.noteDate, format: value, timeZone: Self.utc)
+        }
+        expectEqual(try format("YYYY-MM-DD"), "2027-01-03", "the default daily note format")
+        expectEqual(try format("YYYY/MM/YY-M-D"), "2027/01/27-1-3", "folders and short numbers")
+        expectEqual(try format("GGGG-[W]WW"), "2026-W53", "ISO weeks use the ISO year")
+        expectEqual(try format("YYYY年MM月DD日 HH:mm:ss"), "2027年01月03日 08:05:09", "non-ASCII text is kept")
+        for unsupported in ["YYYY-MM-DD dddd", "MMM", "Do", "YYY", "[open YYYY"] {
+            do {
+                let result = try format(unsupported)
+                expect(false, "\(unsupported) must be rejected but was \(result)")
+            } catch {
+                expectEqual(
+                    error as? NoteArchiveError, .unsupportedDateFormat(unsupported), "\(unsupported) is rejected"
+                )
+            }
+        }
+    }
+
+    private func noteSession(_ pages: [String], label: String = "proj") -> MemoSession {
+        MemoSession(contextID: "ghostty:1", label: label, pages: pages.map { MemoPage(text: $0) })
+    }
+
+    private mutating func testNoteArchive() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+        func write(_ text: String, _ path: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+
+        // 通常のフォルダ
+        let archive = NoteArchive(folder: root, timeZone: Self.utc)
+        let first = try archive.append(noteSession(["一\n"], label: "a\nb"), now: Self.noteDate)
+        expectEqual(first.lastPathComponent, "2027-01-03.md", "a plain folder uses one file per day")
+        expectEqual(try read(first), "## QuickMemo: a b (08:05)\n\n一\n", "a new note holds the memo")
+        expectEqual(permissions(of: first), 0o600, "a new note is private")
+        try archive.append(noteSession(["x", " \n", "z"]), now: Self.noteDate)
+        expectEqual(
+            try read(first),
+            "## QuickMemo: a b (08:05)\n\n一\n\n## QuickMemo: proj (08:05)\n\n### Page 1\n\nx\n\n### Page 3\n\nz\n",
+            "later memos are appended and blank pages are skipped"
+        )
+
+        // Obsidian の Vault
+        try write(#"{"folder":"Daily","format":"YYYY/YYYY-MM-DD","template":"T/daily"}"#, ".obsidian/daily-notes.json")
+        try write("# {{title}}\n{{date}} {{date:YYYY[年]}} {{time}}", "T/daily.md")
+        let daily = try archive.append(noteSession(["x"]), now: Self.noteDate)
+        expect(daily.path.hasSuffix("/Daily/2027/2027-01-03.md"), "the vault's daily note settings are used")
+        expectEqual(
+            try read(daily),
+            "# 2027-01-03\n2027-01-03 2027年 08:05\n\n## QuickMemo: proj (08:05)\n\nx\n",
+            "a new daily note starts with the template"
+        )
+
+        chmod(daily.path, 0o644)
+        try Data("existing".utf8).write(to: daily)
+        try archive.append(noteSession(["y"]), now: Self.noteDate)
+        expectEqual(
+            try read(daily), "existing\n\n## QuickMemo: proj (08:05)\n\ny\n", "an existing note is kept without the template"
+        )
+        expectEqual(permissions(of: daily), 0o644, "an existing note keeps its permissions")
+    }
+
+    private mutating func testNoteArchiveFailures() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = root.appendingPathComponent("vault", isDirectory: true)
+        let settings = vault.appendingPathComponent(".obsidian/daily-notes.json")
+        try FileManager.default.createDirectory(
+            at: settings.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let archive = NoteArchive(folder: vault, timeZone: Self.utc)
+        let note = vault.appendingPathComponent("2027-01-03.md")
+        let memo = noteSession(["x"])
+
+        func failure(_ session: MemoSession, _ target: NoteArchive) -> NoteArchiveError? {
+            do {
+                try target.append(session, now: Self.noteDate)
+                return nil
+            } catch {
+                return error as? NoteArchiveError
+            }
+        }
+
+        expectEqual(failure(noteSession([" \n"]), archive), .emptyMemo, "a blank memo is not appended")
+        let missing = root.appendingPathComponent("unmounted")
+        expectEqual(
+            failure(memo, NoteArchive(folder: missing)), .folderMissing(missing.path), "a missing folder is not recreated"
+        )
+        expect(!FileManager.default.fileExists(atPath: missing.path), "the missing folder stays missing")
+
+        try Data(#"{"folder":"../outside"}"#.utf8).write(to: settings)
+        if case .outsideVault? = failure(memo, archive) {
+            expect(true, "a daily note outside the vault is rejected")
+        } else {
+            expect(false, "a daily note outside the vault must be rejected")
+        }
+
+        try Data(#"{"template":"t"}"#.utf8).write(to: settings)
+        for template in ["<% tp.date.now() %>", "{{unknown}}", "{{date:dddd}}"] {
+            try Data(template.utf8).write(to: vault.appendingPathComponent("t.md"))
+            expectEqual(failure(memo, archive), .unsupportedTemplate("t"), "\(template) is not written half-applied")
+        }
+        expect(!FileManager.default.fileExists(atPath: note.path), "a rejected template leaves no note behind")
+
+        try Data("{broken".utf8).write(to: settings)
+        if case .unreadableSettings? = failure(memo, archive) {
+            expect(true, "broken settings are rejected")
+        } else {
+            expect(false, "broken settings must not fall back to another note")
+        }
+
+        try Data(#"{"template":"no-such-template"}"#.utf8).write(to: settings)
+        expectEqual(failure(memo, archive), nil, "a missing template starts from an empty note")
+        unlink(note.path)
+        try FileManager.default.createSymbolicLink(at: note, withDestinationURL: root.appendingPathComponent("gone"))
+        expect(failure(memo, archive) != nil, "a dangling link is not followed")
+        unlink(note.path)
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: false)
+        expect(failure(memo, archive) != nil, "a folder in place of the note is an error")
+        try FileManager.default.removeItem(at: note)
+        mkfifo(note.path, 0o600)
+        expectEqual(failure(memo, archive), .notAFile(note.path), "a pipe in place of the note does not hang")
+        unlink(note.path)
+
+        try Data("locked".utf8).write(to: note)
+        chmod(note.path, 0o400)
+        expectEqual(failure(memo, archive), .writeFailed(note.path, EACCES), "a read-only note is an error")
+        expectEqual(try String(contentsOf: note, encoding: .utf8), "locked", "a failed append leaves the note unchanged")
+    }
+
+    private mutating func testClosedTabDetector() {
+        var detector = ClosedTabDetector()
+        let tabs: Set<String> = ["a", "b"]
+        expectEqual(detector.closedTabs(among: tabs, open: ["a"]), [], "tabs are not closed on first sight")
+        expectEqual(detector.closedTabs(among: tabs, open: []), [], "one missing listing is not enough")
+        expectEqual(detector.closedTabs(among: tabs, open: ["a"]), [], "a tab that comes back is still open")
+        expectEqual(detector.closedTabs(among: tabs, open: []), [], "the count restarts after it comes back")
+        expectEqual(detector.closedTabs(among: tabs, open: []), ["a"], "a tab missing twice in a row is closed")
+        expectEqual(detector.closedTabs(among: tabs, open: []), ["a"], "a failed append is retried")
+        detector.forget("a")
+        expectEqual(detector.closedTabs(among: tabs, open: []), [], "a never-listed tab is never treated as closed")
+    }
+
     private mutating func testAttachDetachedSession() {
         func pages(_ count: Int) -> [MemoPage] { (1...count).map { MemoPage(text: "p\($0)") } }
 
@@ -879,6 +1043,16 @@ struct QuickMemoTestsRunner {
     }
 
     private mutating func testPersistenceCLIOptions() throws {
+        expectEqual(
+            try CLIParser.parse(arguments: ["--done"]),
+            .request(IPCRequest(command: .archive, focus: false)),
+            "--done appends the memo to the note"
+        )
+        for arguments in [["--done", "text"], ["--done", "--page", "2"], ["--done", "-"]] {
+            expect(
+                (try? CLIParser.parse(arguments: arguments)) == nil, "\(arguments) would silently drop input"
+            )
+        }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func parse(_ arguments: String...) throws -> CLIAction {
             try CLIParser.parse(arguments: arguments, now: now, templateText: { "<\($0)>" })

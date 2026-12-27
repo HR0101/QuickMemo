@@ -178,6 +178,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let pagesStack: NSStackView
     private let countLabel: NSTextField
     private let sendButton: NSButton
+    private let finishButton: NSButton
     private let privacyButton: NSButton
     private let collapseButton: NSButton
     private let pinButton: NSButton
@@ -194,6 +195,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private let onStateChanged: (() -> Void)?
     var onReturnFocusToTerminal: (() -> Void)?
+    /// 指定したメモをノートへ追記してクリアする．
+    var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
     var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: String, _ submit: Bool) -> Void)?
 
     var isWindowVisible: Bool {
@@ -265,6 +268,47 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func allSessions() -> [MemoSession] {
         saveCurrentSessionUIState()
         return Array(store.sessions.values)
+    }
+
+    func sessionSnapshot(for contextID: String) -> MemoSession? {
+        saveCurrentSessionUIState()
+        return store.session(for: contextID)
+    }
+
+    /// 追記を終えたメモを，全ページまとめて消す．
+    func removeSession(_ contextID: String) {
+        saveCurrentSessionUIState()
+        for page in store.session(for: contextID)?.pages ?? [] {
+            undoManagers[page.id] = nil
+        }
+        store.removeSession(contextID)
+        if loadedContextID == contextID {
+            // 表示中の内容が，消したメモとして保存し直されるのを防ぐ．
+            loadedContextID = nil
+            loadedPageID = nil
+            let wasActive = NSApp.isActive && panel.isVisible
+            panel.orderOut(nil)
+            if wasActive {
+                onReturnFocusToTerminal?()
+            }
+        }
+        onStateChanged?()
+    }
+
+    /// 追記先を設定しているときだけ「完了」ボタンを出す．
+    func updateFinishButton() {
+        finishButton.isHidden = AppPreferences.shared.noteFolder == nil
+    }
+
+    @objc func finishMemo() {
+        guard let contextID = store.activeContextID ?? loadedContextID,
+              case .failure(let error)? = onFinishRequested?(contextID)
+        else { return }
+        activateCurrentApp()
+        let alert = NSAlert()
+        alert.messageText = L10n.tr(ja: "メモを追記できませんでした．メモは残っています", en: "The memo was not appended. It has been kept")
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
     }
 
     func addRestoredSessions(_ sessions: [MemoSession]) {
@@ -364,6 +408,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         self.pagesStack = NSStackView()
         self.countLabel = NSTextField(labelWithString: L10n.charCount(0))
         self.sendButton = NSButton()
+        self.finishButton = NSButton()
         self.privacyButton = NSButton()
         self.collapseButton = NSButton()
         self.pinButton = NSButton()
@@ -460,6 +505,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             action: #selector(handleSendButtonClick)
         )
         configureHeaderButton(
+            finishButton,
+            symbolName: "checkmark.circle",
+            toolTip: L10n.tr(ja: "完了：ノートに追記してクリア (⇧⌘D)", en: "Done: Append to Notes and Clear (⇧⌘D)"),
+            action: #selector(finishMemo)
+        )
+        updateFinishButton()
+        configureHeaderButton(
             privacyButton,
             symbolName: "eye.slash",
             toolTip: L10n.tr(ja: "プライバシーモード: メモを隠す (⇧⌘H)", en: "Privacy Mode: Hide Memos (⇧⌘H)"),
@@ -490,7 +542,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             action: #selector(clearMemo)
         )
 
-        let buttonStack = NSStackView(views: [countLabel, sendButton, privacyButton, collapseButton, pinButton, copyButton, clearButton])
+        let buttonStack = NSStackView(views: [
+            countLabel, sendButton, finishButton, privacyButton, collapseButton, pinButton, copyButton, clearButton,
+        ])
         buttonStack.orientation = .horizontal
         buttonStack.alignment = .centerY
         buttonStack.spacing = 4

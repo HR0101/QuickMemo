@@ -106,6 +106,41 @@ public enum TerminalScripts {
         end timeout
         """
 
+    /// 開いているすべてのタブの識別子を，1 つの一覧で返す．
+    public static let ghosttyOpenTabs = openTabs(application: "Ghostty", item: "id of t")
+    public static let terminalAppOpenTabs = openTabs(application: "Terminal", item: "tty of t")
+    public static let iTerm2OpenSessions = """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "iTerm2"
+                set found to {}
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        repeat with s in sessions of t
+                            set end of found to unique ID of s
+                        end repeat
+                    end repeat
+                end repeat
+                return found
+            end tell
+        end timeout
+        """
+
+    private static func openTabs(application: String, item: String) -> String {
+        """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "\(application)"
+                set found to {}
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        set end of found to \(item)
+                    end repeat
+                end repeat
+                return found
+            end tell
+        end timeout
+        """
+    }
+
     /// 指定した TTY を持つ Ghostty のタブを `{id, name}` で返す．見つからなければ `{}`．
     /// `tty` プロパティがない古い Ghostty ではエラーになる．
     public static func ghosttyFindTab(ttyPath: String) -> String {
@@ -208,6 +243,13 @@ public enum WezTermCLI {
     /// 実行中の GUI プロセスのソケットを直接指定する．
     public static func socketPath(homeDirectory: String, guiPID: pid_t) -> String {
         "\(homeDirectory)/.local/share/wezterm/gui-sock-\(guiPID)"
+    }
+
+    public static func paneIDs(fromListJSON data: Data) -> [Int]? {
+        guard let panes = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+        // 一部でも読み取れなければ，閉じたタブと取り違えないよう一覧全体を無効にする．
+        let paneIDs = panes.compactMap { $0["pane_id"] as? Int }
+        return paneIDs.count == panes.count ? paneIDs : nil
     }
 
     public static func focusedPaneID(fromClientsJSON data: Data, guiPID: pid_t) -> Int? {
