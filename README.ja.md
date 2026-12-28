@@ -9,7 +9,7 @@
 [![CI](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml/badge.svg)](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Universal)-0A84FF?style=flat)](https://github.com/HR0101/QuickMemo/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6%20%C2%B7%20%E5%A4%96%E9%83%A8%E4%BE%9D%E5%AD%98%E3%82%BC%E3%83%AD-F05138?style=flat)](#インストール)
-[![License: MIT](https://img.shields.io/badge/License-MIT-34C759?style=flat)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-34C759?style=flat)](LICENSE)
 
 [動作デモ](#動作デモ) · [タブ自動追従](#ターミナルのタブウインドウに自動追従) · [プロンプト送信](#下書きしたプロンプトを-ai-cli-へ直接送信) · [機能紹介](#シンプルなのに頼れるネイティブ機能) · [インストール](#インストール) · [コマンド・ショートカット](#使い方とショートカット)
 
@@ -317,4 +317,4 @@ export PATH="$HOME/.local/bin:$PATH"
 ## コントリビューション・ライセンス
 
 プルリクエストや Issue は歓迎します。開発手順は [CONTRIBUTING.md](CONTRIBUTING.md)、更新履歴は [CHANGELOG.md](CHANGELOG.md) をご覧ください。  
-[MIT License](LICENSE) の下で公開されています。
+Copyright (C) 2026 HR0101. [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）の下で公開されています。0.6.0 までの版は MIT License で公開しました。

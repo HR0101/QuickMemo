@@ -7,6 +7,7 @@
 - While text is selected, the memo's header shows how much is selected, and the right-click menu can send just that part to the terminal. `⌘↩` works as before.
 
 ### Changed
+- **License**: QuickMemo is now licensed under the GNU General Public License v3.0 (`GPL-3.0-only`). Versions up to 0.6.0 remain available under the MIT License.
 - When a narrow memo has many sub-pages, the header hides the character count and the clear, copy, and pin buttons in that order instead of forcing the memo wider. Their shortcuts keep working.
 
 ### Fixed
