@@ -1,0 +1,622 @@
+import AppKit
+import Combine
+import ServiceManagement
+import SwiftUI
+
+/// 「ログイン時に起動」の登録先．
+@MainActor
+protocol LoginItemService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+    func openSettings()
+}
+
+@MainActor
+struct MainAppLoginItem: LoginItemService {
+    var status: SMAppService.Status { SMAppService.mainApp.status }
+
+    func register() throws {
+        try SMAppService.mainApp.register()
+    }
+
+    func unregister() throws {
+        try SMAppService.mainApp.unregister()
+    }
+
+    func openSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+}
+
+/// 「ログイン時に起動」．システム設定でも変更できるため，状態は macOS に毎回確かめ，自分では保存しない．
+@MainActor
+final class LoginItemController {
+    private let service: any LoginItemService
+    private(set) var errorMessage: String?
+
+    init(service: any LoginItemService = MainAppLoginItem()) {
+        self.service = service
+    }
+
+    /// macOS がログイン時に起動したか．起動した直後のイベントを渡す．
+    static func isLoginLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+    }
+
+    /// 登録済みでも，システム設定で許可するまでは起動しない．
+    var needsApproval: Bool {
+        service.status == .requiresApproval
+    }
+
+    var isEnabled: Bool {
+        service.status == .enabled || needsApproval
+    }
+
+    func setEnabled(_ isOn: Bool) {
+        errorMessage = nil
+        guard isOn != isEnabled else { return }
+        do {
+            if isOn {
+                try service.register()
+                if needsApproval {
+                    service.openSettings()
+                }
+            } else {
+                try service.unregister()
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func openSystemSettings() {
+        service.openSettings()
+    }
+}
+
+enum SettingsTab: Int, CaseIterable {
+    case general
+    case display
+    case saving
+
+    var title: String {
+        switch self {
+        case .general: return L10n.tr(ja: "一般", en: "General")
+        case .display: return L10n.tr(ja: "表示", en: "Display")
+        case .saving: return L10n.tr(ja: "保存", en: "Saving")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: return "gearshape"
+        case .display: return "macwindow"
+        case .saving: return "tray.and.arrow.down"
+        }
+    }
+}
+
+/// 設定画面と，それぞれの設定を実際に反映する処理をつなぐ．値は自分では持たず，毎回読み直す．
+@MainActor
+final class SettingsModel: ObservableObject {
+    let saver: MemoSaver
+    let archiver: NoteArchiver
+    let loginItem: LoginItemController
+    private let controller: MemoWindowController
+    private let applyHotkey: (GlobalHotkeyPreset) -> Void
+    /// フォルダの選択画面を，設定画面に重ねて出すために使う．
+    weak var window: NSWindow?
+
+    init(
+        controller: MemoWindowController,
+        saver: MemoSaver,
+        archiver: NoteArchiver,
+        loginItem: LoginItemController = LoginItemController(),
+        applyHotkey: @escaping (GlobalHotkeyPreset) -> Void
+    ) {
+        self.controller = controller
+        self.saver = saver
+        self.archiver = archiver
+        self.loginItem = loginItem
+        self.applyHotkey = applyHotkey
+    }
+
+    /// ショートカットやシステム設定など，画面の外で変わった値を表示し直す．
+    func refresh() {
+        objectWillChange.send()
+    }
+
+    // MARK: - 一般
+
+    var opensAtLogin: Bool {
+        get { loginItem.isEnabled }
+        set { update { loginItem.setEnabled(newValue) } }
+    }
+
+    var hotkeyPreset: GlobalHotkeyPreset {
+        get { AppPreferences.shared.hotkeyPreset }
+        set {
+            update {
+                AppPreferences.shared.hotkeyPreset = newValue
+                applyHotkey(newValue)
+            }
+        }
+    }
+
+    var isExcludedFromCapture: Bool {
+        get { AppPreferences.shared.isExcludedFromCapture }
+        set { update { controller.setExcludedFromCapture(newValue) } }
+    }
+
+    // MARK: - 表示
+
+    var opacity: Double {
+        get { AppPreferences.shared.opacity }
+        set { update { controller.applyOpacity(newValue) } }
+    }
+
+    var showsHeaderOnHover: Bool {
+        get { AppPreferences.shared.showsHeaderOnHover }
+        set {
+            update {
+                AppPreferences.shared.showsHeaderOnHover = newValue
+                controller.applyHeaderPreferences()
+            }
+        }
+    }
+
+    var isHeaderCustomized: Bool {
+        AppPreferences.shared.headerItems != HeaderItem.defaultItems || showsHeaderOnHover
+    }
+
+    func isShown(_ item: HeaderItem) -> Bool {
+        AppPreferences.shared.headerItems.contains(item)
+    }
+
+    func setShown(_ isShown: Bool, _ item: HeaderItem) {
+        update {
+            if isShown {
+                AppPreferences.shared.headerItems.insert(item)
+            } else {
+                AppPreferences.shared.headerItems.remove(item)
+            }
+            controller.applyHeaderPreferences()
+        }
+    }
+
+    func resetHeader() {
+        update {
+            AppPreferences.shared.headerItems = HeaderItem.defaultItems
+            AppPreferences.shared.showsHeaderOnHover = false
+            controller.applyHeaderPreferences()
+        }
+    }
+
+    // MARK: - 保存
+
+    var retention: MemoRetention {
+        get { saver.retention }
+        set {
+            guard newValue != saver.retention else { return }
+            update { saver.setRetention(newValue) }
+        }
+    }
+
+    var copiesToCloud: Bool {
+        get { saver.cloud.isEnabled }
+        set { update { saver.cloud.setEnabled(newValue) } }
+    }
+
+    var tabCloseAction: TabCloseAction {
+        get { archiver.tabCloseAction }
+        set { update { archiver.setTabCloseAction(newValue) } }
+    }
+
+    /// 追記先を選ぶまでは，追記を選べないようにする．
+    var tabCloseActions: [TabCloseAction] {
+        TabCloseAction.allCases.filter { $0 != .archive || archiver.folder != nil }
+    }
+
+    func openCloudFolder() {
+        // メモをまだ書き出していないと，フォルダがないことがある．
+        let folder = saver.cloud.folderURL
+        let exists = FileManager.default.fileExists(atPath: folder.path)
+        NSWorkspace.shared.open(exists ? folder : folder.deletingLastPathComponent())
+    }
+
+    func setNoteFolder(_ url: URL?) {
+        update {
+            archiver.setFolder(url)
+            controller.applyHeaderPreferences()
+        }
+    }
+
+    func chooseNoteFolder() {
+        chooseFolder(
+            startingAt: archiver.folder,
+            message: L10n.tr(
+                ja: "Obsidian の Vault を選ぶとデイリーノートへ，それ以外のフォルダを選ぶと日付ごとのファイルへ追記します",
+                en: "Choose an Obsidian vault to use its daily notes, or any other folder to use one file per day"
+            )
+        ) { [weak self] url in
+            self?.setNoteFolder(url)
+        }
+    }
+
+    func chooseExportFolder() {
+        chooseFolder(startingAt: AppPreferences.shared.quickExportDirectory, message: nil) { [weak self] url in
+            self?.update { AppPreferences.shared.quickExportDirectory = url }
+        }
+    }
+
+    private func chooseFolder(startingAt folder: URL?, message: String?, onChosen: @escaping (URL) -> Void) {
+        guard let window else { return }
+        let openPanel = NSOpenPanel()
+        openPanel.canChooseFiles = false
+        openPanel.canChooseDirectories = true
+        openPanel.canCreateDirectories = true
+        openPanel.directoryURL = folder
+        openPanel.message = message
+        openPanel.prompt = L10n.tr(ja: "選択", en: "Choose")
+        openPanel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = openPanel.url else { return }
+            onChosen(url)
+        }
+    }
+
+    private func update(_ change: () -> Void) {
+        objectWillChange.send()
+        change()
+    }
+}
+
+// MARK: - 画面
+
+/// 設定の名前と説明．失敗したときは，説明の代わりに理由を出す．
+private struct SettingLabel: View {
+    private static let spacing: CGFloat = 3
+
+    let title: String
+    var note: String?
+    var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Self.spacing) {
+            Text(title)
+            if let text = error ?? note {
+                Text(text)
+                    .font(.callout)
+                    .foregroundColor(error == nil ? .secondary : .red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct FolderRow<Buttons: View>: View {
+    let label: SettingLabel
+    let folder: URL?
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                Text(folder?.lastPathComponent ?? L10n.tr(ja: "未設定", en: "Not Set"))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(folder?.path ?? "")
+                buttons
+            }
+        } label: {
+            label
+        }
+    }
+}
+
+private struct GeneralSettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $model.opensAtLogin) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "ログイン時に起動", en: "Open at Login"),
+                        note: L10n.tr(
+                            ja: "メモは表示せず，メニューバーで待機します．", en: "Waits in the menu bar without showing a memo."
+                        ),
+                        error: loginItemError
+                    )
+                }
+                if loginItemError != nil {
+                    Button(L10n.tr(ja: "システム設定を開く", en: "Open System Settings")) {
+                        model.loginItem.openSystemSettings()
+                    }
+                }
+            }
+            Section {
+                Picker(selection: $model.hotkeyPreset) {
+                    ForEach(GlobalHotkeyPreset.allCases, id: \.self) { Text($0.displayName) }
+                } label: {
+                    SettingLabel(
+                        title: L10n.tr(ja: "グローバルショートカット", en: "Global Shortcut"),
+                        note: L10n.tr(
+                            ja: "ほかのアプリを使っていても，現在のタブのメモを開けます．",
+                            en: "Opens the current tab's memo from any app."
+                        )
+                    )
+                }
+            }
+            Section {
+                Toggle(isOn: $model.isExcludedFromCapture) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),
+                        note: L10n.tr(
+                            ja: "自分の画面には，今までどおり表示します．", en: "Memos stay visible on your own screen."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private var loginItemError: String? {
+        if let message = model.loginItem.errorMessage {
+            return L10n.tr(ja: "変更できませんでした: \(message)", en: "Could not change this setting: \(message)")
+        }
+        guard model.loginItem.needsApproval else { return nil }
+        return L10n.tr(
+            ja: "まだ起動しません．システム設定の「ログイン項目と機能拡張」で，QuickMemo を許可してください．",
+            en: "Not active yet. Allow QuickMemo in System Settings > Login Items & Extensions."
+        )
+    }
+}
+
+private struct DisplaySettingsView: View {
+    private static let columns = [
+        GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading),
+    ]
+    private static let rowSpacing: CGFloat = 10
+    private static let percentWidth: CGFloat = 44
+
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(L10n.tr(ja: "ウインドウの不透明度", en: "Window Opacity")) {
+                    HStack {
+                        Slider(value: $model.opacity, in: AppPreferences.opacityRange)
+                            .accessibilityLabel(L10n.tr(ja: "ウインドウの不透明度", en: "Window Opacity"))
+                        Text("\(Int((model.opacity * 100).rounded()))%")
+                            .monospacedDigit()
+                            .frame(width: Self.percentWidth, alignment: .trailing)
+                    }
+                }
+            }
+            Section {
+                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: Self.rowSpacing) {
+                    ForEach(HeaderItem.allCases, id: \.self) { item in
+                        Toggle(item.displayName, isOn: Binding(
+                            get: { model.isShown(item) },
+                            set: { model.setShown($0, item) }
+                        ))
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                Toggle(
+                    L10n.tr(ja: "マウスを乗せたときだけ表示", en: "Show Only While Pointing at the Memo"),
+                    isOn: $model.showsHeaderOnHover
+                )
+                Button(L10n.tr(ja: "初期設定に戻す", en: "Reset to Default"), action: model.resetHeader)
+                    .disabled(!model.isHeaderCustomized)
+            } header: {
+                SettingLabel(
+                    title: L10n.tr(ja: "メモに表示するボタン", en: "Buttons Shown in Memo"),
+                    note: L10n.tr(
+                        ja: "選んだ項目をメモの右上に出します．ほかの操作は「⋯」から使えます．",
+                        en: "Selected items appear at the top right of a memo. Other actions are in its ⋯ menu."
+                    )
+                )
+            }
+        }
+    }
+}
+
+private struct SavingSettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section(L10n.tr(ja: "メモの保存", en: "Save Memos")) {
+                Picker(selection: $model.retention) {
+                    ForEach(MemoRetention.allCases, id: \.self) { Text($0.displayName) }
+                } label: {
+                    SettingLabel(
+                        title: L10n.tr(ja: "このMacに保存", en: "Save on This Mac"),
+                        note: L10n.tr(
+                            ja: "暗号化しません．「保存しない」にすると，保存分を消します．",
+                            en: "Not encrypted. Choosing Do Not Save deletes the saved file."
+                        ),
+                        error: model.saver.lastErrorMessage.map {
+                            L10n.tr(ja: "保存に失敗しました: \($0)", en: "Could not save: \($0)")
+                        }
+                    )
+                }
+                Toggle(isOn: $model.copiesToCloud) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "iCloud Drive にもコピー", en: "Also Copy to iCloud Drive"),
+                        note: L10n.tr(
+                            ja: "iPhone でも読める Markdown ファイルです．暗号化しません．",
+                            en: "Markdown files you can also read on an iPhone. Not encrypted."
+                        ),
+                        error: model.saver.cloud.lastErrorMessage.map {
+                            L10n.tr(ja: "iCloud にコピーできませんでした: \($0)", en: "Could not copy to iCloud: \($0)")
+                        }
+                    )
+                }
+                .disabled(!model.saver.cloud.isAvailable && !model.copiesToCloud)
+                if model.copiesToCloud {
+                    Button(L10n.tr(ja: "iCloud のフォルダを開く", en: "Open iCloud Folder"), action: model.openCloudFolder)
+                }
+            }
+            Section {
+                Picker(selection: $model.tabCloseAction) {
+                    ForEach(model.tabCloseActions, id: \.self) { Text($0.displayName) }
+                } label: {
+                    SettingLabel(
+                        title: L10n.tr(ja: "ターミナルのタブを閉じたとき", en: "When a Terminal Tab Closes"),
+                        note: model.archiver.folder == nil
+                            ? L10n.tr(
+                                ja: "下の追記先を選ぶと，追記も選べます．", en: "Choose a notes folder below to allow appending."
+                            )
+                            : nil
+                    )
+                }
+            }
+            Section {
+                FolderRow(
+                    label: SettingLabel(
+                        title: L10n.tr(ja: "ノートの追記先", en: "Notes Folder"),
+                        note: L10n.tr(
+                            ja: "「完了」のメモを Obsidian などへ追記します．暗号化しません．",
+                            en: "Done appends the memo here, such as to an Obsidian vault. Not encrypted."
+                        ),
+                        error: model.archiver.lastErrorMessage.map {
+                            L10n.tr(ja: "追記に失敗しました: \($0)", en: "Could not append: \($0)")
+                        }
+                    ),
+                    folder: model.archiver.folder
+                ) {
+                    if model.archiver.folder != nil {
+                        Button(L10n.tr(ja: "解除", en: "Remove")) { model.setNoteFolder(nil) }
+                    }
+                    Button(L10n.tr(ja: "選択…", en: "Choose…"), action: model.chooseNoteFolder)
+                }
+                FolderRow(
+                    label: SettingLabel(
+                        title: L10n.tr(ja: "クイック保存先", en: "Quick Export Folder"),
+                        note: L10n.tr(ja: "⇧⌘S で Markdown を書き出すフォルダです．", en: "Where ⇧⌘S exports Markdown.")
+                    ),
+                    folder: AppPreferences.shared.quickExportDirectory
+                ) {
+                    Button(L10n.tr(ja: "選択…", en: "Choose…"), action: model.chooseExportFolder)
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsContentView: View {
+    private static let width: CGFloat = 540
+
+    let tab: SettingsTab
+    let model: SettingsModel
+
+    var body: some View {
+        Group {
+            switch tab {
+            case .general: GeneralSettingsView(model: model)
+            case .display: DisplaySettingsView(model: model)
+            case .saving: SavingSettingsView(model: model)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .frame(width: Self.width)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 設定画面．Dock にアイコンを出さないアプリのまま，通常のウインドウとして開く．
+@MainActor
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    private let model: SettingsModel
+    private let tabs = NSTabViewController()
+    /// 閉じた後に，元の作業へ戻るためのアプリ．
+    private var previousApplication: NSRunningApplication?
+
+    init(model: SettingsModel) {
+        self.model = model
+        tabs.tabStyle = .toolbar
+        for tab in SettingsTab.allCases {
+            let host = NSHostingController(rootView: SettingsContentView(tab: tab, model: model))
+            host.sizingOptions = .preferredContentSize
+            host.title = tab.title
+            let item = NSTabViewItem(viewController: host)
+            item.label = tab.title
+            item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title)
+            tabs.addTabViewItem(item)
+        }
+
+        let window = NSWindow(contentViewController: tabs)
+        window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        // Dock からは探せないため，今の操作スペースに出す．
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        super.init(window: window)
+        window.delegate = self
+        model.window = window
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(applicationDidActivate(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    func show(_ tab: SettingsTab? = nil) {
+        guard let window else { return }
+        if let tab {
+            tabs.selectedTabViewItemIndex = tab.rawValue
+        }
+        model.refresh()
+        if !window.isVisible {
+            previousApplication = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
+            window.center()
+        }
+        activateCurrentApp()
+        window.makeKeyAndOrderFront(nil)
+        // アプリの切り替えが macOS に受け付けられなくても，ターミナルの裏に隠れないようにする．
+        window.orderFrontRegardless()
+    }
+
+    /// 画面の外で変わった設定を反映する．閉じている間は何もしない．
+    func refresh() {
+        guard window?.isVisible == true else { return }
+        model.refresh()
+    }
+
+    @objc private func applicationDidActivate(_ notification: Notification) {
+        guard window?.isVisible == true,
+              let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app != .current
+        else { return }
+        previousApplication = app
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        // 最前面のメモに隠れないようにする．
+        window?.level = .floating
+        refresh()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // フォルダの選択画面を重ねている間は，前面のままにする．
+        window?.level = window?.attachedSheet == nil ? .normal : .floating
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard NSApp.isActive else { return }
+        previousApplication?.activate()
+    }
+}

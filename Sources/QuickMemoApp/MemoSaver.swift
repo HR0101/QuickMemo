@@ -13,7 +13,11 @@ final class MemoSaver {
     private weak var watcher: TerminalContextWatcher?
     private var pendingSave: DispatchWorkItem?
     private var lastSaved: [SavedMemo]?
-    private(set) var lastErrorMessage: String?
+    private(set) var lastErrorMessage: String? {
+        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    /// 失敗した理由が変わったときに呼ぶ．
+    var onErrorChanged: (() -> Void)?
 
     init(controller: MemoWindowController, watcher: TerminalContextWatcher, file: MemoArchiveFile = MemoArchiveFile()) {
         self.controller = controller
@@ -22,6 +26,9 @@ final class MemoSaver {
         cloud = CloudMemoSaver(controller: controller)
         cloud.onRecordsChanged = { [weak self] in
             self?.saveToDisk()
+        }
+        cloud.onErrorChanged = { [weak self] in
+            self?.onErrorChanged?()
         }
     }
 
@@ -174,7 +181,11 @@ final class CloudMemoSaver {
     private let worker = CloudMemoWorker()
     private var tracker = CloudMemoTracker()
     private var pendingSync: DispatchWorkItem?
-    private(set) var lastErrorMessage: String?
+    private(set) var lastErrorMessage: String? {
+        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    /// 失敗した理由が変わったときに呼ぶ．
+    var onErrorChanged: (() -> Void)?
     /// ファイル名や書き出しの結果が変わったときに呼ぶ．次の起動で同じファイルを使えるよう，保存するために使う．
     var onRecordsChanged: (() -> Void)?
 

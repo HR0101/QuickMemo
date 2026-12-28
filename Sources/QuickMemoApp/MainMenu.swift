@@ -8,6 +8,14 @@ enum MainMenuBuilder {
         // App menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "QuickMemo")
+        let settingsItem = NSMenuItem(
+            title: L10n.tr(ja: "設定…", en: "Settings…"),
+            action: #selector(MemoWindowController.showSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = controller
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo"),
             action: #selector(NSApplication.terminate(_:)),

@@ -37,6 +37,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/MemoSaver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/NoteArchiver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/StatusSubmenus.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/SettingsWindow.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/main.swift"
 )
 
@@ -64,6 +65,7 @@ compile_app_slice() {
     -framework CoreGraphics \
     -framework Foundation \
     -framework ServiceManagement \
+    -framework SwiftUI \
     -framework UniformTypeIdentifiers \
     "${APP_SOURCES[@]}" \
     -o "$out"

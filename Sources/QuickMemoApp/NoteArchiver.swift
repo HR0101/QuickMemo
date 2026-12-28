@@ -12,7 +12,11 @@ final class NoteArchiver {
     private var timer: Timer?
     private var detector = ClosedTabDetector()
     private var pendingTerminals: Set<String> = []
-    private(set) var lastErrorMessage: String?
+    private(set) var lastErrorMessage: String? {
+        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    /// 失敗した理由が変わったときに呼ぶ．
+    var onErrorChanged: (() -> Void)?
 
     /// メモを消した後に呼ぶ．保存ファイルからも消すために使う．
     var onMemoRemoved: (() -> Void)?
@@ -124,97 +128,8 @@ final class NoteArchiver {
 struct NoteFolderNotSetError: LocalizedError {
     var errorDescription: String? {
         L10n.tr(
-            ja: "追記先が未設定です．メニューバーの「ノートへの追記」で選んでください",
-            en: "No note folder is set. Choose one under \"Append to Notes\" in the menu bar"
+            ja: "追記先が未設定です．設定の「保存」にある「ノートの追記先」で選んでください",
+            en: "No note folder is set. Choose one under Settings > Saving > Notes Folder"
         )
-    }
-}
-
-/// メニューバーの「ノートへの追記」．
-@MainActor
-final class NoteMenuController: NSObject, NSMenuDelegate {
-    private let controller: MemoWindowController
-    private let archiver: NoteArchiver
-
-    init(controller: MemoWindowController, archiver: NoteArchiver) {
-        self.controller = controller
-        self.archiver = archiver
-    }
-
-    func makeMenuItem() -> NSMenuItem {
-        let title = L10n.tr(ja: "ノートへの追記", en: "Append to Notes")
-        let menu = NSMenu(title: title)
-        menu.delegate = self
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = menu
-        return item
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let folder = archiver.folder
-        let hasText = controller.activeContextID.flatMap(controller.sessionSnapshot(for:))?.hasText == true
-        func add(_ title: String, _ action: Selector?) -> NSMenuItem {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            return item
-        }
-
-        _ = add(
-            L10n.tr(ja: "完了：このメモを追記してクリア", en: "Done: Append This Memo and Clear"),
-            folder != nil && hasText ? #selector(finishMemo) : nil
-        )
-        let automatic = add(
-            L10n.tr(ja: "タブを閉じたら自動で追記してクリア", en: "Append and Clear When a Tab Closes"),
-            folder == nil ? nil : #selector(toggleAutomatic)
-        )
-        automatic.state = archiver.tabCloseAction == .archive ? .on : .off
-
-        menu.addItem(.separator())
-        _ = add(
-            folder.map { L10n.tr(ja: "追記先を変更…（\($0.lastPathComponent)）", en: "Change Folder… (\($0.lastPathComponent))") }
-                ?? L10n.tr(ja: "追記先を選ぶ…（Obsidian の Vault またはフォルダ）", en: "Choose Folder… (Obsidian Vault or Any Folder)"),
-            #selector(chooseFolder)
-        )
-        if folder != nil {
-            _ = add(L10n.tr(ja: "追記先を解除", en: "Remove Folder"), #selector(removeFolder))
-        }
-
-        menu.addItem(.separator())
-        let note = archiver.lastErrorMessage.map { L10n.tr(ja: "追記に失敗しました: \($0)", en: "Could not append: \($0)") }
-            ?? L10n.tr(ja: "暗号化せずに追記します", en: "Notes are written without encryption")
-        _ = add(note, nil)
-    }
-
-    @objc private func finishMemo() {
-        controller.finishMemo()
-    }
-
-    @objc private func toggleAutomatic() {
-        archiver.setTabCloseAction(archiver.tabCloseAction == .archive ? .keep : .archive)
-    }
-
-    @objc private func removeFolder() {
-        archiver.setFolder(nil)
-        controller.updateFinishButton()
-    }
-
-    @objc private func chooseFolder() {
-        let openPanel = NSOpenPanel()
-        openPanel.canChooseFiles = false
-        openPanel.canChooseDirectories = true
-        openPanel.canCreateDirectories = true
-        openPanel.directoryURL = archiver.folder
-        openPanel.message = L10n.tr(
-            ja: "Obsidian の Vault を選ぶとデイリーノートへ，それ以外のフォルダを選ぶと日付ごとのファイルへ追記します",
-            en: "Choose an Obsidian vault to use its daily notes, or any other folder to use one file per day"
-        )
-        openPanel.prompt = L10n.tr(ja: "追記先に設定", en: "Choose")
-        activateCurrentApp()
-        openPanel.begin { [weak self] response in
-            guard response == .OK, let url = openPanel.url else { return }
-            self?.archiver.setFolder(url)
-            self?.controller.updateFinishButton()
-        }
     }
 }

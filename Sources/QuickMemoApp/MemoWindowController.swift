@@ -154,6 +154,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private static let headerHeight: CGFloat = 36
     private static let headerButtonSize: CGFloat = 22
     private static let headerButtonSpacing: CGFloat = 4
+    private static let headerFadeDuration: TimeInterval = 0.15
     /// 色ラベルや左右の余白など，ボタンとページ番号以外がヘッダで使う幅．
     private static let headerFixedWidth: CGFloat = 84
     private static let expandedMinSize = NSSize(width: 320, height: 180)
@@ -177,6 +178,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let pinButton: NSButton
     private let copyButton: NSButton
     private let clearButton: NSButton
+    private let moreButton = NSButton()
+    private let addPageButton = NSButton()
 
     private var store = MemoSessionStore()
     private var undoManagers: [UUID: UndoManager] = [:]
@@ -185,12 +188,37 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var statusToastWorkItem: DispatchWorkItem?
     private var loadedContextID: String?
     private var loadedPageID: UUID?
+    /// 幅が足りないときは，文字数を出さない．
+    private var hasRoomForCount = true
+    private var isMouseInside = false
+    private var isMoreMenuOpen = false
 
     private let onStateChanged: (() -> Void)?
     var onReturnFocusToTerminal: (() -> Void)?
     /// 指定したメモをノートへ追記してクリアする．
     var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
     var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: String, _ submit: Bool) -> Void)?
+
+    /// 設定画面を開く．表示するタブを指定しなければ，前回のタブを開く．
+    var onSettingsRequested: ((SettingsTab?) -> Void)?
+
+    @objc func showSettings() {
+        onSettingsRequested?(nil)
+    }
+
+    @objc private func showHeaderSettings() {
+        onSettingsRequested?(.display)
+    }
+
+    /// 設定画面や保存先の選択画面など，メモ以外のウインドウを操作しているか．
+    private var isOtherWindowKey: Bool {
+        NSApp.keyWindow.map { $0 !== panel } ?? false
+    }
+
+    /// 利用者がメモを操作しているか．
+    private var isMemoFocused: Bool {
+        NSApp.isActive && panel.isVisible && !isOtherWindowKey
+    }
 
     var isWindowVisible: Bool {
         panel.isVisible
@@ -294,7 +322,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             // 表示中の内容が，消したメモとして保存し直されるのを防ぐ．
             loadedContextID = nil
             loadedPageID = nil
-            let wasActive = NSApp.isActive && panel.isVisible
+            let wasActive = isMemoFocused
             panel.orderOut(nil)
             if wasActive {
                 onReturnFocusToTerminal?()
@@ -303,22 +331,160 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
-    /// 追記先を設定しているときだけ「完了」ボタンを出す．
-    func updateFinishButton() {
-        finishButton.isHidden = AppPreferences.shared.noteFolder == nil
+    // MARK: - Header Items
+
+    /// 右上に出す項目の設定を変えた後に呼ぶ．
+    func applyHeaderPreferences() {
+        if let session = loadedContextID.flatMap({ store.session(for: $0) }) {
+            rebuildPagePills(for: session)
+        }
         updateHeaderFit()
+        updateSelectionStatus(text: textView.string)
+        updateHeaderVisibility(animated: false)
     }
 
-    /// サブページが多く幅が足りないときは，文字数と，ショートカットでも使えるボタンを順に隠す．
+    private func headerButton(for item: HeaderItem) -> NSButton? {
+        switch item {
+        case .viewMode: return viewModeButton
+        case .send: return sendButton
+        case .finish: return finishButton
+        case .copy: return copyButton
+        case .pin: return pinButton
+        case .collapse: return collapseButton
+        case .privacy: return privacyButton
+        case .clear: return clearButton
+        case .addPage, .charCount: return nil
+        }
+    }
+
+    private var isCollapsed: Bool {
+        loadedContextID.flatMap { store.session(for: $0) }?.isCollapsed ?? false
+    }
+
+    /// 今の状態で使える項目か．
+    private func isAvailable(_ item: HeaderItem) -> Bool {
+        switch item {
+        case .finish:
+            return AppPreferences.shared.noteFolder != nil
+        case .addPage:
+            let pageCount = loadedContextID.flatMap { store.session(for: $0) }?.pages.count ?? 1
+            return pageCount < MemoSession.maxPages
+        default:
+            return true
+        }
+    }
+
+    private func isShownInHeader(_ item: HeaderItem) -> Bool {
+        // 折りたたんだメモは，設定にかかわらず元に戻すボタンを出す．
+        AppPreferences.shared.headerItems.contains(item) || (item == .collapse && isCollapsed)
+    }
+
+    /// 選んだ項目を出す．サブページが多く幅が足りないときは，優先度の低い項目から「⋯」のメニューへ移す．
     /// NSStackView の自動で外す機能は，幅を戻しても元に戻らないため使わない．
     private func updateHeaderFit() {
         let itemWidth = Self.headerButtonSize + Self.headerButtonSpacing
         let available = panel.frame.width - Self.headerFixedWidth - pagesStack.fittingSize.width
-        let required: [NSButton] = [viewModeButton, sendButton, finishButton, privacyButton, collapseButton]
-        var used = CGFloat(required.filter { !$0.isHidden }.count) * itemWidth
-        for view in [pinButton, copyButton, clearButton, countLabel] {
-            used += itemWidth
-            view.isHidden = used > available
+        // 「⋯」は必ず出す．
+        var used = itemWidth
+        for item in HeaderItem.displayPriority {
+            let isWanted = isShownInHeader(item) && isAvailable(item)
+            if isWanted {
+                used += itemWidth
+            }
+            let isShown = isWanted && used <= available
+            if let button = headerButton(for: item) {
+                button.isHidden = !isShown
+            } else {
+                hasRoomForCount = used + itemWidth <= available
+            }
+        }
+        updateCountVisibility()
+    }
+
+    private func updateCountVisibility() {
+        countLabel.isHidden = countLabel.stringValue.isEmpty || !hasRoomForCount
+    }
+
+    /// 設定に応じて，マウスを乗せている間だけボタンを出す．配置は変えず，透明にするだけにする．
+    private func updateHeaderVisibility(animated: Bool) {
+        let isShown = !AppPreferences.shared.showsHeaderOnHover || isMouseInside || isMoreMenuOpen
+        let buttons = HeaderItem.allCases.compactMap(headerButton(for:)) + [moreButton, addPageButton]
+        // 選択中の文字数と送信などの結果は，操作の手がかりになるため常に出す．
+        let isCountFixed = !visibleSelection.isEmpty || statusToastWorkItem != nil
+        var alphas: [(view: NSView, alpha: CGFloat)] = buttons.map { button in
+            let isFixed = button === collapseButton && isCollapsed
+            return (button, isShown || isFixed ? 1 : 0)
+        }
+        alphas.append((countLabel, isShown || isCountFixed ? 1 : 0))
+
+        let isAnimated = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = isAnimated ? Self.headerFadeDuration : 0
+            for (view, alpha) in alphas where view.alphaValue != alpha {
+                view.animator().alphaValue = alpha
+            }
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isMouseInside = true
+        updateHeaderVisibility(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isMouseInside = false
+        updateHeaderVisibility(animated: true)
+    }
+
+    @objc private func showMoreMenu() {
+        isMoreMenuOpen = true
+        let position = NSPoint(x: 0, y: moreButton.isFlipped ? moreButton.bounds.maxY + 4 : -4)
+        makeMoreMenu().popUp(positioning: nil, at: position, in: moreButton)
+        isMoreMenuOpen = false
+        isMouseInside = panel.frame.contains(NSEvent.mouseLocation)
+        updateHeaderVisibility(animated: true)
+    }
+
+    /// 右上に出していない項目と，出す項目を選ぶ設定への入口を並べる．
+    func makeMoreMenu() -> NSMenu {
+        let menu = NSMenu()
+        for item in HeaderItem.allCases where isAvailable(item) {
+            guard let command = menuCommand(for: item) else { continue }
+            let isInHeader = headerButton(for: item).map { !$0.isHidden } ?? isShownInHeader(item)
+            guard !isInHeader else { continue }
+            if item == .clear {
+                menu.addItem(.separator())
+            }
+            let menuItem = menu.addItem(withTitle: item.displayName, action: command.action, keyEquivalent: command.key)
+            menuItem.keyEquivalentModifierMask = command.modifiers
+            menuItem.target = self
+        }
+        if menu.numberOfItems > 0 {
+            menu.addItem(.separator())
+        }
+        let settingsItem = menu.addItem(
+            withTitle: L10n.tr(ja: "表示するボタンを選ぶ…", en: "Choose Buttons…"),
+            action: #selector(showHeaderSettings),
+            keyEquivalent: ""
+        )
+        settingsItem.target = self
+        return menu
+    }
+
+    private func menuCommand(
+        for item: HeaderItem
+    ) -> (action: Selector, key: String, modifiers: NSEvent.ModifierFlags)? {
+        switch item {
+        case .viewMode: return (#selector(toggleViewMode), "e", .command)
+        case .send: return (#selector(sendToTerminalPasteOnly), "\r", .command)
+        case .finish: return (#selector(finishMemo), "d", [.command, .shift])
+        case .copy: return (#selector(copyAll), "c", [.command, .shift])
+        case .addPage: return (#selector(addSubPage), "t", .command)
+        case .pin: return (#selector(togglePin), "p", .command)
+        case .collapse: return (#selector(toggleCollapse), "m", .command)
+        case .privacy: return (#selector(turnOnPrivacyMode), "h", [.command, .shift])
+        case .clear: return (#selector(clearMemo), "k", .command)
+        case .charCount: return nil
         }
     }
 
@@ -547,7 +713,6 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             toolTip: L10n.tr(ja: "完了：ノートに追記してクリア (⇧⌘D)", en: "Done: Append to Notes and Clear (⇧⌘D)"),
             action: #selector(finishMemo)
         )
-        updateFinishButton()
         configureHeaderButton(
             privacyButton,
             symbolName: "eye.slash",
@@ -578,9 +743,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             toolTip: L10n.tr(ja: "このページをクリア (⌘K)", en: "Clear Current Page (⌘K)"),
             action: #selector(clearMemo)
         )
+        configureHeaderButton(
+            moreButton,
+            symbolName: "ellipsis",
+            toolTip: L10n.tr(ja: "その他の操作", en: "More"),
+            action: #selector(showMoreMenu)
+        )
+        configureAddPageButton()
 
         let buttonStack = NSStackView(views: [
-            countLabel, viewModeButton, sendButton, finishButton, privacyButton, collapseButton, pinButton, copyButton, clearButton,
+            countLabel, viewModeButton, finishButton, privacyButton, collapseButton, pinButton, clearButton, copyButton, sendButton,
+            moreButton,
         ])
         buttonStack.orientation = .horizontal
         buttonStack.alignment = .centerY
@@ -692,6 +865,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             preview.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             preview.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
         ])
+
+        rootView.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self
+        ))
+        applyHeaderPreferences()
     }
 
     private func configureHeaderButton(
@@ -988,7 +1166,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             NSSound.beep()
             return
         }
-        if NSApp.isActive && panel.isVisible {
+        if isMemoFocused {
             onReturnFocusToTerminal?()
             return
         }
@@ -1050,7 +1228,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func applyOpacity(_ value: Double, persist: Bool = true) {
-        let clamped = min(max(value, 0.45), 1.0)
+        let clamped = AppPreferences.clampedOpacity(value)
         if persist {
             AppPreferences.shared.opacity = clamped
         }
@@ -1184,9 +1362,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             ? L10n.tr(ja: "選択範囲をターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste Selection to Terminal (⌘↩) / Submit (⇧⌘↩)")
             : L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)")
         guard statusToastWorkItem == nil else { return }
-        let count = L10n.charCount(hasSelection ? selection.count : text.count)
-        countLabel.stringValue = hasSelection ? L10n.tr(ja: "選択 \(count)", en: "\(count) selected") : count
+        if hasSelection {
+            let count = L10n.charCount(selection.count)
+            countLabel.stringValue = L10n.tr(ja: "選択 \(count)", en: "\(count) selected")
+        } else {
+            countLabel.stringValue = isShownInHeader(.charCount) ? L10n.charCount(text.count) : ""
+        }
         countLabel.textColor = hasSelection ? .controlAccentColor : .tertiaryLabelColor
+        updateCountVisibility()
+        updateHeaderVisibility(animated: false)
     }
 
     func notifyTerminalSendCompleted(_ result: TerminalSendResult) {
@@ -1423,10 +1607,21 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(showSettings) {
+            return true
+        }
+        // ほかのウインドウで ⌘K などを押したときに，裏のメモを変更しないようにする．
+        guard !isOtherWindowKey else { return false }
         switch menuItem.action {
         case #selector(toggleViewMode):
             menuItem.state = isViewMode ? .on : .off
             return loadedContextID != nil
+        case #selector(togglePin):
+            menuItem.state = isPinned ? .on : .off
+            return true
+        case #selector(toggleCollapse):
+            menuItem.state = isCollapsed ? .on : .off
+            return true
         case #selector(toggleChecklistLine):
             return !isViewMode
         default:
@@ -1573,6 +1768,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 height: expandedFrame.size.height
             )
         }
+        // 大きさが変わってマウスが外れても，外れたことが通知されないことがある．
+        isMouseInside = panel.frame.contains(NSEvent.mouseLocation)
         updateCollapseAppearance(isCollapsed: session.isCollapsed)
     }
 
@@ -1584,6 +1781,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             }
             return
         }
+        // 表示した時点でマウスが乗っていると，入ったことは通知されない．
+        isMouseInside = panel.frame.contains(NSEvent.mouseLocation)
+        updateHeaderVisibility(animated: false)
         if focus {
             NSApp.unhide(nil)
             activateCurrentApp()
@@ -1631,6 +1831,23 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updateSelectionStatus(text: session.currentPage.text)
     }
 
+    private func configureAddPageButton() {
+        addPageButton.bezelStyle = .accessoryBarAction
+        addPageButton.isBordered = false
+        addPageButton.imagePosition = .imageOnly
+        addPageButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add sub-page")
+        addPageButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        addPageButton.contentTintColor = .tertiaryLabelColor
+        addPageButton.toolTip = L10n.tr(ja: "このタブにサブページを追加 (⌘T)", en: "Add Sub-Page (⌘T)")
+        addPageButton.target = self
+        addPageButton.action = #selector(addSubPage)
+        addPageButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            addPageButton.widthAnchor.constraint(equalToConstant: 18),
+            addPageButton.heightAnchor.constraint(equalToConstant: 18),
+        ])
+    }
+
     private func rebuildPagePills(for session: MemoSession) {
         pagesStack.arrangedSubviews.forEach { view in
             pagesStack.removeArrangedSubview(view)
@@ -1662,23 +1879,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             }
         }
 
-        if session.pages.count < MemoSession.maxPages {
-            let addBtn = NSButton()
-            addBtn.bezelStyle = .accessoryBarAction
-            addBtn.isBordered = false
-            addBtn.imagePosition = .imageOnly
-            addBtn.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add sub-page")
-            addBtn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-            addBtn.contentTintColor = .tertiaryLabelColor
-            addBtn.toolTip = L10n.tr(ja: "このタブにサブページを追加 (⌘T)", en: "Add Sub-Page (⌘T)")
-            addBtn.target = self
-            addBtn.action = #selector(addSubPage)
-            addBtn.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                addBtn.widthAnchor.constraint(equalToConstant: 18),
-                addBtn.heightAnchor.constraint(equalToConstant: 18),
-            ])
-            pagesStack.addArrangedSubview(addBtn)
+        if isShownInHeader(.addPage) && session.pages.count < MemoSession.maxPages {
+            pagesStack.addArrangedSubview(addPageButton)
         }
         updateHeaderFit()
     }
@@ -1699,6 +1901,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             accessibilityDescription: isCollapsed ? "Expand" : "Collapse"
         )
         collapseButton.contentTintColor = isCollapsed ? .controlAccentColor : .secondaryLabelColor
+        updateHeaderFit()
+        updateHeaderVisibility(animated: false)
     }
 
     private func updateColorAppearance(_ colorTag: MemoColorTag) {
@@ -1740,6 +1944,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         statusToastWorkItem?.cancel()
         countLabel.stringValue = message
         countLabel.textColor = .systemGreen
+        updateCountVisibility()
 
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1747,6 +1952,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             self.updateSelectionStatus(text: self.textView.string)
         }
         statusToastWorkItem = item
+        updateHeaderVisibility(animated: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
     }
 
