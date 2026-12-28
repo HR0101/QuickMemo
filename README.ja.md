@@ -201,11 +201,11 @@ Universal Binary の `QuickMemo.app` と `quick-memo` CLI をビルドし、`~/.
 
 ### 方法3: Release アーカイブからインストール
 
-1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.6.0-macos-universal.zip` をダウンロードして解凍します。
+1. [GitHub Releases](https://github.com/HR0101/QuickMemo/releases) から `QuickMemo-v0.7.0-macos-universal.zip` をダウンロードして解凍します。
 2. 同梱のインストーラを実行します：
 
 ```bash
-cd QuickMemo-v0.6.0-macos-universal
+cd QuickMemo-v0.7.0-macos-universal
 ./install.sh
 ```
 

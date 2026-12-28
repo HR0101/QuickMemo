@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-29
 
 ### Added
 - **View Mode** (`⌘E`, or the book button in the memo's header): shows headings, lists, quotes, code, tables, and links as formatted Markdown. Checkboxes can still be clicked, and `⌘↩` sends the original Markdown. Each memo remembers its mode.
