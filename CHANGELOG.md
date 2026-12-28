@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **View Mode** (`⌘E`, or the book button in the memo's header): shows headings, lists, quotes, code, tables, and links as formatted Markdown. Checkboxes can still be clicked, and `⌘↩` sends the original Markdown. Each memo remembers its mode.
+
+### Changed
+- When a narrow memo has many sub-pages, the header hides the character count and the clear, copy, and pin buttons in that order instead of forcing the memo wider. Their shortcuts keep working.
+
+### Fixed
+- Pressing `Esc` in the memo while the find bar was open raised an internal error. It now closes the find bar.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

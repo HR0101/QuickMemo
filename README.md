@@ -101,6 +101,10 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
 - **6 Per-Tab Color Tags (`⌘1`–`⌘6` / `--color`)**: Visually separate tabs with Default, Blue, Green, Amber, Red, or Purple top accent strips.
 - **Up to 5 Sub-Pages per Tab (`⌘T`, `⌘⇧[`, `⌘⇧]`, `⌘⇧W`)**: Keep investigation notes on Page 1 and prompt drafts on Page 2—each with its own independent Undo stack.
 - **Plain-Text Markdown & Clickable Checklists**: Highlights `# Headings`, `**bold**`, `` `inline code` ``, `> quotes`, and ` ```fenced blocks``` `. Click `- [ ]` / `- [x]` directly or press `⌘L`, auto-continue lists on `Return`, and indent with `Tab` / `⇧Tab` without interfering with Japanese/CJK IME composition.
+- **Edit Mode & View Mode (`⌘E`)**: View mode hides markers such as `#` and `**` and shows headings, lists, quotes, code, tables, and links as formatted text. Each memo remembers its mode, and new memos open in edit mode.
+  - Text cannot be edited in view mode, but checkboxes can still be clicked (`⌘Z` undoes it).
+  - `⌘↩` and Copy All use the original Markdown. If you select text, it is sent or copied as displayed, without markers.
+  - Only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
 - **Mini-Bar Collapse (`⌘M`) & Opacity (`⌘[` / `⌘]`)**: Shrink down to a 36px floating bar or dial opacity between `45%` and `100%` to read terminal output underneath.
 - **Ephemeral by Default + Markdown Export**: Notes stay in RAM and vanish on Quit (`⌘Q` / `!m -q`), or export anytime with `⌘S`, `⌘⇧S`, or `!m --export` (files are readable only by you, `0600`). If you want them back after a restart, turn on [saving](#saving-restoring-and-searching-memos).
 - **Prompt Templates**: Save prompts you reuse and insert them with `!m --template <name>` or from the menu bar.
@@ -286,6 +290,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
+| | `⌘E` | Switch between edit mode and view mode |
 | | `Tab` / `⇧Tab` | Indent / unindent lines |
 | | `⌘F` / `⌘G` | Find / Find next |
 | | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |

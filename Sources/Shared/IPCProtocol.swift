@@ -257,6 +257,8 @@ public struct MemoPage: Sendable, Equatable {
     public var selectedLength: Int
     public var scrollX: Double
     public var scrollY: Double
+    /// 閲覧モードでのスクロール位置．
+    public var viewScrollY: Double = 0
 
     public init(
         id: UUID = UUID(),
@@ -292,6 +294,8 @@ public struct MemoSession: Sendable, Equatable {
     public var updatedAt: Date
     /// 機密情報を含むメモなど，保存が有効でもディスクに残さない．
     public var isExcludedFromSaving: Bool
+    /// Markdown を整形して表示する閲覧モードか．
+    public var isViewMode: Bool
 
     public init(
         contextID: String,
@@ -306,7 +310,8 @@ public struct MemoSession: Sendable, Equatable {
         frame: SessionRect? = nil,
         expandedHeight: Double? = nil,
         updatedAt: Date = Date(),
-        isExcludedFromSaving: Bool = false
+        isExcludedFromSaving: Bool = false,
+        isViewMode: Bool = false
     ) {
         self.contextID = contextID
         self.label = label
@@ -321,6 +326,7 @@ public struct MemoSession: Sendable, Equatable {
         self.expandedHeight = expandedHeight
         self.updatedAt = updatedAt
         self.isExcludedFromSaving = isExcludedFromSaving
+        self.isViewMode = isViewMode
     }
 
     public var hasText: Bool {
@@ -435,6 +441,7 @@ public struct MemoSessionStore: Sendable {
             target.pages = source.pages
             target.activePageIndex = source.activePageIndex
             target.colorTag = source.colorTag
+            target.isViewMode = source.isViewMode
         }
         target.isExcludedFromSaving = target.isExcludedFromSaving || source.isExcludedFromSaving
         target.updatedAt = Date()
@@ -463,7 +470,8 @@ public struct MemoSessionStore: Sendable {
             frame: source.frame,
             expandedHeight: source.expandedHeight,
             updatedAt: source.updatedAt,
-            isExcludedFromSaving: source.isExcludedFromSaving
+            isExcludedFromSaving: source.isExcludedFromSaving,
+            isViewMode: source.isViewMode
         )
         return detachedID
     }
@@ -486,6 +494,7 @@ public struct MemoSessionStore: Sendable {
         existing.pages = [MemoPage()]
         existing.activePageIndex = 0
         existing.isOpen = false
+        existing.isViewMode = false
         existing.updatedAt = Date()
         sessions[contextID] = existing
     }
@@ -517,6 +526,7 @@ public struct MemoSessionStore: Sendable {
         existing.currentPage.text = ""
         existing.currentPage.selectedLocation = 0
         existing.currentPage.selectedLength = 0
+        existing.isViewMode = false
         existing.updatedAt = Date()
         sessions[contextID] = existing
     }
@@ -529,6 +539,7 @@ public struct MemoSessionStore: Sendable {
                     s.pages[i].selectedLocation = 0
                     s.pages[i].selectedLength = 0
                 }
+                s.isViewMode = false
                 s.updatedAt = Date()
                 sessions[key] = s
             }

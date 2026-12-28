@@ -41,6 +41,14 @@ enum MainMenuBuilder {
         checklistItem.target = controller
         editMenu.addItem(checklistItem)
 
+        let viewModeItem = NSMenuItem(
+            title: L10n.tr(ja: "閲覧モード（Markdown を整形表示）", en: "View Mode (Formatted Markdown)"),
+            action: #selector(MemoWindowController.toggleViewMode),
+            keyEquivalent: "e"
+        )
+        viewModeItem.target = controller
+        editMenu.addItem(viewModeItem)
+
         editMenu.addItem(.separator())
 
         let findItem = NSMenuItem(
