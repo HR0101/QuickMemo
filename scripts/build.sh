@@ -19,6 +19,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
   "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
   "$ROOT_DIR/Sources/Shared/NoteArchive.swift"
+  "$ROOT_DIR/Sources/Shared/CloudMemoFolder.swift"
   "$ROOT_DIR/Sources/Shared/ClosedTabDetector.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
@@ -36,6 +37,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/MemoSaver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/NoteArchiver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/StatusSubmenus.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/SettingsWindow.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/main.swift"
 )
 
@@ -62,6 +64,8 @@ compile_app_slice() {
     -framework Carbon \
     -framework CoreGraphics \
     -framework Foundation \
+    -framework ServiceManagement \
+    -framework SwiftUI \
     -framework UniformTypeIdentifiers \
     "${APP_SOURCES[@]}" \
     -o "$out"

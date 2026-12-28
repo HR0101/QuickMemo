@@ -18,21 +18,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var warningMenuItem: NSMenuItem?
     private var toggleMenuItem: NSMenuItem?
     private var privacyMenuItem: NSMenuItem?
-    private var captureMenuItem: NSMenuItem?
     private var pinMenuItem: NSMenuItem?
-    private var copyMenuItem: NSMenuItem?
-    private var clearMenuItem: NSMenuItem?
+    /// 保存などの失敗を，サブメニューを開かなくても気付けるように知らせる．
+    private var failureMenuItem: NSMenuItem?
+    /// メモに文字があるときだけ選べる項目．
+    private var textMenuItems: [NSMenuItem] = []
+    private var finishMenuItem: NSMenuItem?
+    private var exclusionMenuItem: NSMenuItem?
     private var sessionsSubmenuItem: NSMenuItem?
     private var sessionsSubmenu: NSMenu?
-    private var hotkeySubmenu: NSMenu?
-    private var opacitySubmenu: NSMenu?
     private var colorSubmenu: NSMenu?
-    private var exportDirMenuItem: NSMenuItem?
     private var quitMenuItem: NSMenuItem?
     private var templatesMenuController: TemplatesMenuController?
-    private var savingMenuController: SavingMenuController?
     private var noteArchiver: NoteArchiver?
-    private var noteMenuController: NoteMenuController?
+    private var settingsWindowController: SettingsWindowController?
+    /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
+    private var isHotkeyPending = false
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -52,10 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        let isLoginLaunch = LoginItemController.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
 
         let controller = MemoWindowController { [weak self] in
+            self?.updateTabTracking()
             self?.memoSaver?.scheduleSave()
             self?.refreshStatusMenuItems()
+            self?.settingsWindowController?.refresh()
+        }
+        controller.onSettingsRequested = { [weak self] tab in
+            self?.showSettings(tab)
         }
         self.windowController = controller
         NSApp.mainMenu = MainMenuBuilder.build(target: controller)
@@ -114,30 +121,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let hkManager = GlobalHotkeyManager()
-        hkManager.onHotKeyPressed = { [weak controller] in
-            controller?.handleGlobalHotkey()
+        hkManager.onHotKeyPressed = { [weak self] in
+            self?.handleHotkey()
         }
         hkManager.register(preset: AppPreferences.shared.hotkeyPreset)
         self.hotkeyManager = hkManager
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
         self.memoSaver = saver
-        self.savingMenuController = SavingMenuController(controller: controller, saver: saver)
         self.templatesMenuController = TemplatesMenuController(controller: controller)
 
         let archiver = NoteArchiver(controller: controller, watcher: contextWatcher)
-        archiver.onArchived = { [weak saver] in
+        archiver.onMemoRemoved = { [weak saver] in
             saver?.saveNow()
         }
         controller.onFinishRequested = { [weak archiver] contextID in
             archiver?.archive(contextID) ?? .failure(NoteFolderNotSetError())
         }
         self.noteArchiver = archiver
-        self.noteMenuController = NoteMenuController(controller: controller, archiver: archiver)
+        let showErrorChange: () -> Void = { [weak self] in
+            self?.refreshStatusMenuItems()
+            self?.settingsWindowController?.refresh()
+        }
+        saver.onErrorChanged = showErrorChange
+        archiver.onErrorChanged = showErrorChange
         archiver.updateTimer()
 
         setupStatusItem()
         saver.restore()
+        updateTabTracking()
         contextWatcher.start()
 
         let server = IPCServer { [weak self] request, reply in
@@ -165,18 +177,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             fallbackShowWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
-        } else {
+        } else if !isLoginLaunch {
+            // ログイン時は，ショートカットを使えるようにメニューバーで待つだけにする．
             controller.reopenLastActiveOrDefault()
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        windowController?.reopenLastActiveOrDefault()
+        withCurrentTab { [weak self] in
+            self?.windowController?.reopenLastActiveOrDefault()
+        }
         return true
     }
 
+    private func updateTabTracking() {
+        guard let watcher, let windowController else { return }
+        watcher.setTrackingEnabled(windowController.hasTabMemo)
+    }
+
+    /// メモがない間はタブを追っていないため，現在のタブを確かめてから処理する．
+    private func withCurrentTab(_ action: @escaping @MainActor () -> Void) {
+        guard let watcher, let windowController else { return }
+        watcher.refreshCurrentTab(activeContextID: windowController.activeContextID) { [weak windowController] isKnown in
+            if !isKnown {
+                windowController?.forgetActiveTab()
+            }
+            action()
+        }
+    }
+
+    private func handleHotkey() {
+        guard !isHotkeyPending else { return }
+        isHotkeyPending = true
+        withCurrentTab { [weak self] in
+            self?.isHotkeyPending = false
+            self?.windowController?.handleGlobalHotkey()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        memoSaver?.saveNow()
+        memoSaver?.saveBeforeQuit()
         hotkeyManager?.unregisterAll()
         watcher?.stop()
         ipcServer?.stop()
@@ -191,175 +231,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        let warnItem = NSMenuItem(
-            title: "",
-            action: #selector(openAutomationSettings),
-            keyEquivalent: ""
-        )
-        warnItem.target = self
+        let warnItem = addItem(to: menu, title: "", action: #selector(openAutomationSettings))
         warnItem.isHidden = true
-        menu.addItem(warnItem)
-        self.warningMenuItem = warnItem
+        warningMenuItem = warnItem
+        let failureItem = addItem(to: menu, title: "", action: #selector(menuOpenSavingSettings))
+        failureItem.isHidden = true
+        failureMenuItem = failureItem
 
-        let toggleItem = NSMenuItem(
+        toggleMenuItem = addItem(
+            to: menu,
             title: L10n.tr(ja: "現在のタブのメモを表示", en: "Show Current Tab Memo"),
-            action: #selector(menuToggleWindow),
-            keyEquivalent: ""
+            action: #selector(menuToggleWindow)
         )
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-        self.toggleMenuItem = toggleItem
-
-        let privacyItem = NSMenuItem(
+        let sessionsMenu = NSMenu()
+        sessionsSubmenu = sessionsMenu
+        sessionsSubmenuItem = addSubmenu(sessionsMenu, to: menu, title: L10n.tr(ja: "タブ別メモ一覧", en: "Tab Memos"))
+        privacyMenuItem = addItem(
+            to: menu,
             title: L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)"),
-            action: #selector(menuTogglePrivacyMode),
-            keyEquivalent: ""
+            action: #selector(menuTogglePrivacyMode)
         )
-        privacyItem.target = self
-        menu.addItem(privacyItem)
-        self.privacyMenuItem = privacyItem
-
-        let captureItem = NSMenuItem(
-            title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),
-            action: #selector(menuToggleCaptureExclusion),
-            keyEquivalent: ""
-        )
-        captureItem.target = self
-        menu.addItem(captureItem)
-        self.captureMenuItem = captureItem
-
-        let pinItem = NSMenuItem(
-            title: L10n.tr(ja: "常に最前面に表示", en: "Always on Top"),
-            action: #selector(menuTogglePin),
-            keyEquivalent: ""
-        )
-        pinItem.target = self
-        menu.addItem(pinItem)
-        self.pinMenuItem = pinItem
-
-        let colorMenu = NSMenu(title: L10n.tr(ja: "カラーラベル", en: "Color Tag"))
-        for tag in MemoColorTag.allCases {
-            let ci = NSMenuItem(title: tag.displayName, action: #selector(menuSelectColor(_:)), keyEquivalent: "")
-            ci.target = self
-            ci.representedObject = tag.rawValue
-            colorMenu.addItem(ci)
-        }
-        let colorParent = NSMenuItem(title: L10n.tr(ja: "カラーラベル", en: "Color Tag"), action: nil, keyEquivalent: "")
-        colorParent.submenu = colorMenu
-        menu.addItem(colorParent)
-        self.colorSubmenu = colorMenu
 
         menu.addItem(.separator())
-
-        let copyItem = NSMenuItem(
-            title: L10n.tr(ja: "全文をコピー", en: "Copy All"),
-            action: #selector(menuCopyAll),
-            keyEquivalent: ""
-        )
-        copyItem.target = self
-        menu.addItem(copyItem)
-        self.copyMenuItem = copyItem
-
-        let saveAsItem = NSMenuItem(
-            title: L10n.tr(ja: "Markdown として保存…", en: "Save as Markdown…"),
-            action: #selector(menuExportSaveAs),
-            keyEquivalent: ""
-        )
-        saveAsItem.target = self
-        menu.addItem(saveAsItem)
-
-        let quickSaveItem = NSMenuItem(
-            title: L10n.tr(ja: "クイック保存 (Markdown)", en: "Quick Export (Markdown)"),
-            action: #selector(menuQuickExport),
-            keyEquivalent: ""
-        )
-        quickSaveItem.target = self
-        menu.addItem(quickSaveItem)
-
-        let clearItem = NSMenuItem(
-            title: L10n.tr(ja: "このタブのメモをクリア", en: "Clear Current Tab Memo"),
-            action: #selector(menuClearMemo),
-            keyEquivalent: ""
-        )
-        clearItem.target = self
-        menu.addItem(clearItem)
-        self.clearMenuItem = clearItem
+        addSubmenu(makeMemoMenu(), to: menu, title: L10n.tr(ja: "このメモ", en: "This Memo"))
+        addItem(to: menu, title: L10n.tr(ja: "設定…", en: "Settings…"), action: #selector(menuOpenSettings))
+            .keyEquivalent = ","
 
         menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+        quitMenuItem = quitItem
 
+        item.menu = menu
+        statusItem = item
+        refreshStatusMenuItems()
+    }
+
+    private func addItem(to menu: NSMenu, title: String, action: Selector) -> NSMenuItem {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @discardableResult
+    private func addSubmenu(_ submenu: NSMenu, to menu: NSMenu, title: String) -> NSMenuItem {
+        let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
+    }
+
+    /// 現在のタブのメモに対する操作．
+    private func makeMemoMenu() -> NSMenu {
+        let menu = NSMenu()
+        // メモが空のときは選べないようにする項目があるため，自分で切り替える．
+        menu.autoenablesItems = false
+        textMenuItems = [
+            addItem(to: menu, title: L10n.tr(ja: "全文をコピー", en: "Copy All"), action: #selector(menuCopyAll)),
+            addItem(
+                to: menu,
+                title: L10n.tr(ja: "Markdown として保存…", en: "Save as Markdown…"),
+                action: #selector(menuExportSaveAs)
+            ),
+            addItem(
+                to: menu,
+                title: L10n.tr(ja: "クイック保存 (Markdown)", en: "Quick Export (Markdown)"),
+                action: #selector(menuQuickExport)
+            ),
+        ]
+        let finishItem = addItem(to: menu, title: HeaderItem.finish.displayName, action: #selector(menuFinishMemo))
+        finishMenuItem = finishItem
+        textMenuItems.append(finishItem)
         if let templatesMenuController {
             menu.addItem(templatesMenuController.makeMenuItem())
         }
 
-        let sessionsMenu = NSMenu(title: L10n.tr(ja: "タブ別メモ一覧", en: "Tab Memos"))
-        let sessionsItem = NSMenuItem(title: L10n.tr(ja: "タブ別メモ一覧", en: "Tab Memos"), action: nil, keyEquivalent: "")
-        sessionsItem.submenu = sessionsMenu
-        menu.addItem(sessionsItem)
-        self.sessionsSubmenu = sessionsMenu
-        self.sessionsSubmenuItem = sessionsItem
-
-        let clearAllItem = NSMenuItem(
-            title: L10n.tr(ja: "すべてのタブのメモをクリア", en: "Clear All Tab Memos"),
-            action: #selector(menuClearAllMemos),
-            keyEquivalent: ""
+        menu.addItem(.separator())
+        let colorMenu = NSMenu()
+        for tag in MemoColorTag.allCases {
+            let item = addItem(to: colorMenu, title: tag.displayName, action: #selector(menuSelectColor(_:)))
+            item.representedObject = tag.rawValue
+        }
+        colorSubmenu = colorMenu
+        addSubmenu(colorMenu, to: menu, title: L10n.tr(ja: "カラーラベル", en: "Color Tag"))
+        pinMenuItem = addItem(to: menu, title: HeaderItem.pin.displayName, action: #selector(menuTogglePin))
+        exclusionMenuItem = addItem(
+            to: menu,
+            title: L10n.tr(ja: "このメモは保存しない（QuickMemo の終了まで）", en: "Don't Save This Memo (Until QuickMemo Quits)"),
+            action: #selector(menuToggleExclusion)
         )
-        clearAllItem.target = self
-        menu.addItem(clearAllItem)
 
         menu.addItem(.separator())
-
-        let hkMenu = NSMenu(title: L10n.tr(ja: "グローバルショートカット", en: "Global Shortcut"))
-        for preset in GlobalHotkeyPreset.allCases {
-            let hItem = NSMenuItem(title: preset.displayName, action: #selector(menuSelectHotkey(_:)), keyEquivalent: "")
-            hItem.target = self
-            hItem.representedObject = preset.rawValue
-            hkMenu.addItem(hItem)
-        }
-        let hkParent = NSMenuItem(title: L10n.tr(ja: "グローバルショートカット", en: "Global Shortcut"), action: nil, keyEquivalent: "")
-        hkParent.submenu = hkMenu
-        menu.addItem(hkParent)
-        self.hotkeySubmenu = hkMenu
-
-        let opMenu = NSMenu(title: L10n.tr(ja: "ウインドウ不透明度", en: "Window Opacity"))
-        for pct in [100, 92, 82, 70, 58] {
-            let oItem = NSMenuItem(title: "\(pct)%", action: #selector(menuSelectOpacity(_:)), keyEquivalent: "")
-            oItem.target = self
-            oItem.tag = pct
-            opMenu.addItem(oItem)
-        }
-        let opParent = NSMenuItem(title: L10n.tr(ja: "ウインドウ不透明度", en: "Window Opacity"), action: nil, keyEquivalent: "")
-        opParent.submenu = opMenu
-        menu.addItem(opParent)
-        self.opacitySubmenu = opMenu
-
-        let exportDirItem = NSMenuItem(
-            title: L10n.tr(ja: "クイック保存先を変更…", en: "Choose Quick Export Folder…"),
-            action: #selector(menuChooseExportDirectory),
-            keyEquivalent: ""
-        )
-        exportDirItem.target = self
-        if let savingMenuController {
-            menu.addItem(savingMenuController.makeMenuItem())
-        }
-        if let noteMenuController {
-            menu.addItem(noteMenuController.makeMenuItem())
-        }
-        menu.addItem(exportDirItem)
-        self.exportDirMenuItem = exportDirItem
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(
-            title: "",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        menu.addItem(quitItem)
-        self.quitMenuItem = quitItem
-
-        item.menu = menu
-        self.statusItem = item
-        refreshStatusMenuItems()
+        textMenuItems.append(addItem(to: menu, title: HeaderItem.clear.displayName, action: #selector(menuClearMemo)))
+        return menu
     }
 
     private func refreshStatusMenuItems() {
@@ -380,31 +343,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isPrivacyModeOn = windowController.isPrivacyModeOn
         toggleMenuItem?.isHidden = isPrivacyModeOn
         privacyMenuItem?.state = isPrivacyModeOn ? .on : .off
-        captureMenuItem?.state = AppPreferences.shared.isExcludedFromCapture ? .on : .off
         updateStatusIcon(isPrivacyModeOn: isPrivacyModeOn)
         pinMenuItem?.state = windowController.isPinned ? .on : .off
-        copyMenuItem?.isEnabled = hasText
-        clearMenuItem?.isEnabled = hasText
+        textMenuItems.forEach { $0.isEnabled = hasText }
+        finishMenuItem?.isHidden = AppPreferences.shared.noteFolder == nil
+        exclusionMenuItem?.state = windowController.isActiveSessionExcludedFromSaving ? .on : .off
+
+        let failure = memoSaver?.lastErrorMessage ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage
+        failureMenuItem?.title = failure.map { L10n.tr(ja: "⚠️ 保存できませんでした: \($0)", en: "⚠️ Could not save: \($0)") } ?? ""
+        failureMenuItem?.isHidden = failure == nil
 
         quitMenuItem?.title = AppPreferences.shared.memoRetention.isEnabled
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
             : L10n.tr(ja: "QuickMemo を終了 (全メモ破棄)", en: "Quit QuickMemo (Discard All Memos)")
-
-        let activePreset = AppPreferences.shared.hotkeyPreset
-        hotkeySubmenu?.items.forEach { item in
-            item.state = (item.representedObject as? String) == activePreset.rawValue ? .on : .off
-        }
-
-        let currentPct = Int((AppPreferences.shared.opacity * 100.0).rounded())
-        opacitySubmenu?.items.forEach { item in
-            item.state = abs(item.tag - currentPct) <= 4 ? .on : .off
-        }
-
-        let dirName = AppPreferences.shared.quickExportDirectory.lastPathComponent
-        exportDirMenuItem?.title = L10n.tr(
-            ja: "クイック保存先を変更… (\(dirName))",
-            en: "Quick Export Folder… (\(dirName))"
-        )
 
         let summaries = windowController.sessionSummaries()
         let activeColor = summaries.first(where: { $0.isActive })?.colorTag ?? .none
@@ -436,6 +387,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     item.representedObject = summary.contextID
                     sessionsMenu.addItem(item)
                 }
+                sessionsMenu.addItem(.separator())
+                _ = addItem(
+                    to: sessionsMenu,
+                    title: L10n.tr(ja: "すべてのタブのメモをクリア", en: "Clear All Tab Memos"),
+                    action: #selector(menuClearAllMemos)
+                )
             }
             sessionsSubmenuItem?.title = L10n.tr(
                 ja: "タブ別メモ一覧 (\(summaries.count))",
@@ -459,6 +416,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusMenuItems()
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        withCurrentTab { [weak self] in
+            self?.refreshStatusMenuItems()
+        }
+    }
+
     @objc private func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
             NSWorkspace.shared.open(url)
@@ -470,17 +433,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if windowController.isWindowVisible {
             windowController.closeCurrentSession()
         } else {
-            windowController.reopenLastActiveOrDefault()
+            withCurrentTab { [weak windowController] in
+                windowController?.reopenLastActiveOrDefault()
+            }
         }
+    }
+
+    @objc private func menuOpenSettings() {
+        showSettings(nil)
+    }
+
+    @objc private func menuOpenSavingSettings() {
+        showSettings(.saving)
+    }
+
+    private func showSettings(_ tab: SettingsTab?) {
+        if settingsWindowController == nil, let windowController, let memoSaver, let noteArchiver {
+            let model = SettingsModel(controller: windowController, saver: memoSaver, archiver: noteArchiver) {
+                [weak self] preset in
+                self?.hotkeyManager?.register(preset: preset)
+            }
+            settingsWindowController = SettingsWindowController(model: model)
+        }
+        settingsWindowController?.show(tab)
     }
 
     @objc private func menuTogglePrivacyMode() {
         guard let windowController else { return }
         windowController.setPrivacyMode(!windowController.isPrivacyModeOn)
-    }
-
-    @objc private func menuToggleCaptureExclusion() {
-        windowController?.setExcludedFromCapture(!AppPreferences.shared.isExcludedFromCapture)
     }
 
     @objc private func menuTogglePin() {
@@ -504,6 +484,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowController?.quickExportCurrent()
     }
 
+    @objc private func menuFinishMemo() {
+        windowController?.finishMemo()
+    }
+
+    @objc private func menuToggleExclusion() {
+        guard let windowController else { return }
+        windowController.setExcludedFromSaving(!windowController.isActiveSessionExcludedFromSaving)
+        memoSaver?.saveNow()
+    }
+
     @objc private func menuClearMemo() {
         windowController?.clearMemo()
     }
@@ -515,6 +505,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuSelectSession(_ sender: NSMenuItem) {
         guard let contextID = sender.representedObject as? String else { return }
+        withCurrentTab { [weak self] in
+            self?.openSession(contextID)
+        }
+    }
+
+    private func openSession(_ contextID: String) {
         // 復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
         if MemoArchiver.isDetached(contextID),
            let activeID = windowController?.activeContextID,
@@ -524,36 +520,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         windowController?.activateSessionFromMenu(contextID: contextID)
-    }
-
-    @objc private func menuSelectHotkey(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let preset = GlobalHotkeyPreset(rawValue: raw)
-        else { return }
-        AppPreferences.shared.hotkeyPreset = preset
-        hotkeyManager?.register(preset: preset)
-        refreshStatusMenuItems()
-    }
-
-    @objc private func menuSelectOpacity(_ sender: NSMenuItem) {
-        windowController?.applyOpacity(Double(sender.tag) / 100.0)
-    }
-
-    @objc private func menuChooseExportDirectory() {
-        let openPanel = NSOpenPanel()
-        openPanel.canChooseFiles = false
-        openPanel.canChooseDirectories = true
-        openPanel.canCreateDirectories = true
-        openPanel.allowsMultipleSelection = false
-        openPanel.directoryURL = AppPreferences.shared.quickExportDirectory
-        openPanel.prompt = L10n.tr(ja: "保存先に設定", en: "Choose Folder")
-
-        activateCurrentApp()
-        openPanel.begin { [weak self] response in
-            guard response == .OK, let url = openPanel.url else { return }
-            AppPreferences.shared.quickExportDirectory = url
-            self?.refreshStatusMenuItems()
-        }
     }
 
     private func handleIPCRequest(_ request: IPCRequest, reply sendReply: @escaping @Sendable (IPCResponse) -> Void) {
@@ -824,8 +790,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 extension AppDelegate {
     private static var savingIsOffMessage: String {
         L10n.tr(
-            ja: "メモの保存がオフのため検索できません．メニューバーの「メモの保存」で期間を選んでください",
-            en: "Search needs saving to be on. Choose a period under \"Save Memos\" in the menu bar"
+            ja: "メモの保存がオフのため検索できません．設定の「保存」にある「メモの保存」で期間を選んでください",
+            en: "Search needs saving to be on. Choose a period under Settings > Saving > Save Memos"
         )
     }
 

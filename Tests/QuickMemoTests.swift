@@ -59,6 +59,7 @@ struct QuickMemoTestsRunner {
             testProcessRunnerKillsStubbornCommand()
             try testMemoArchive()
             try testMemoArchiveFile()
+            try testCloudMemos()
             try testInterruptedSave()
             try testExport()
             try testMomentDateFormat()
@@ -70,6 +71,7 @@ struct QuickMemoTestsRunner {
             try testTTYUsage()
             testAttachDetachedSession()
             testDetachSession()
+            testHasTabMemo()
             testMemoSearch()
             try testPromptTemplates()
             try testPersistenceCLIOptions()
@@ -741,6 +743,30 @@ struct QuickMemoTestsRunner {
         expectEqual(saved(.off), [], "nothing is saved when saving is off")
         expectEqual(saved(.sevenDays), ["ghostty:tab-1"], "excluded, blank and expired memos are not saved")
         expectEqual(saved(.thirtyDays), ["ghostty:tab-1", "ghostty:tab-4"], "retention decides what has expired")
+        let ancient = [session("ghostty:tab-5", "ancient", age: 10_000 * day), session("ghostty:tab-6", "secret", excluded: true)]
+        let kept = MemoArchiver.savedMemos(from: ancient, retention: .forever, now: now, terminal: { _ in nil })
+        expectEqual(kept.map(\.contextID), ["ghostty:tab-5"], "keep forever never expires, but still honors --no-save")
+        expectEqual(
+            MemoArchiver.restoredMemos(from: kept, retention: .forever, now: now, isRunning: { _ in true }).count,
+            1,
+            "memos kept forever are restored"
+        )
+        expectEqual(MemoRetention(rawValue: 0), .off, "an unset preference still means saving is off")
+
+        expect(!sessions.contains(where: TabCloseAction.keep.applies(to:)), "memos are kept when a tab closes by default")
+        expectEqual(
+            sessions.filter(TabCloseAction.archive.applies(to:)).map(\.contextID),
+            ["ghostty:tab-1", "ghostty:tab-4"],
+            "excluded and blank memos are not appended to notes when a tab closes"
+        )
+        expectEqual(
+            sessions.filter(TabCloseAction.delete.applies(to:)).count, 4, "deleting on close also covers memos marked --no-save"
+        )
+        let independent = [session("global", "a"), session("warp:app", "b"), session(MemoArchiver.makeDetachedID(), "c")]
+        expect(
+            !independent.contains(where: TabCloseAction.delete.applies(to:)),
+            "memos that do not belong to one tab are never deleted by a closed tab"
+        )
 
         let owner = TerminalOwner(bundleID: TerminalBundleID.ghostty, pid: getpid())
         expectEqual(owner?.isStillRunning, true, "a live process is recognized")
@@ -776,6 +802,168 @@ struct QuickMemoTestsRunner {
             "detached memos are never sent to a terminal"
         )
         expectEqual(restore(.off, running: true), [], "nothing is restored when saving is off")
+    }
+
+    private mutating func testCloudMemos() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let drive = root.appendingPathComponent("drive", isDirectory: true)
+        var folder = CloudMemoFolder(drive: drive)
+        var tracker = CloudMemoTracker()
+        var store = MemoSessionStore()
+        let id = "ghostty:tab-1"
+
+        func sync() throws -> [CloudMemoOperation] {
+            let changes = tracker.changes(for: Array(store.sessions.values))
+            for (contextID, name) in changes.names { store.setCloudFileName(name, for: contextID) }
+            for operation in changes.operations {
+                try folder.perform(operation)
+                if case .write(let name, let text) = operation {
+                    store.setCloudDigest(CloudMemoFolder.digest(of: text), forFile: name)
+                }
+            }
+            return changes.operations
+        }
+        func files() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path)) ?? []).sorted()
+        }
+        func contents(_ name: String) -> String? {
+            try? String(contentsOf: folder.url.appendingPathComponent(name), encoding: .utf8)
+        }
+
+        expect(!folder.isAvailable, "a Mac without iCloud Drive is recognized")
+        do {
+            try folder.perform(.write(name: "a.md", text: "x"))
+            expect(false, "writing without iCloud Drive must fail")
+        } catch {
+            expectEqual(error as? CloudMemoError, .unavailable, "writing without iCloud Drive fails")
+        }
+        expect(!FileManager.default.fileExists(atPath: drive.path), "iCloud Drive itself is never created")
+
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try "other".write(to: folder.url.appendingPathComponent("other Mac.md"), atomically: true, encoding: .utf8)
+        expectEqual(try sync(), [], "launching without memos changes nothing")
+        expectEqual(files(), ["other Mac.md"], "files from earlier launches and other Macs are kept")
+
+        store.ensureSession(contextID: id, label: "◑ API/認証")
+        expectEqual(try sync(), [], "blank memos are not copied")
+        store.applyText("first", replace: true, for: id)
+        _ = try sync()
+        guard let name = store.session(for: id)?.cloudFileName else {
+            expect(false, "a copied memo remembers its file name")
+            return
+        }
+        expect(name.contains(" API-認証 ") && !name.contains("◑"), "the file name uses a safe label")
+        expectEqual(contents(name), "first", "the memo is copied")
+        expectEqual(permissions(of: folder.url.appendingPathComponent(name)), 0o600, "copies are readable only by the owner")
+
+        store.updateLabel("◐ API/認証", for: id)
+        expectEqual(try sync(), [], "a changing tab title does not cause uploads")
+
+        guard let detachedID = store.detachSession(id) else {
+            expect(false, "the memo is detached")
+            return
+        }
+        expectEqual(try sync(), [], "detaching a memo keeps its file")
+        expectEqual(store.attachDetachedSession(detachedID, to: "ghostty:tab-2"), .attached, "the memo is attached")
+        expectEqual(try sync(), [], "attaching a memo keeps its file")
+
+        var session = store.session(for: "ghostty:tab-2")!
+        session.isExcludedFromSaving = true
+        store.updateSession(session)
+        expectEqual(try sync(), [.remove(name: name)], "--no-save removes the copy")
+        expectEqual(files(), ["other Mac.md"], "only the memo's own file is removed")
+        session = store.session(for: "ghostty:tab-2")!
+        session.isExcludedFromSaving = false
+        store.updateSession(session)
+        _ = try sync()
+        expectEqual(files().count, 2, "allowing saving copies the memo again")
+
+        // 消した後に取り消した場合．
+        store.applyText("", replace: true, for: "ghostty:tab-2")
+        _ = try sync()
+        expectEqual(files(), ["other Mac.md"], "clearing a memo removes its copy")
+        store.applyText("undone", replace: true, for: "ghostty:tab-2")
+        _ = try sync()
+        let second = store.session(for: "ghostty:tab-2")!.cloudFileName!
+        expectEqual(contents(second), "undone", "undoing a clear copies the memo again")
+
+        // iPhone などで編集された場合．
+        try "edited".write(to: folder.url.appendingPathComponent(second), atomically: true, encoding: .utf8)
+        store.applyText("newer", replace: true, for: "ghostty:tab-2")
+        _ = try sync()
+        expectEqual(contents(second), "newer", "the memo is still copied after an outside edit")
+        let edited = (second as NSString).deletingPathExtension + " (edited).md"
+        expectEqual(contents(edited), "edited", "an outside edit is kept as a separate file")
+        try "edited again".write(to: folder.url.appendingPathComponent(second), atomically: true, encoding: .utf8)
+        store.removeSession("ghostty:tab-2")
+        _ = try sync()
+        expectEqual(contents(second), "edited again", "an edited file is not deleted with its memo")
+
+        // 再起動後に復元したメモ．
+        var restored = MemoSession(contextID: "global", pages: [MemoPage(text: "kept")])
+        restored.cloudFileName = "2026-01-01 kept 12345678.md"
+        restored.cloudDigest = CloudMemoFolder.digest(of: "kept")
+        let saved = SavedMemo(session: restored, terminal: nil)
+        let again = MemoArchiver.restoredMemos(from: [saved], retention: .forever, now: Date()).map(\.session)
+        try "kept".write(to: folder.url.appendingPathComponent(restored.cloudFileName!), atomically: true, encoding: .utf8)
+        folder = CloudMemoFolder(drive: drive)
+        tracker = CloudMemoTracker()
+        for operation in tracker.adopt(again) { try folder.perform(operation) }
+        store = MemoSessionStore()
+        again.forEach { store.updateSession($0) }
+        expectEqual(try sync(), [], "a restored memo reuses its file")
+        store.removeSession("global")
+        _ = try sync()
+        expect(contents(restored.cloudFileName!) == nil, "clearing a restored memo removes its earlier copy")
+
+        // 書き出す前に終了した場合や，コピーをオフにしている間に編集した場合は，ファイルがメモより古い．
+        func relaunch(memo: String, file: String, exported: String?) throws -> String {
+            let name = "2026-01-02 memo \(UUID().uuidString).md"
+            try file.write(to: folder.url.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            let session = MemoSession(
+                contextID: "global", pages: [MemoPage(text: memo)],
+                cloudFileName: name, cloudDigest: exported.map(CloudMemoFolder.digest(of:))
+            )
+            let saved = MemoArchiver.savedMemos(from: [session], retention: .forever, now: Date(), terminal: { _ in nil })
+            folder = CloudMemoFolder(drive: drive)
+            tracker = CloudMemoTracker()
+            store = MemoSessionStore()
+            for memo in MemoArchiver.restoredMemos(from: saved, retention: .forever, now: Date()) {
+                store.updateSession(memo.session)
+                for operation in tracker.adopt([memo.session]) { try folder.perform(operation) }
+            }
+            return name
+        }
+        let editedCount = files().filter { $0.contains("(edited)") }.count
+        var stale = try relaunch(memo: "B", file: "A", exported: "A")
+        _ = try sync()
+        expectEqual(contents(stale), "B", "a stale copy is updated after a restart")
+        store.removeSession("global")
+        _ = try sync()
+        expect(contents(stale) == nil, "an updated copy is removed with its memo")
+        stale = try relaunch(memo: "B", file: "A", exported: "A")
+        store.removeSession("global")
+        _ = try sync()
+        expect(contents(stale) == nil, "a stale copy is removed with its memo")
+        expectEqual(
+            files().filter { $0.contains("(edited)") }.count, editedCount, "a stale copy is not mistaken for an outside edit"
+        )
+        stale = try relaunch(memo: "A", file: "phone", exported: "A")
+        store.removeSession("global")
+        _ = try sync()
+        expectEqual(contents(stale), "phone", "an outside edit made before a restart is kept")
+
+        store.applyText("retry", replace: true, for: "global")
+        let failing = tracker.changes(for: Array(store.sessions.values))
+        guard case .write(let failedName, _)? = failing.operations.first else {
+            expect(false, "a new memo is written")
+            return
+        }
+        store.setCloudFileName(failedName, for: "global")
+        tracker.markFailed(failedName)
+        expectEqual(try sync(), [.write(name: failedName, text: "retry")], "a failed copy is tried again")
+        expect(!CloudMemoTracker.isValidName("../x.md"), "names cannot leave the folder")
     }
 
     private mutating func testMemoArchiveFile() throws {
@@ -1175,6 +1363,21 @@ struct QuickMemoTestsRunner {
         store.updateSession(MemoSession(contextID: "global", pages: [MemoPage(text: "g")]))
         expectEqual(store.detachSession("global"), nil, "the global memo does not belong to a tab")
         expect(store.session(for: "global") != nil, "the global memo is kept")
+    }
+
+    /// メモがない間は，ターミナルへの問い合わせを止められるか．
+    private mutating func testHasTabMemo() {
+        var store = MemoSessionStore()
+        expect(!store.hasTabMemo, "nothing to follow at launch")
+        store.updateSession(MemoSession(contextID: "ghostty:a", isOpen: true))
+        expect(store.hasTabMemo, "an open memo follows its tab even while empty")
+        store.setOpen(false, for: "ghostty:a")
+        expect(!store.hasTabMemo, "a memo closed while empty needs no following")
+        store.updateSession(MemoSession(contextID: "ghostty:a", pages: [MemoPage(text: "text")], isOpen: false))
+        expect(store.hasTabMemo, "a closed memo with text is followed")
+        _ = store.detachSession("ghostty:a")
+        expect(!store.detachedSessions.isEmpty, "the memo is kept after its tab is gone")
+        expect(!store.hasTabMemo, "memos without a tab need no following")
     }
 
     private mutating func testMemoSearch() {

@@ -26,6 +26,9 @@ cp "$ROOT_DIR/README.md" "$STAGE_DIR/README.md"
 if [[ -f "$ROOT_DIR/README.ja.md" ]]; then
   cp "$ROOT_DIR/README.ja.md" "$STAGE_DIR/README.ja.md"
 fi
+# README から開く説明も同梱する（画像と設計メモは含めない）．
+mkdir -p "$STAGE_DIR/docs"
+cp "$ROOT_DIR"/docs/*.md "$STAGE_DIR/docs/"
 chmod +x "$STAGE_DIR/install.sh" "$STAGE_DIR/bin/quick-memo"
 
 ditto -c -k --sequesterRsrc --keepParent "$STAGE_DIR" "$ZIP_PATH"

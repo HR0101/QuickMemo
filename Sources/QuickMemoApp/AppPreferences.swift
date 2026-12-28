@@ -28,9 +28,47 @@ enum GlobalHotkeyPreset: String, CaseIterable, Sendable {
     }
 }
 
+/// メモの右上に出せる項目．出していない項目は「⋯」のメニューに入る．
+enum HeaderItem: String, CaseIterable, Sendable {
+    case viewMode
+    case send
+    case finish
+    case copy
+    case addPage
+    case pin
+    case collapse
+    case privacy
+    case charCount
+    case clear
+
+    static let defaultItems: Set<HeaderItem> = [.send]
+
+    /// 幅が足りないときに，残す順．
+    static let displayPriority: [HeaderItem] = [
+        .send, .collapse, .viewMode, .finish, .copy, .pin, .privacy, .clear, .charCount,
+    ]
+
+    var displayName: String {
+        switch self {
+        case .viewMode: return L10n.tr(ja: "閲覧モード", en: "View Mode")
+        case .send: return L10n.tr(ja: "ターミナルへ貼り付け", en: "Paste to Terminal")
+        case .finish: return L10n.tr(ja: "完了（ノートに追記してクリア）", en: "Done (Append to Notes and Clear)")
+        case .copy: return L10n.tr(ja: "全文をコピー", en: "Copy All")
+        case .addPage: return L10n.tr(ja: "ページを追加", en: "Add Page")
+        case .pin: return L10n.tr(ja: "常に最前面に表示", en: "Always on Top")
+        case .collapse: return L10n.tr(ja: "ミニバーに折りたたむ", en: "Collapse to Mini-Bar")
+        case .privacy: return L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)")
+        case .charCount: return L10n.tr(ja: "文字数", en: "Character Count")
+        case .clear: return L10n.tr(ja: "このページをクリア", en: "Clear Current Page")
+        }
+    }
+}
+
 @MainActor
 final class AppPreferences {
     static let shared = AppPreferences()
+    /// これより薄いと，メモを読めなくなる．
+    static let opacityRange = 0.45...1.0
 
     private enum Keys {
         static let opacity = "QuickMemo.opacity"
@@ -40,7 +78,12 @@ final class AppPreferences {
         static let privacyMode = "QuickMemo.privacyMode"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
         static let noteFolder = "QuickMemo.noteFolder"
+        /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
         static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
+        static let copiesToCloud = "QuickMemo.copiesToCloud"
+        static let tabCloseAction = "QuickMemo.tabCloseAction"
+        static let headerItems = "QuickMemo.headerItems"
+        static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
     }
 
     private let defaults = UserDefaults.standard
@@ -48,12 +91,15 @@ final class AppPreferences {
     var opacity: Double {
         get {
             let val = defaults.double(forKey: Keys.opacity)
-            return val == 0 ? 1.0 : min(max(val, 0.45), 1.0)
+            return val == 0 ? 1.0 : Self.clampedOpacity(val)
         }
         set {
-            let clamped = min(max(newValue, 0.45), 1.0)
-            defaults.set(clamped, forKey: Keys.opacity)
+            defaults.set(Self.clampedOpacity(newValue), forKey: Keys.opacity)
         }
+    }
+
+    static func clampedOpacity(_ value: Double) -> Double {
+        min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
     }
 
     var memoRetention: MemoRetention {
@@ -82,10 +128,39 @@ final class AppPreferences {
         set { defaults.set(newValue?.path, forKey: Keys.noteFolder) }
     }
 
-    /// タブが閉じられたとき，そのメモを自動で追記してクリアする．
-    var archivesClosedTabs: Bool {
-        get { defaults.bool(forKey: Keys.archivesClosedTabs) }
-        set { defaults.set(newValue, forKey: Keys.archivesClosedTabs) }
+    /// メモを iCloud Drive にも書き出す．暗号化されないため，既定はオフ．
+    var copiesToCloud: Bool {
+        get { defaults.bool(forKey: Keys.copiesToCloud) }
+        set { defaults.set(newValue, forKey: Keys.copiesToCloud) }
+    }
+
+    /// タブが閉じられたときのメモの扱い．未設定なら以前の設定を引き継ぐ．
+    var tabCloseAction: TabCloseAction {
+        get {
+            if let raw = defaults.string(forKey: Keys.tabCloseAction) {
+                return TabCloseAction(rawValue: raw) ?? .keep
+            }
+            return defaults.bool(forKey: Keys.archivesClosedTabs) ? .archive : .keep
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.tabCloseAction)
+            defaults.removeObject(forKey: Keys.archivesClosedTabs)
+        }
+    }
+
+    /// メモの右上に出す項目．
+    var headerItems: Set<HeaderItem> {
+        get {
+            guard let names = defaults.stringArray(forKey: Keys.headerItems) else { return HeaderItem.defaultItems }
+            return Set(names.compactMap(HeaderItem.init(rawValue:)))
+        }
+        set { defaults.set(newValue.map(\.rawValue).sorted(), forKey: Keys.headerItems) }
+    }
+
+    /// 右上のボタンを，メモにマウスを乗せている間だけ出す．
+    var showsHeaderOnHover: Bool {
+        get { defaults.bool(forKey: Keys.showsHeaderOnHover) }
+        set { defaults.set(newValue, forKey: Keys.showsHeaderOnHover) }
     }
 
     var hotkeyPreset: GlobalHotkeyPreset {

@@ -7,17 +7,29 @@ final class MemoSaver {
     /// 入力のたびに書き込まないよう，変更をまとめる時間（秒）．
     private static let saveDelay: TimeInterval = 2.0
 
+    let cloud: CloudMemoSaver
     private let file: MemoArchiveFile
     private weak var controller: MemoWindowController?
     private weak var watcher: TerminalContextWatcher?
     private var pendingSave: DispatchWorkItem?
     private var lastSaved: [SavedMemo]?
-    private(set) var lastErrorMessage: String?
+    private(set) var lastErrorMessage: String? {
+        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    /// 失敗した理由が変わったときに呼ぶ．
+    var onErrorChanged: (() -> Void)?
 
     init(controller: MemoWindowController, watcher: TerminalContextWatcher, file: MemoArchiveFile = MemoArchiveFile()) {
         self.controller = controller
         self.watcher = watcher
         self.file = file
+        cloud = CloudMemoSaver(controller: controller)
+        cloud.onRecordsChanged = { [weak self] in
+            self?.saveToDisk()
+        }
+        cloud.onErrorChanged = { [weak self] in
+            self?.onErrorChanged?()
+        }
     }
 
     var retention: MemoRetention {
@@ -31,19 +43,34 @@ final class MemoSaver {
             guard let terminal = memo.terminal else { continue }
             watcher?.registerOwner(terminal, for: memo.session.contextID)
         }
-        controller?.addRestoredSessions(restored.map(\.session))
+        let sessions = restored.map(\.session)
+        cloud.adopt(sessions)
+        controller?.addRestoredSessions(sessions)
     }
 
     func scheduleSave() {
+        cloud.scheduleSync()
         guard retention.isEnabled, pendingSave == nil else { return }
         let item = DispatchWorkItem { [weak self] in
-            self?.saveNow()
+            self?.saveToDisk()
         }
         pendingSave = item
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: item)
     }
 
     func saveNow() {
+        cloud.syncNow()
+        saveToDisk()
+    }
+
+    /// iCloud の応答を待つ前に，Mac への保存を済ませる．
+    func saveBeforeQuit() {
+        saveToDisk()
+        cloud.finishBeforeQuit()
+        saveToDisk()
+    }
+
+    private func saveToDisk() {
         pendingSave?.cancel()
         pendingSave = nil
         guard retention.isEnabled, let controller else { return }
@@ -80,5 +107,157 @@ final class MemoSaver {
         } catch {
             lastErrorMessage = error.localizedDescription
         }
+    }
+}
+
+private struct CloudMemoResults: Sendable {
+    /// 書き出せたファイルの名前と，その内容のダイジェスト．
+    var digests: [String: String] = [:]
+    var failedNames: Set<String> = []
+    var errorMessage: String?
+}
+
+/// iCloud Drive の操作を，1 つのキューで順に行う．
+private final class CloudMemoWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.icloud", qos: .utility)
+    /// キューの中だけで使う．
+    private var folder = CloudMemoFolder()
+    private let lock = NSLock()
+    private var results: CloudMemoResults?
+
+    func perform(_ operations: [CloudMemoOperation], completion: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            for operation in operations {
+                let outcome = Result { try folder.perform(operation) }
+                record(operation, outcome)
+            }
+            completion()
+        }
+    }
+
+    /// 終わった操作の結果を取り出す．終了時にはメインスレッドで待つため，通知に頼らず受け取れるようにする．
+    func takeResults() -> CloudMemoResults? {
+        lock.withLock {
+            defer { results = nil }
+            return results
+        }
+    }
+
+    func waitUntilIdle(timeout: TimeInterval) {
+        let group = DispatchGroup()
+        queue.async(group: group) {}
+        _ = group.wait(timeout: .now() + timeout)
+    }
+
+    private func record(_ operation: CloudMemoOperation, _ outcome: Result<Void, Error>) {
+        lock.withLock {
+            var updated = results ?? CloudMemoResults()
+            switch (operation, outcome) {
+            case (.write(let name, let text), .success):
+                updated.digests[name] = CloudMemoFolder.digest(of: text)
+                updated.failedNames.remove(name)
+            case (.adopt, .success), (.remove, .success):
+                break
+            case (.adopt(let name, _), .failure(let error)),
+                 (.write(let name, _), .failure(let error)),
+                 (.remove(let name), .failure(let error)):
+                updated.failedNames.insert(name)
+                updated.errorMessage = error.localizedDescription
+            }
+            results = updated
+        }
+    }
+}
+
+/// メモを Markdown ファイルとして iCloud Drive へ書き出す．読み戻しはしない．
+@MainActor
+final class CloudMemoSaver {
+    /// 入力のたびにアップロードしないよう，変更をまとめる時間（秒）．
+    private static let syncDelay: TimeInterval = 10
+    /// 終了時に書き込みを待つ上限（秒）．iCloud が応答しなくても終了できるようにする．
+    private static let quitTimeout: TimeInterval = 3
+
+    private weak var controller: MemoWindowController?
+    private let worker = CloudMemoWorker()
+    private var tracker = CloudMemoTracker()
+    private var pendingSync: DispatchWorkItem?
+    private(set) var lastErrorMessage: String? {
+        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    /// 失敗した理由が変わったときに呼ぶ．
+    var onErrorChanged: (() -> Void)?
+    /// ファイル名や書き出しの結果が変わったときに呼ぶ．次の起動で同じファイルを使えるよう，保存するために使う．
+    var onRecordsChanged: (() -> Void)?
+
+    init(controller: MemoWindowController) {
+        self.controller = controller
+    }
+
+    var isEnabled: Bool {
+        AppPreferences.shared.copiesToCloud
+    }
+
+    var isAvailable: Bool {
+        CloudMemoFolder().isAvailable
+    }
+
+    var folderURL: URL {
+        CloudMemoFolder().url
+    }
+
+    /// オフにしても，書き出したファイルは残す．
+    func setEnabled(_ isOn: Bool) {
+        AppPreferences.shared.copiesToCloud = isOn
+        lastErrorMessage = nil
+        syncNow()
+    }
+
+    func adopt(_ sessions: [MemoSession]) {
+        worker.perform(tracker.adopt(sessions)) {}
+    }
+
+    func scheduleSync() {
+        guard isEnabled, pendingSync == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.syncNow()
+        }
+        pendingSync = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncDelay, execute: item)
+    }
+
+    func syncNow() {
+        pendingSync?.cancel()
+        pendingSync = nil
+        guard isEnabled, let controller else { return }
+        let changes = tracker.changes(for: controller.allSessions())
+        for (contextID, name) in changes.names {
+            controller.setCloudFileName(name, for: contextID)
+        }
+        guard !changes.operations.isEmpty else { return }
+        worker.perform(changes.operations) { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.collectResults()
+                }
+            }
+        }
+    }
+
+    /// 書き込みを終えてから戻る．iCloud が応答しないときは，途中でも戻る．
+    func finishBeforeQuit() {
+        guard isEnabled else { return }
+        syncNow()
+        worker.waitUntilIdle(timeout: Self.quitTimeout)
+        collectResults()
+    }
+
+    private func collectResults() {
+        guard let results = worker.takeResults() else { return }
+        results.failedNames.forEach { tracker.markFailed($0) }
+        for (name, digest) in results.digests {
+            controller?.setCloudDigest(digest, forFile: name)
+        }
+        lastErrorMessage = results.errorMessage
+        onRecordsChanged?()
     }
 }

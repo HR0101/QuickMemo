@@ -1,0 +1,120 @@
+# Usage
+
+[English](usage.md) · [日本語](usage.ja.md) · [Back to README](../README.md)
+
+## Commands
+
+Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without it.
+
+```bash
+!memo                              # Open & focus memo for the current terminal tab
+!m                                 # Shorthand alias
+!memo check API error handling     # Append text and open current tab's memo
+!m --page 2 prompt draft           # Append to sub-page 2 in the current tab
+!m --color blue PR review notes    # Set color tag (none, blue, green, amber, red, purple)
+!m -r fresh scratchpad             # Replace current page text
+!m -l                              # List all tabs holding memos
+!m --export                        # Export current tab's memo as Markdown
+!m --done                          # Append current tab's memo to your notes, then clear it
+!m -c                              # Clear current tab's memo
+!m -c -a                           # Clear all tabs' memos
+!m -t                              # Toggle current tab's memo window
+!m -H                              # Hide current tab's memo (keep in memory)
+!m -p                              # Print current tab's memo to stdout
+!m -y                              # Copy current tab's memo to clipboard
+!m -q                              # Quit QuickMemo (discards all notes unless saving is on)
+!m --template review               # Insert the "review" prompt template
+!m --save-template review          # Save the current page as a template (-r to overwrite)
+!m --find "api error" --since 7d   # Search saved memos (saving must be on)
+!m --restore                       # Move the latest restored memo into the current tab
+!git diff --stat | m -             # Append piped stdin to current tab's memo
+```
+
+### All options
+
+| Option | Description |
+| --- | --- |
+| `-r, --replace` | Replace current page instead of appending text |
+| `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab |
+| `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
+| `--export [path]` | Export current tab's memo to a Markdown file |
+| `--done` | Append the whole memo to the [note folder](saving.md#keeping-finished-memos-in-your-notes), then clear it |
+| `-c, --clear` | Clear current tab's memo (combine with `-a/--all` or `-o/--open`) |
+| `-t, --toggle` | Toggle current tab's memo window visibility |
+| `-H, --hide` | Hide current tab's memo window (keep contents in RAM) |
+| `-p, --print` | Print current tab's memo to stdout |
+| `-y, --copy` | Copy current tab's memo to clipboard |
+| `-l, --list` | List all tabs holding active memos |
+| `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
+| `--no-focus` | Open or update memo without stealing focus from terminal |
+| `-, --stdin` | Read text from stdin and append to current tab's memo |
+| `-q, --quit` | Quit QuickMemo background app (discards all memos unless saving is on) |
+| `-f, --find <text>` | Search saved memos by title and text, newest first |
+| `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
+| `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
+| `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again |
+| `--template <name>` | Insert a prompt template into the current page |
+| `--templates` | List prompt templates |
+| `--save-template <name>` | Save the current page as a template (`-r` to overwrite) |
+| `--delete-template <name>` | Delete a template |
+
+## Opening a memo while the AI is working
+
+Claude Code queues an `!m` typed during a task and runs it only when the task ends. Until then, open the memo in one of these ways:
+
+- **`⌃⌥M`** works from any app. Press it again to return to the terminal. In a tab without a memo, it opens a new one for that tab.
+- **Menu bar**: choose **Show Current Tab Memo** from the icon.
+
+Both need QuickMemo to be running. Turn on **Open at Login** under **Settings…** in the menu bar to have it ready after you log in: it waits in the menu bar without showing a memo. If QuickMemo isn't running, run `m` in a shell in another tab.
+
+If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or `⌘⇧M` under **Settings > General > Global Shortcut**.
+
+## Shortcuts
+
+| Category | Shortcut | Action |
+| --- | --- | --- |
+| **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
+| | `⌘↩` | Paste selection (or full page) into originating terminal |
+| | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
+| | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
+| **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
+| | `⌘E` | Switch between edit mode and view mode |
+| | `Tab` / `⇧Tab` | Indent / unindent lines |
+| | `⌘F` / `⌘G` | Find / Find next |
+| | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
+| **Sub-Pages & Tags** | `⌘T` / `⌘⇧W` | Add sub-page (up to 5 per tab) / Close current sub-page |
+| | `⌘⇧[` / `⌘⇧]` | Switch to previous / next sub-page |
+| | `⌘1`–`⌘6` | Set color tag (Default, Blue, Green, Amber, Red, Purple) |
+| **Window & Export** | `⌘M` | Collapse to mini-bar / expand |
+| | `⌘[` / `⌘]` | Decrease / increase window opacity (`45%`–`100%`) |
+| | `⌘P` | Toggle always-on-top floating mode |
+| | `⇧⌘H` | Turn on Privacy Mode (turn it off from the menu bar) |
+| | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
+| | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
+| | `⇧⌘D` | Append to notes and clear |
+| | `⌘,` | Open Settings |
+| | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
+
+## Edit mode and view mode
+
+Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
+
+- **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
+- **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
+- **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
+- **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
+
+## Pages, colors, and display
+
+- **Pages**: up to 5 per tab, each with its own undo history.
+- **Colors**: Default, Blue, Green, Amber, Red, and Purple. Use `⌘1`–`⌘6` or `--color`.
+- **Buttons at the top right**: a send button and a **⋯** menu with everything else. Choose **Choose Buttons…** in that menu to open the settings, where you can pick which buttons to show, or show them only while pointing at the memo.
+- **Mini-bar**: `⌘M` collapses the memo to its header.
+- **Opacity**: `⌘[` / `⌘]`, from 45% to 100%.
+- **Appearance and language**: light or dark, and English or Japanese, follow macOS. To fix the language, set the environment variable `QUICK_MEMO_LANG=en|ja`.
+
+## Templates
+
+Save prompts you reuse, then insert them with `!m --template <name>` or from **This Memo > Templates** in the menu bar.
+
+Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`. They are kept regardless of the saving setting, and you can edit or delete them in any editor.
