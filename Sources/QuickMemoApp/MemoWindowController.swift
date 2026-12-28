@@ -16,29 +16,15 @@ final class MemoTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font ?? NSFont.systemFont(ofSize: 14),
-                .foregroundColor: NSColor.placeholderTextColor,
-            ]
-            let inset = textContainerInset
-            let linePadding = textContainer?.lineFragmentPadding ?? 5
-            let rect = NSRect(
-                x: inset.width + linePadding,
-                y: inset.height,
-                width: max(0, bounds.width - (inset.width + linePadding) * 2),
-                height: max(0, bounds.height - inset.height * 2)
-            )
-            (placeholderText as NSString).draw(in: rect, withAttributes: attrs)
+            drawPlaceholder(placeholderText, font: font ?? NSFont.systemFont(ofSize: 14))
         }
     }
 
+    // NSTextView は cancelOperation を実装していないため，super を呼ぶと例外になる．
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() {
-            super.cancelOperation(sender)
-            return
-        }
+        guard !hasMarkedText() else { return }
         if let scrollView = enclosingScrollView, scrollView.isFindBarVisible {
-            super.cancelOperation(sender)
+            scrollView.isFindBarVisible = false
             return
         }
         onEscapePressed?()
@@ -163,20 +149,26 @@ final class MemoPanel: NSPanel {
 }
 
 @MainActor
-final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
+final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     private static let headerHeight: CGFloat = 36
+    private static let headerButtonSize: CGFloat = 22
+    private static let headerButtonSpacing: CGFloat = 4
+    /// 色ラベルや左右の余白など，ボタンとページ番号以外がヘッダで使う幅．
+    private static let headerFixedWidth: CGFloat = 84
     private static let expandedMinSize = NSSize(width: 320, height: 180)
     private static let collapsedMinSize = NSSize(width: 320, height: 36)
 
     private let panel: MemoPanel
     private let textView: MemoTextView
     private let scrollView: NSScrollView
+    private let preview = MarkdownPreview()
     private let separator: NSBox
     private let accentStrip: NSView
     private let colorButton: NSButton
     private let titleLabel: NSTextField
     private let pagesStack: NSStackView
     private let countLabel: NSTextField
+    private let viewModeButton = NSButton()
     private let sendButton: NSButton
     private let finishButton: NSButton
     private let privacyButton: NSButton
@@ -302,6 +294,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 追記先を設定しているときだけ「完了」ボタンを出す．
     func updateFinishButton() {
         finishButton.isHidden = AppPreferences.shared.noteFolder == nil
+        updateHeaderFit()
+    }
+
+    /// サブページが多く幅が足りないときは，文字数と，ショートカットでも使えるボタンを順に隠す．
+    /// NSStackView の自動で外す機能は，幅を戻しても元に戻らないため使わない．
+    private func updateHeaderFit() {
+        let itemWidth = Self.headerButtonSize + Self.headerButtonSpacing
+        let available = panel.frame.width - Self.headerFixedWidth - pagesStack.fittingSize.width
+        let required: [NSButton] = [viewModeButton, sendButton, finishButton, privacyButton, collapseButton]
+        var used = CGFloat(required.filter { !$0.isHidden }.count) * itemWidth
+        for view in [pinButton, copyButton, clearButton, countLabel] {
+            used += itemWidth
+            view.isHidden = used > available
+        }
     }
 
     @objc func finishMemo() {
@@ -384,6 +390,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if !panel.isVisible {
             reopenLastActiveOrDefault()
         }
+        setViewMode(false)
         textView.insertText(text, replacementRange: textView.selectedRange())
         presentPanel(focus: true, moveCursorToEnd: false)
     }
@@ -503,6 +510,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         countLabel.translatesAutoresizingMaskIntoConstraints = false
 
         configureHeaderButton(
+            viewModeButton,
+            symbolName: "book",
+            toolTip: "",
+            action: #selector(toggleViewMode)
+        )
+        configureHeaderButton(
             sendButton,
             symbolName: "paperplane",
             toolTip: L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)"),
@@ -547,11 +560,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         )
 
         let buttonStack = NSStackView(views: [
-            countLabel, sendButton, finishButton, privacyButton, collapseButton, pinButton, copyButton, clearButton,
+            countLabel, viewModeButton, sendButton, finishButton, privacyButton, collapseButton, pinButton, copyButton, clearButton,
         ])
         buttonStack.orientation = .horizontal
         buttonStack.alignment = .centerY
-        buttonStack.spacing = 4
+        buttonStack.spacing = Self.headerButtonSpacing
         buttonStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -599,10 +612,27 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         scrollView.documentView = textView
 
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.isHidden = true
+        preview.textView.delegate = self
+        preview.textView.undoManagerProvider = { [weak self] in
+            self?.textView.undoManager
+        }
+        preview.textView.onEscapePressed = { [weak self] in
+            self?.closeCurrentSession()
+        }
+        preview.textView.onCheckboxClicked = { [weak self] offset in
+            self?.toggleCheckbox(at: offset)
+        }
+        preview.textView.onLinkClicked = { url in
+            NSWorkspace.shared.open(url)
+        }
+
         rootView.addSubview(headerView)
         rootView.addSubview(accentStrip)
         rootView.addSubview(separator)
         rootView.addSubview(scrollView)
+        rootView.addSubview(preview)
 
         NSLayoutConstraint.activate([
             accentStrip.topAnchor.constraint(equalTo: rootView.topAnchor),
@@ -636,6 +666,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             scrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+
+            preview.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            preview.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            preview.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
         ])
     }
 
@@ -656,8 +691,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 22),
-            button.heightAnchor.constraint(equalToConstant: 22),
+            button.widthAnchor.constraint(equalToConstant: Self.headerButtonSize),
+            button.heightAnchor.constraint(equalToConstant: Self.headerButtonSize),
         ])
     }
 
@@ -861,10 +896,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 session.pages[idx].text = ""
                 session.pages[idx].selectedLocation = 0
                 session.pages[idx].selectedLength = 0
+                if idx == session.activePageIndex { session.isViewMode = false }
                 session.updatedAt = Date()
                 store.updateSession(session)
                 if contextID == loadedContextID && pageID == loadedPageID {
                     textView.replaceFullTextUndoably("")
+                    showContent(for: session)
                 } else {
                     undoManagers[pageID]?.removeAllActions()
                 }
@@ -897,6 +934,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             isApplyingProgrammaticState = true
             textView.string = ""
             isApplyingProgrammaticState = false
+            showContent(for: session)
             updateHeader(for: session)
         }
         onStateChanged?()
@@ -1068,14 +1106,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         session.currentPage.text = ""
         session.currentPage.selectedLocation = 0
         session.currentPage.selectedLength = 0
+        // 空のページにはすぐ書き込めるよう，編集モードに戻す．
+        session.isViewMode = false
         session.updatedAt = Date()
         store.updateSession(session)
 
         if activeID == loadedContextID {
+            showContent(for: session)
             updateHeader(for: session)
         }
         if panel.isVisible && NSApp.isActive {
-            panel.makeFirstResponder(textView)
+            focusContent()
         }
         onStateChanged?()
     }
@@ -1095,13 +1136,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func sendToTerminal(submit: Bool) {
         saveCurrentSessionUIState()
-        let selected = textView.selectedRange()
-        let payload: String
-        if selected.length > 0 {
-            payload = (textView.string as NSString).substring(with: selected)
-        } else {
-            payload = textView.string
-        }
+        // 閲覧モードでは，隠れている編集画面の選択範囲を使わない．
+        let selection = visibleSelection
+        let payload = selection.isEmpty ? textView.string : selection
         guard !payload.isEmpty else {
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
@@ -1109,6 +1146,27 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let targetID = loadedContextID ?? store.activeContextID
         let handle = targetID.flatMap { store.session(for: $0)?.terminalHandle }
         onSendToTerminalRequested?(targetID, handle, payload, submit)
+    }
+
+    /// 見えている画面で選択中の文字．
+    private var visibleSelection: String {
+        isViewMode
+            ? preview.textView.selectedText
+            : (textView.string as NSString).substring(with: textView.selectedRange())
+    }
+
+    /// 選択中は，送信されるのが選択範囲だけだと分かるようにする．
+    private func updateSelectionStatus(text: String) {
+        let selection = visibleSelection
+        let hasSelection = !selection.isEmpty
+        sendButton.contentTintColor = hasSelection ? .controlAccentColor : .secondaryLabelColor
+        sendButton.toolTip = hasSelection
+            ? L10n.tr(ja: "選択範囲をターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste Selection to Terminal (⌘↩) / Submit (⇧⌘↩)")
+            : L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)")
+        guard statusToastWorkItem == nil else { return }
+        let count = L10n.charCount(hasSelection ? selection.count : text.count)
+        countLabel.stringValue = hasSelection ? L10n.tr(ja: "選択 \(count)", en: "\(count) selected") : count
+        countLabel.textColor = hasSelection ? .controlAccentColor : .tertiaryLabelColor
     }
 
     func notifyTerminalSendCompleted(_ result: TerminalSendResult) {
@@ -1134,7 +1192,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func toggleChecklistLine() {
-        guard !textView.hasMarkedText() else { return }
+        guard !textView.hasMarkedText(), !isViewMode else { return }
         let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
     }
@@ -1147,10 +1205,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             showStatusToast(L10n.tr(ja: "最大\(MemoSession.maxPages)ページ", en: "Max \(MemoSession.maxPages) pages"))
             return
         }
+        session.isViewMode = false
         store.updateSession(session)
         loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: true)
         if panel.isVisible && NSApp.isActive {
-            panel.makeFirstResponder(textView)
+            focusContent()
         }
         onStateChanged?()
     }
@@ -1203,7 +1262,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         store.updateSession(session)
         loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
         if panel.isVisible && NSApp.isActive {
-            panel.makeFirstResponder(textView)
+            focusContent()
         }
         onStateChanged?()
     }
@@ -1242,18 +1301,117 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func increaseFontSize() {
-        fontSize = min(28.0, fontSize + 1.5)
-        applyEditorBaseFormatting()
+        setFontSize(min(28.0, fontSize + 1.5))
     }
 
     @objc func decreaseFontSize() {
-        fontSize = max(10.0, fontSize - 1.5)
-        applyEditorBaseFormatting()
+        setFontSize(max(10.0, fontSize - 1.5))
     }
 
     @objc func resetFontSize() {
-        fontSize = 14.0
+        setFontSize(14.0)
+    }
+
+    private func setFontSize(_ size: CGFloat) {
+        fontSize = size
         applyEditorBaseFormatting()
+        refreshPreview()
+    }
+
+    // MARK: - View Mode
+
+    /// 表示中のメモが閲覧モードか．
+    var isViewMode: Bool {
+        loadedContextID.flatMap { store.session(for: $0) }?.isViewMode ?? false
+    }
+
+    @objc func toggleViewMode() {
+        setViewMode(!isViewMode)
+    }
+
+    func setViewMode(_ isOn: Bool) {
+        // 日本語の変換中に切り替えると，確定前の文字が失われる．
+        guard isOn != isViewMode, !textView.hasMarkedText(), let loadedContextID else { return }
+        saveCurrentSessionUIState()
+        let editorMaxScroll = max(0, textView.frame.height - scrollView.contentView.bounds.height)
+        let progress = editorMaxScroll > 0 ? scrollView.contentView.bounds.origin.y / editorMaxScroll : 0
+
+        var session = store.ensureSession(contextID: loadedContextID)
+        session.isViewMode = isOn
+        store.updateSession(session)
+        showContent(for: session)
+        if isOn {
+            // 読んでいた付近から表示する．
+            preview.scrollY = .greatestFiniteMagnitude
+            preview.scrollY = progress * preview.maxScrollY
+        }
+        onStateChanged?()
+    }
+
+    /// 折りたたみとモードに合わせて，編集画面と閲覧画面のどちらを出すかを決める唯一の場所．
+    private func showContent(for session: MemoSession) {
+        let wasEditorHidden = scrollView.isHidden
+        let wasPreviewHidden = preview.isHidden
+        separator.isHidden = session.isCollapsed
+        scrollView.isHidden = session.isCollapsed || session.isViewMode
+        preview.isHidden = session.isCollapsed || !session.isViewMode
+        refreshPreview()
+        updateViewModeButton(isViewMode: session.isViewMode)
+        if scrollView.isHidden != wasEditorHidden || preview.isHidden != wasPreviewHidden {
+            focusContent()
+        }
+    }
+
+    /// 見えている方にキー入力を渡す．隠れた編集画面に文字が入るのを防ぐ．
+    private func focusContent() {
+        if !scrollView.isHidden {
+            panel.makeFirstResponder(textView)
+        } else if !preview.isHidden {
+            panel.makeFirstResponder(preview.textView)
+        }
+    }
+
+    /// 元の文章が変わったときに，閲覧画面を作り直す．スクロール位置は保つ．
+    private func refreshPreview() {
+        guard isViewMode else {
+            preview.clear()
+            return
+        }
+        let scrollY = preview.scrollY
+        preview.render(textView.string, fontSize: fontSize)
+        preview.scrollY = scrollY
+    }
+
+    /// 編集画面を通して書き換え，取り消しと保存を編集時と同じように働かせる．
+    private func toggleCheckbox(at offset: Int) {
+        guard let toggle = MarkdownParser.checkboxToggle(at: offset, in: textView.string),
+              textView.shouldChangeText(in: toggle.range, replacementString: toggle.replacement)
+        else { return }
+        textView.replaceCharacters(in: toggle.range, with: toggle.replacement)
+        textView.didChangeText()
+    }
+
+    private func updateViewModeButton(isViewMode: Bool) {
+        let toolTip = isViewMode
+            ? L10n.tr(ja: "編集モードに切り替え (⌘E)", en: "Switch to Edit Mode (⌘E)")
+            : L10n.tr(ja: "閲覧モードに切り替え (⌘E)", en: "Switch to View Mode (⌘E)")
+        viewModeButton.image = NSImage(
+            systemSymbolName: isViewMode ? "pencil" : "book", accessibilityDescription: toolTip
+        )
+        viewModeButton.toolTip = toolTip
+        viewModeButton.contentTintColor = isViewMode ? .controlAccentColor : .secondaryLabelColor
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(toggleViewMode):
+            menuItem.state = isViewMode ? .on : .off
+            return loadedContextID != nil
+        case #selector(toggleChecklistLine):
+            return !isViewMode
+        default:
+            return true
+        }
     }
 
     // MARK: - Internal UI Synchronization
@@ -1271,6 +1429,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             let origin = scrollView.contentView.bounds.origin
             session.pages[idx].scrollX = origin.x
             session.pages[idx].scrollY = origin.y
+            if session.isViewMode {
+                session.pages[idx].viewScrollY = preview.scrollY
+            }
         }
         if panel.isVisible {
             let f = panel.frame
@@ -1330,14 +1491,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 height: Self.headerHeight
             )
             panel.setFrame(collapsedRect, display: true)
-            separator.isHidden = true
-            scrollView.isHidden = true
         } else {
             panel.minSize = Self.expandedMinSize
-            separator.isHidden = false
-            scrollView.isHidden = false
             panel.setFrame(baseFrame, display: true)
         }
+        showContent(for: session)
+        preview.scrollY = session.currentPage.viewScrollY
 
         panel.level = session.isPinnedOnTop ? .floating : .normal
         updateHeader(for: session)
@@ -1369,8 +1528,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if session.isCollapsed {
             session.expandedHeight = max(Self.expandedMinSize.height, currentFrame.height)
             panel.minSize = Self.collapsedMinSize
-            separator.isHidden = true
-            scrollView.isHidden = true
+            showContent(for: session)
             let collapsedFrame = NSRect(
                 x: currentFrame.origin.x,
                 y: currentFrame.maxY - Self.headerHeight,
@@ -1387,8 +1545,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 allowCollapsedHeight: false
             )
             panel.setFrame(expandedFrame, display: true, animate: animated)
-            separator.isHidden = false
-            scrollView.isHidden = false
+            showContent(for: session)
             session.frame = SessionRect(
                 x: expandedFrame.origin.x,
                 y: expandedFrame.origin.y,
@@ -1411,8 +1568,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             NSApp.unhide(nil)
             activateCurrentApp()
             panel.makeKeyAndOrderFront(nil)
+            focusContent()
             if !scrollView.isHidden {
-                panel.makeFirstResponder(textView)
                 if moveCursorToEnd {
                     let end = (textView.string as NSString).length
                     let range = NSRange(location: end, length: 0)
@@ -1438,6 +1595,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.replaceFullTextUndoably(buf.text)
         isApplyingProgrammaticState = false
         MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        refreshPreview()
+        // 追記した文章が見えるようにする．
+        preview.scrollY = replace ? 0 : .greatestFiniteMagnitude
         updateHeader(for: session)
     }
 
@@ -1448,10 +1608,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             titleLabel.stringValue = "Memo · \(session.label)"
         }
         titleLabel.toolTip = L10n.tr(ja: "タブ識別: \(session.contextID)", en: "Tab ID: \(session.contextID)")
-        if statusToastWorkItem == nil {
-            countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
-            countLabel.textColor = .tertiaryLabelColor
-        }
+        updateSelectionStatus(text: session.currentPage.text)
     }
 
     private func rebuildPagePills(for session: MemoSession) {
@@ -1503,6 +1660,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             ])
             pagesStack.addArrangedSubview(addBtn)
         }
+        updateHeaderFit()
     }
 
     private func updatePinAppearance(isPinned: Bool) {
@@ -1566,14 +1724,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.statusToastWorkItem = nil
-            if let activeID = self.loadedContextID ?? self.store.activeContextID,
-               let session = self.store.session(for: activeID)
-            {
-                self.countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
-            } else {
-                self.countLabel.stringValue = L10n.charCount(self.textView.string.count)
-            }
-            self.countLabel.textColor = .tertiaryLabelColor
+            self.updateSelectionStatus(text: self.textView.string)
         }
         statusToastWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: item)
@@ -1667,16 +1818,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             }
             session.updatedAt = Date()
             store.updateSession(session)
-            if statusToastWorkItem == nil {
-                countLabel.stringValue = L10n.charCount(session.currentPage.text.count)
-            }
+            updateSelectionStatus(text: session.currentPage.text)
         }
         MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
         textView.needsDisplay = true
+        refreshPreview()
         onStateChanged?()
     }
 
     // MARK: - NSWindowDelegate
+
+    /// 閲覧モードの ⌘Z も，編集画面と同じ取り消し履歴に届ける．
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        textView.undoManager
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         closeCurrentSession()
@@ -1702,6 +1857,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func windowDidResize(_ notification: Notification) {
+        updateHeaderFit()
         guard !isApplyingProgrammaticState, panel.isVisible, let activeID = loadedContextID else { return }
         let f = panel.frame
         var session = store.ensureSession(contextID: activeID)
@@ -1713,6 +1869,28 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     // MARK: - NSTextViewDelegate
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateSelectionStatus(text: textView.string)
+    }
+
+    /// 右クリックのメニューからも，選択範囲を送れるようにする．
+    func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        guard view.selectedRange().length > 0 else { return menu }
+        let items = [
+            NSMenuItem(
+                title: L10n.tr(ja: "選択範囲をターミナルへ貼り付け (⌘↩)", en: "Paste Selection to Terminal (⌘↩)"),
+                action: #selector(sendToTerminalPasteOnly), keyEquivalent: ""
+            ),
+            NSMenuItem(
+                title: L10n.tr(ja: "選択範囲を送信して実行 (⇧⌘↩)", en: "Send & Submit Selection (⇧⌘↩)"),
+                action: #selector(sendToTerminalAndSubmit), keyEquivalent: ""
+            ),
+        ]
+        items.forEach { $0.target = self }
+        menu.items = items + [.separator()] + menu.items
+        return menu
+    }
 
     func undoManager(for view: NSTextView) -> UndoManager? {
         if let loadedPageID {

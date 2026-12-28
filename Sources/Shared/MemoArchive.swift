@@ -54,6 +54,8 @@ public struct SavedMemo: Codable, Sendable, Equatable {
     public var updatedAt: Date
     /// 保存時のターミナル．同じプロセスが続いている間だけタブ ID を信用できる．
     public var terminal: TerminalOwner?
+    /// 閲覧モードを加える前に保存したファイルにはない．
+    public var isViewMode: Bool?
 
     public init(session: MemoSession, terminal: TerminalOwner?) {
         contextID = session.contextID
@@ -64,6 +66,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
         isPinnedOnTop = session.isPinnedOnTop
         updatedAt = session.updatedAt
         self.terminal = terminal
+        isViewMode = session.isViewMode
     }
 
     func makeSession(contextID: String) -> MemoSession {
@@ -74,7 +77,8 @@ public struct SavedMemo: Codable, Sendable, Equatable {
             activePageIndex: activePageIndex,
             isPinnedOnTop: isPinnedOnTop,
             colorTag: colorTag,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            isViewMode: isViewMode ?? false
         )
     }
 }

@@ -43,6 +43,10 @@ struct QuickMemoTestsRunner {
             testMemoBuffer()
             testMemoSessionStoreAndSubPages()
             testEditorHelpers()
+            testMarkdownBlocks()
+            testMarkdownInline()
+            testMarkdownKeepsText()
+            try testViewMode()
             testOrcaLayoutParser()
             testOrcaActiveWorkspace()
             testTerminalDetection()
@@ -199,6 +203,126 @@ struct QuickMemoTestsRunner {
             "foo-bar-baz",
             "sanitizeExportFilename strips path separators"
         )
+    }
+
+    private mutating func testMarkdownBlocks() {
+        let text = "# 見出し\n本文1\n本文2\n\n- 項目\n  続き\n  - [ ] 子\n    - 孫\n- [x] 済\n1. 番号\n\n> 引用\n> - [X] 引用内\n---\n最後"
+        let source = text as NSString
+        expectEqual(MarkdownParser.blocks(in: text), [
+            .heading(level: 1, text: "見出し"),
+            .paragraph(lines: ["本文1", "本文2"]),
+            .listItem(depth: 0, marker: .bullet, lines: ["項目", "続き"]),
+            .listItem(depth: 1, marker: .checkbox(isChecked: false, offset: source.range(of: "[ ]").location), lines: ["子"]),
+            .listItem(depth: 2, marker: .bullet, lines: ["孫"]),
+            .listItem(depth: 0, marker: .checkbox(isChecked: true, offset: source.range(of: "[x]").location), lines: ["済"]),
+            .listItem(depth: 0, marker: .number("1."), lines: ["番号"]),
+            .quote([
+                .paragraph(lines: ["引用"]),
+                .listItem(depth: 0, marker: .checkbox(isChecked: true, offset: source.range(of: "[X]").location), lines: ["引用内"]),
+            ]),
+            .rule,
+            .paragraph(lines: ["最後"]),
+        ], "blocks are parsed and checkboxes keep their source offset")
+
+        expectEqual(MarkdownParser.blocks(in: "```swift\n# a\n- [ ] b\n\n```\n~~~\n```"), [
+            .code(lines: ["# a", "- [ ] b", ""]), .code(lines: ["```"]),
+        ], "nothing inside a fence is interpreted, and an unclosed fence runs to the end")
+        expectEqual(MarkdownParser.blocks(in: "  ```\n  a\n    b\nc\n  ```"), [.code(lines: ["a", "  b", "c"])], "the fence indent is removed")
+
+        expectEqual(MarkdownParser.blocks(in: "表\n| a | b |\n|:-:|--:|\n| 1 \\| 2 | |\n| x | y | z |\n次"), [
+            .paragraph(lines: ["表"]),
+            .table(MarkdownTable(
+                alignments: [.center, .right, .left],
+                rows: [["a", "b", ""], ["1 | 2", "", ""], ["x", "y", "z"]]
+            )),
+            .paragraph(lines: ["次"]),
+        ], "tables keep escaped pipes and extra cells")
+        expectEqual(MarkdownParser.blocks(in: "a | b\n---"), [.paragraph(lines: ["a | b"]), .rule], "a rule is not a table divider")
+
+        // 改行が CRLF や絵文字の後ろでも，チェックボックスの位置がずれない．
+        let crlf = "👩‍💻 メモ\r\n- [ ] a\r\n\t* [x] b\r\n"
+        for block in MarkdownParser.blocks(in: crlf) {
+            guard case .listItem(_, .checkbox(let isChecked, let offset), _) = block else { continue }
+            let toggle = MarkdownParser.checkboxToggle(at: offset, in: crlf)
+            expectEqual(toggle?.replacement, isChecked ? "[ ]" : "[x]", "a checkbox is found at its offset")
+            expectEqual(toggle?.range, NSRange(location: offset, length: 3), "only the box is replaced")
+        }
+        expect(MarkdownParser.checkboxToggle(at: 0, in: crlf) == nil, "other text is not toggled")
+        expect(MarkdownParser.checkboxToggle(at: 999, in: crlf) == nil, "an outdated offset is ignored")
+        expect(MarkdownParser.checkboxToggle(at: -1, in: crlf) == nil, "a negative offset is ignored")
+
+        expectEqual(MarkdownParser.blocks(in: "#タグ\n-x\n**a**\n- [x](https://a.jp)"), [
+            .paragraph(lines: ["#タグ", "-x", "**a**"]),
+            .listItem(depth: 0, marker: .bullet, lines: ["[x](https://a.jp)"]),
+        ], "similar-looking text is left alone")
+        expectEqual(MarkdownParser.blocks(in: " \n\n"), [], "a blank memo has no blocks")
+    }
+
+    private mutating func testMarkdownInline() {
+        let link = URL(string: "https://example.com/a_b")
+        expectEqual(MarkdownParser.runs(in: "a **b *c*** ~~d~~ `*e*`"), [
+            MarkdownRun("a "), MarkdownRun("b ", .bold), MarkdownRun("c", [.bold, .italic]), MarkdownRun(" "),
+            MarkdownRun("d", .strikethrough), MarkdownRun(" "), MarkdownRun("*e*", .code),
+        ], "styles can be nested, but not inside code")
+        expectEqual(MarkdownParser.runs(in: "これは**「重要」**です"), [
+            MarkdownRun("これは"), MarkdownRun("「重要」", .bold), MarkdownRun("です"),
+        ], "Japanese text next to a marker is styled")
+        expectEqual(MarkdownParser.runs(in: "***x*** __y__ _z_"), [
+            MarkdownRun("x", [.bold, .italic]), MarkdownRun(" "), MarkdownRun("y", .bold), MarkdownRun(" "), MarkdownRun("z", .italic),
+        ], "all emphasis markers are supported")
+        expectEqual(MarkdownParser.runs(in: "[**文**書](https://example.com/a_b \"題名\")"), [
+            MarkdownRun("文", .bold, url: link), MarkdownRun("書", url: link),
+        ], "links can contain styles")
+        expectEqual(MarkdownParser.runs(in: "(https://example.com/a_b)、https://example.com/a_bを参照"), [
+            MarkdownRun("("), MarkdownRun("https://example.com/a_b", url: link), MarkdownRun(")、"),
+            MarkdownRun("https://example.com/a_b", url: link), MarkdownRun("を参照"),
+        ], "a plain URL ends before brackets and Japanese text")
+        expectEqual(MarkdownParser.runs(in: "![図](https://example.com/a_b)"), [MarkdownRun("図", url: link)], "an image is shown as a link")
+        expectEqual(MarkdownParser.runs(in: "\\*a\\* \\`"), [MarkdownRun("*a* `")], "escaped markers are shown")
+    }
+
+    private mutating func testMarkdownKeepsText() {
+        let untouched = [
+            "snake_case_name と 2*3*4 と *.swift, *.md", "5~10 と 3~4", "a ** b ** c", "**閉じない", "`閉じない", "[x]: https",
+            "<tag> &amp; [[wiki]] [a](b) [ ](", "C:\\Users\\name", "[開く](file:///etc/passwd)", "[実行](javascript:alert(1))",
+            "[x](vscode://file/a)", "<ssh://host>", "****", "~~~~", "[a](https://)", "!", "[", "\\",
+        ]
+        for text in untouched {
+            expectEqual(MarkdownParser.runs(in: text), [MarkdownRun(text)], "text is shown as is: \(text)")
+        }
+
+        // 壊れた記法が大量に並んでも固まらない．
+        let started = Date()
+        for piece in ["*a ", "**a", "_a ", "`a``", "[", "![a](", "<", "~~a ", "***a", "> ", "| a ", "[a](https://a.jp"] {
+            let text = String(repeating: piece, count: 5_000)
+            _ = MarkdownParser.blocks(in: text)
+            _ = MarkdownParser.runs(in: text)
+        }
+        expect(Date().timeIntervalSince(started) < 20, "broken markup does not hang")
+    }
+
+    private mutating func testViewMode() throws {
+        expect(!MemoSession(contextID: "a").isViewMode, "a memo starts in edit mode")
+
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(contextID: "ghostty:1", pages: [MemoPage(text: "a")], isViewMode: true))
+        let detachedID = store.detachSession("ghostty:1") ?? ""
+        expectEqual(store.session(for: detachedID)?.isViewMode, true, "a detached memo keeps its mode")
+        _ = store.attachDetachedSession(detachedID, to: "ghostty:2")
+        expectEqual(store.session(for: "ghostty:2")?.isViewMode, true, "an attached memo keeps its mode")
+        store.clearSession(for: "ghostty:2")
+        expectEqual(store.session(for: "ghostty:2")?.isViewMode, false, "a cleared memo returns to edit mode")
+
+        let saved = SavedMemo(
+            session: MemoSession(contextID: "global", pages: [MemoPage(text: "a")], isViewMode: true), terminal: nil
+        )
+        let data = try JSONEncoder().encode(saved)
+        expectEqual(try JSONDecoder().decode(SavedMemo.self, from: data).makeSession(contextID: "global").isViewMode, true, "the mode is saved")
+
+        var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        object["isViewMode"] = nil
+        let old = try JSONDecoder().decode(SavedMemo.self, from: JSONSerialization.data(withJSONObject: object))
+        expectEqual(old.makeSession(contextID: "global").isViewMode, false, "memos saved by older versions can be read")
     }
 
     private mutating func testOrcaActiveWorkspace() {
