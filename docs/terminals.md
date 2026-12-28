@@ -1,0 +1,37 @@
+# Supported terminals
+
+[English](terminals.md) · [日本語](terminals.ja.md) · [Back to README](../README.md)
+
+| Terminal | How the tab is identified | Follows tab switches | Send to Terminal (`⌘↩` / `⇧⌘↩`) | Permission | Tested on a real app |
+| --- | --- | --- | --- | --- | --- |
+| **Ghostty** | Tab ID looked up by TTY (front tab on versions that do not expose the TTY) | Yes | Direct, to the originating tab | Automation | 1.4.0: lookup and sending |
+| **WezTerm** | Pane ID (`WEZTERM_PANE`) | Yes (`wezterm cli`) | Direct, to the originating pane | None | 20240203: tracking and sending |
+| **Orca** | Tab ID (`ORCA_PANE_KEY`) | Yes (`orca` CLI) | Direct, to the originating terminal | None | 1.4.261: tracking and sending |
+| **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | 3.7.11: tracking and sending |
+| **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | macOS 26: window following and copying |
+| **Warp** | Tabs cannot be identified; one memo is shared by the whole app | Per app | Copies to clipboard and focuses the app | None | Not yet |
+| **Others** | TTY | No (hidden when you switch apps; run `!m` to show it again) | Copies to clipboard | None | Not yet |
+
+**If the memo's tab is not available, nothing is sent to another tab.** When that tab was closed, the terminal does not respond, or permission is missing, the text is copied to the clipboard and "Copied" is shown instead.
+
+- **Splits**: Ghostty and Orca share one memo per tab, and Ghostty sends to the focused pane of that tab. iTerm2 and WezTerm keep a separate memo per pane.
+- **Terminal.app and other TTY-based terminals**: macOS can reuse a TTY after its tab closes, so a new tab may show the memo of a closed one. Clear memos you no longer need with `!m -c`.
+- **AI CLIs**: `!m` was tested on Codex CLI 0.180.0 and Antigravity CLI 1.6.4 in addition to Claude Code. Gemini CLI has not been tested.
+- **tmux and older Ghostty versions**: The originating tab cannot be determined from inside tmux, or in Ghostty versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
+
+## How sending works
+
+- **`⌘↩`** pastes into the input box of the original tab, so you can adjust it, for example by adding an `@file`, before you submit.
+- **`⇧⌘↩`** pastes and presses Enter. If you have remapped Enter to insert a newline in your AI CLI, the text is not submitted; press your own submit key.
+- **Multiple lines**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.
+
+## Permissions
+
+- **Automation** is needed for Ghostty, iTerm2, and Terminal.app. The first time, macOS shows a message such as *"QuickMemo" wants access to control "Ghostty"*. Choose **Allow**. If you denied it, turn it on under **System Settings → Privacy & Security → Automation → QuickMemo**.
+- **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`).
+
+## Troubleshooting
+
+- **`!m` doesn't open a memo**: if the AI is working, use `⌃⌥M` instead ([details](usage.md#opening-a-memo-while-the-ai-is-working)). Memos also stay hidden while Privacy Mode is on.
+- **The memo doesn't change when you switch tabs**: check the Automation permission above. You may need to allow it again after an upgrade.
+- **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. Go to the tab you want and press `⌘V`.
