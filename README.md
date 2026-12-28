@@ -116,7 +116,7 @@ Press `⌘L` to make a checklist item and click it when it's done. Press `⌘E` 
 | Close the memo (keeps the text) | `Esc` |
 | Clear the page (`⌘Z` undoes it) | `⌘K` |
 
-> **While the AI is working, use `⌃⌥M`.** Claude Code queues an `!m` typed during a task and runs it only when the task ends. `⌃⌥M` doesn't go through the input box, so the memo opens right away. QuickMemo must already be running: turn on **Open at Login** in the menu bar, or run `!m` once first.
+> **While the AI is working, use `⌃⌥M`.** Claude Code queues an `!m` typed during a task and runs it only when the task ends. `⌃⌥M` doesn't go through the input box, so the memo opens right away. QuickMemo must already be running: turn on **Open at Login** under **Settings…** in the menu bar, or run `!m` once first.
 
 See [Usage](docs/usage.md) for every command and shortcut.
 
@@ -132,7 +132,7 @@ See [Usage](docs/usage.md) for every command and shortcut.
 
 ## Good to know
 
-- **Memos are not saved by default.** They are gone once you quit QuickMemo or restart your Mac. To keep them, choose a period under **Save Memos** in the menu bar, from one day to forever.
+- **Memos are not saved by default.** They are gone once you quit QuickMemo or restart your Mac. To keep them, choose a period under **Settings… > Saving** in the menu bar, from one day to forever.
 - **Saved memos are not encrypted.** This applies to saving on your Mac, copying to iCloud Drive, and appending to notes. Use `!m --no-save` for memos containing API keys or other secrets.
 - **Accessibility and Input Monitoring are not required.** In Ghostty, iTerm2, and Terminal.app, QuickMemo uses the Automation permission to tell tabs apart and send text.
 

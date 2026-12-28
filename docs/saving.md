@@ -19,18 +19,18 @@ Text you send with `⌘↩` may stay in the history of the AI CLI that received 
 
 ## Saving on your Mac
 
-Under **Save Memos** in the menu bar, choose 1 day, 7 days, 30 days, or forever.
+Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 day, 7 days, 30 days, or forever.
 
 - **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running. They start hidden, so run `!m` in a tab to show its memo.
 - **After the terminal quits**: Even when saving is off, memos remain as long as QuickMemo keeps running. Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
 - **Deleting**: Clearing a memo also removes it from the saved file. Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
 
-> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Tab's Memo**. This lasts until QuickMemo quits, so set it again after a restart.
+> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
 ## Copying to iCloud Drive
 
-Choose **Also Copy to iCloud Drive** under **Save Memos** to write each memo as a Markdown file in the `QuickMemo` folder of iCloud Drive. You can read the files on an iPhone in the Files app. This is off by default, and works even when saving on your Mac is off.
+Turn on **Also Copy to iCloud Drive** under **Settings > Saving** to write each memo as a Markdown file in the `QuickMemo` folder of iCloud Drive. You can read the files on an iPhone in the Files app. This is off by default, and works even when saving on your Mac is off.
 
 - **It is one-way.** Edits made on an iPhone or another Mac do not change the memo. An edited file is not overwritten; it is kept with `(edited)` added to its name.
 - **Clearing a memo deletes its file.** It may stay in iCloud's Recently Deleted for a while. Files you have edited are not deleted.
@@ -39,14 +39,14 @@ Choose **Also Copy to iCloud Drive** under **Save Memos** to write each memo as 
   - The memo's saving period ended
   - You turned off copying to iCloud Drive
   - You uninstalled QuickMemo, even with `--zap`
-- **Memos marked Don't Save This Tab's Memo (`--no-save`) are not copied.** Files already copied are deleted.
+- **Memos marked Don't Save This Memo (`--no-save`) are not copied.** Files already copied are deleted.
 - Changes are copied after about 10 seconds.
 
 > **QuickMemo does not encrypt these files.** Use `!m --no-save` for memos containing API keys or other secrets.
 
 ## When a tab closes
 
-Choose what happens under **When a Terminal Tab Closes** in **Save Memos**.
+Choose what happens under **Settings > Saving > When a Terminal Tab Closes**.
 
 | Setting | What happens |
 | --- | --- |
@@ -60,7 +60,7 @@ Choose what happens under **When a Terminal Tab Closes** in **Save Memos**.
 
 ## Keeping finished memos in your notes
 
-Choose a folder under **Append to Notes** in the menu bar. Then use the check mark in the memo, `⇧⌘D`, or `!m --done` to append all pages and clear the memo.
+Choose a folder under **Settings > Saving > Notes Folder**. Then use **Done** in the memo's **⋯** menu, `⇧⌘D`, or `!m --done` to append all pages and clear the memo.
 
 | Folder | Where memos go |
 | --- | --- |
@@ -69,14 +69,14 @@ Choose a folder under **Append to Notes** in the menu bar. Then use the check ma
 
 - **A memo is cleared only after it has been written.** If the note cannot be written, the memo stays and the reason is shown.
 - You can keep the note open in Obsidian. Text you were typing and the appended memo were both kept (tested with Obsidian 1.12.7).
-- Memos marked **Don't Save This Tab's Memo** (`--no-save`) are never appended automatically. Quitting the terminal does not append anything either.
+- Memos marked **Don't Save This Memo** (`--no-save`) are never appended automatically. Quitting the terminal does not append anything either.
 - Daily note formats with month or weekday names, and templates using Templater or other plugins, are not supported. For such templates, open today's note in Obsidian first; QuickMemo then appends to it.
 
 > **Notes are not encrypted**, and a synced vault uploads them. Do not append memos containing API keys or other secrets.
 
 ## Hiding memos while screen sharing
 
-- **Privacy Mode** (the crossed-out eye in the memo, `⇧⌘H`, or the menu bar): hides every memo with one click and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.
-- **Exclude Memos from Screen Sharing and Recording** (menu bar, off by default): memos stay on your own screen but do not appear in captures. Checked on macOS 26.7 with live ScreenCaptureKit capture; other versions and meeting apps have not been tested.
+- **Privacy Mode** (`⇧⌘H`, the memo's **⋯** menu, or the menu bar): hides every memo at once and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.
+- **Exclude Memos from Screen Sharing and Recording** (under **Settings > General**, off by default): memos stay on your own screen but do not appear in captures. Checked on macOS 26.7 with live ScreenCaptureKit capture; other versions and meeting apps have not been tested.
 
 > The exclusion setting covers only the memo window. Menus and dialogs, including the tab names in **Tab Memos**, can still be captured. Use Privacy Mode when a memo must not be seen, and check with a test recording before you rely on the exclusion.

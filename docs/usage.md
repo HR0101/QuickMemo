@@ -65,15 +65,15 @@ Claude Code queues an `!m` typed during a task and runs it only when the task en
 - **`⌃⌥M`** works from any app. Press it again to return to the terminal. In a tab without a memo, it opens a new one for that tab.
 - **Menu bar**: choose **Show Current Tab Memo** from the icon.
 
-Both need QuickMemo to be running. Turn on **Open at Login** in the menu bar to have it ready after you log in: it waits in the menu bar without showing a memo. If QuickMemo isn't running, run `m` in a shell in another tab.
+Both need QuickMemo to be running. Turn on **Open at Login** under **Settings…** in the menu bar to have it ready after you log in: it waits in the menu bar without showing a memo. If QuickMemo isn't running, run `m` in a shell in another tab.
 
-If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or `⌘⇧M` under **Global Shortcut** in the menu bar.
+If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or `⌘⇧M` under **Settings > General > Global Shortcut**.
 
 ## Shortcuts
 
 | Category | Shortcut | Action |
 | --- | --- | --- |
-| **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(configurable in menu bar)* |
+| **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
 | | `⌘↩` | Paste selection (or full page) into originating terminal |
 | | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
@@ -92,11 +92,12 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
 | | `⇧⌘D` | Append to notes and clear |
+| | `⌘,` | Open Settings |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 
 ## Edit mode and view mode
 
-Switch with `⌘E` or the book button in the memo's header. Each memo remembers its mode, and new memos open in edit mode.
+Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
 
 - **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
 - **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
@@ -107,12 +108,13 @@ Switch with `⌘E` or the book button in the memo's header. Each memo remembers 
 
 - **Pages**: up to 5 per tab, each with its own undo history.
 - **Colors**: Default, Blue, Green, Amber, Red, and Purple. Use `⌘1`–`⌘6` or `--color`.
+- **Buttons at the top right**: a send button and a **⋯** menu with everything else. Choose **Choose Buttons…** in that menu to open the settings, where you can pick which buttons to show, or show them only while pointing at the memo.
 - **Mini-bar**: `⌘M` collapses the memo to its header.
 - **Opacity**: `⌘[` / `⌘]`, from 45% to 100%.
 - **Appearance and language**: light or dark, and English or Japanese, follow macOS. To fix the language, set the environment variable `QUICK_MEMO_LANG=en|ja`.
 
 ## Templates
 
-Save prompts you reuse, then insert them with `!m --template <name>` or from **Templates** in the menu bar.
+Save prompts you reuse, then insert them with `!m --template <name>` or from **This Memo > Templates** in the menu bar.
 
 Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`. They are kept regardless of the saving setting, and you can edit or delete them in any editor.
