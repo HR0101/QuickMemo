@@ -84,7 +84,7 @@ QuickMemo gives **each terminal tab its own temporary floating window** that sta
   <img src="docs/images/send-to-terminal.png" alt="Selecting a drafted prompt in QuickMemo and pasting directly into Ghostty Claude Code with Cmd+Return" width="96%" />
 </div>
 
-- **Selection-aware**: Highlight specific lines to send only the selection, or leave unselected to send the entire page.
+- **Selection-aware**: Highlight specific lines to send only the selection, or leave unselected to send the entire page. While text is selected, the memo's header shows how much is selected, and you can also send it from the right-click menu.
 - **Multi-line safe**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.
 - **Two send modes**:
   - `⌘↩` — Paste draft into the originating terminal's input box (ideal for reviewing or adding `@file` context before running).

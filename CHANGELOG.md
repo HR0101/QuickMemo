@@ -4,6 +4,7 @@
 
 ### Added
 - **View Mode** (`⌘E`, or the book button in the memo's header): shows headings, lists, quotes, code, tables, and links as formatted Markdown. Checkboxes can still be clicked, and `⌘↩` sends the original Markdown. Each memo remembers its mode.
+- While text is selected, the memo's header shows how much is selected, and the right-click menu can send just that part to the terminal. `⌘↩` works as before.
 
 ### Changed
 - When a narrow memo has many sub-pages, the header hides the character count and the clear, copy, and pin buttons in that order instead of forcing the memo wider. Their shortcuts keep working.

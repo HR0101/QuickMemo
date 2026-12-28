@@ -84,7 +84,7 @@ QuickMemo は **ターミナルのタブごとに独立した一時フローテ�
   <img src="docs/images/send-to-terminal-ja.png" alt="QuickMemo で選択したプロンプト下書きを Ghostty の Claude Code へ Cmd+Return で直接貼り付け" width="96%" />
 </div>
 
-- **選択範囲を賢く送信**: 一部を選択していればその選択部分だけを、未選択時は現在のページ全文を送信します。
+- **選択範囲を賢く送信**: 一部を選択していればその選択部分だけを、未選択時は現在のページ全文を送信します。選択中はメモ右上に「選択 12文字」のように表示し、右クリックのメニューからも送れます。
 - **複数行プロンプトも安全**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send`、iTerm2 の `write text`（bracketed paste 付き）で、まとめて貼り付けます。Orca と iTerm2 では、macOS 標準の bash 3.2 のように bracketed paste に対応しないシェルへ送ると、改行のたびにその行が実行され、`00~` などの余分な文字も入ります。
 - **2つの送信モード**:
   - `⌘↩` — 元のターミナルの入力欄へ貼り付け（送信前に `@file` 指定や微調整をしたい時に最適）。
