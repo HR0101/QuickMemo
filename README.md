@@ -9,7 +9,7 @@
 [![CI](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml/badge.svg)](https://github.com/HR0101/QuickMemo/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Universal)-0A84FF?style=flat)](https://github.com/HR0101/QuickMemo/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6%20%C2%B7%20Zero%20Deps-F05138?style=flat)](#installation)
-[![License: MIT](https://img.shields.io/badge/License-MIT-34C759?style=flat)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-34C759?style=flat)](LICENSE)
 
 [Demo](#see-it-in-action) · [Auto-Tracking](#per-tab--window-auto-tracking) · [Send to Terminal](#draft--send-straight-to-your-ai-cli) · [Features](#lightweight-yet-expressive) · [Install](#installation) · [CLI & Shortcuts](#cli-reference--shortcuts)
 
@@ -320,4 +320,4 @@ export PATH="$HOME/.local/bin:$PATH"
 ## Contributing & License
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).  
-Licensed under the [MIT License](LICENSE).
+Copyright (C) 2026 HR0101. Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). Versions up to 0.6.0 were released under the MIT License.
