@@ -10,6 +10,7 @@
 
 ### Fixed
 - Pressing `Esc` in the memo while the find bar was open raised an internal error. It now closes the find bar.
+- `**Bold**` Japanese text looked almost the same as regular text in the editor. It is now clearly bold.
 
 ## [0.6.0] - 2026-12-27
 

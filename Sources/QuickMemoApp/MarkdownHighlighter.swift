@@ -21,7 +21,8 @@ enum MarkdownHighlighter {
         let text = storage.string
 
         let baseFont = NSFont.systemFont(ofSize: baseFontSize)
-        let boldFont = NSFont.systemFont(ofSize: baseFontSize, weight: .semibold)
+        // semibold では，日本語の文字が標準とほとんど同じ太さになる．
+        let boldFont = NSFont.systemFont(ofSize: baseFontSize, weight: .bold)
         let monoFont = NSFont.monospacedSystemFont(ofSize: max(10, baseFontSize - 0.5), weight: .regular)
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = 4

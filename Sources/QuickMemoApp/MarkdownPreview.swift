@@ -366,7 +366,7 @@ private struct MarkdownRenderer {
                 case .center: style.alignment = .center
                 case .right: style.alignment = .right
                 }
-                appendLine(inline(text, weight: isHeader ? .semibold : .regular, color: color), style, to: output)
+                appendLine(inline(text, weight: isHeader ? .bold : .regular, color: color), style, to: output)
             }
         }
     }
@@ -417,8 +417,9 @@ private struct MarkdownRenderer {
                 attributes[.font] = codeFont(size)
                 attributes[.backgroundColor] = codeBackground
             } else {
+                // semibold では，日本語の文字が標準とほとんど同じ太さになる．
                 let isBold = run.style.contains(.bold)
-                attributes[.font] = NSFont.systemFont(ofSize: size, weight: isBold ? max(weight, .semibold) : weight)
+                attributes[.font] = NSFont.systemFont(ofSize: size, weight: isBold ? .bold : weight)
             }
             if run.style.contains(.italic) {
                 // 日本語には斜体の書体がないため，文字を傾けて表す．
@@ -437,8 +438,4 @@ private struct MarkdownRenderer {
         }
         return output
     }
-}
-
-private func max(_ lhs: NSFont.Weight, _ rhs: NSFont.Weight) -> NSFont.Weight {
-    lhs.rawValue >= rhs.rawValue ? lhs : rhs
 }
