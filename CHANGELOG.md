@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Keep Forever** under "Save Memos" in the menu bar: saved memos stay until you clear them. Saving is still off by default.
+- **Also Copy to iCloud Drive** under "Save Memos" (off by default): writes each memo to `iCloud Drive/QuickMemo` as a Markdown file you can read on an iPhone. It is one-way, works with saving off, and clearing a memo removes its file. Files are not encrypted, and memos marked "Don't Save" are never copied.
+- **When a Terminal Tab Closes** under "Save Memos": keep the memo (default), delete it, or append it to notes and clear it. An existing "Append and Clear When a Tab Closes" setting is carried over. Closed tabs are detected in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app.
+- **Open at Login** in the menu bar (off by default): QuickMemo waits in the menu bar without showing a memo, so `⌃⌥M` works without running `!m` first.
+
+### Changed
+- QuickMemo no longer asks the terminal for its current tab several times a second while there is no memo to show, which saves power. `⌃⌥M` and the menu bar look up the current tab when you use them.
+
+### Fixed
+- `⌘↩` and `⇧⌘↩` did nothing in the memo while Caps Lock was on, or when pressed with the keypad's Enter.
+
+### Documentation
+- Rewrote the README around what QuickMemo does, with new images and a demo for light and dark mode. Details moved to [Usage](docs/usage.md), [Supported terminals](docs/terminals.md), and [Saving memos](docs/saving.md).
+- Explained how to open a memo with `⌃⌥M` while the AI is working, when Claude Code queues `!m`.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

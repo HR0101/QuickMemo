@@ -364,6 +364,10 @@ final class TerminalContextWatcher {
     /// メモを開いたターミナルのプロセス．タブ ID はこのプロセスが動いている間だけ有効．
     private var ownersByContext: [String: TerminalOwner] = [:]
     private var terminationObserver: NSObjectProtocol?
+    /// 追いかけるメモがない間は，電力を使わないよう，定期的な問い合わせを止める．
+    private var isTrackingEnabled = false
+    /// 現在のタブが分かるのを待っている処理．
+    private var refreshCompletions: [@MainActor (Bool) -> Void] = []
 
     var onObservation: ((TerminalObservation) -> Void)?
     var onLabelUpdated: ((String, String) -> Void)?
@@ -718,6 +722,60 @@ final class TerminalContextWatcher {
         }
     }
 
+    func setTrackingEnabled(_ isEnabled: Bool) {
+        guard isEnabled != isTrackingEnabled else { return }
+        isTrackingEnabled = isEnabled
+        guard isEnabled else {
+            stopPolling()
+            return
+        }
+        // フォーカスを移さずにメモを開くと，ターミナルが前面のままで切り替えの通知が来ない．
+        if let app = NSWorkspace.shared.frontmostApplication,
+           let bundleID = app.bundleIdentifier,
+           TerminalBundleID.tracked.contains(bundleID)
+        {
+            startPolling(for: bundleID, app: app)
+        }
+    }
+
+    /// 追従を止めている間に切り替わったタブを調べ，現在のタブとして知らせる．
+    /// 調べられなかったときは false を渡す．以前のタブを現在のタブとして扱わないこと．
+    func refreshCurrentTab(activeContextID: String?, completion: @escaping @MainActor (Bool) -> Void) {
+        guard !isTrackingEnabled,
+              let app = terminalToAsk(activeContextID: activeContextID),
+              let bundleID = app.bundleIdentifier
+        else {
+            completion(true)
+            return
+        }
+        refreshCompletions.append(completion)
+        guard refreshCompletions.count == 1 else { return }
+
+        let pid = app.processIdentifier
+        let frame = Self.frontmostWindowFrame(forPID: pid)
+        queryActiveTab(bundleID: bundleID, app: app) { [weak self] result in
+            guard let self else { return }
+            let isKnown = self.deliver(result, bundleID: bundleID, pid: pid, windowFrame: frame)
+            let completions = self.refreshCompletions
+            self.refreshCompletions = []
+            completions.forEach { $0(isKnown) }
+        }
+    }
+
+    /// ショートカットはどのアプリからでも使えるため，前面になければ最後に使ったターミナルに問い合わせる．
+    private func terminalToAsk(activeContextID: String?) -> NSRunningApplication? {
+        if let front = NSWorkspace.shared.frontmostApplication,
+           let bundleID = front.bundleIdentifier,
+           TerminalBundleID.tracked.contains(bundleID)
+        {
+            return front
+        }
+        guard let last = lastTerminalApplication, !last.isTerminated else { return nil }
+        // 追従に対応していないターミナルのメモを使っていた場合は，そのメモを現在のものとして扱う．
+        guard let activeContextID else { return last }
+        return ownersByContext[activeContextID] == nil ? nil : last
+    }
+
     private func stopPolling() {
         pollTimer?.invalidate()
         pollTimer = nil
@@ -725,6 +783,7 @@ final class TerminalContextWatcher {
     }
 
     private func startPolling(for bundleID: String, app: NSRunningApplication) {
+        guard isTrackingEnabled else { return }
         if activePolledBundleID == bundleID && pollTimer != nil {
             return
         }
@@ -749,15 +808,9 @@ final class TerminalContextWatcher {
         }
     }
 
-    /// 問い合わせ結果を，対象のターミナルがまだ前面にある場合だけ通知する．
-    private func report(
-        _ result: TabQueryResult,
-        appName: String,
-        bundleID: String,
-        pid: pid_t,
-        windowFrame: NSRect?
-    ) {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
+    /// 問い合わせ結果を知らせ，現在のタブが分かったかどうかを返す．
+    @discardableResult
+    private func deliver(_ result: TabQueryResult, bundleID: String, pid: pid_t, windowFrame: NSRect?) -> Bool {
         switch result {
         case .resolved(let contextID, let label):
             recordOwner(bundleID: bundleID, pid: pid, for: contextID)
@@ -767,12 +820,26 @@ final class TerminalContextWatcher {
                 label: label,
                 windowFrame: windowFrame
             ))
+            return true
         case .automationDenied:
-            onObservation?(.automationDenied(appName: appName))
+            onObservation?(.automationDenied(appName: Self.appName(for: bundleID)))
         case .noMatch:
             onObservation?(.otherApp)
         case .failed:
             break
+        }
+        return false
+    }
+
+    private static func appName(for bundleID: String) -> String {
+        switch bundleID {
+        case TerminalBundleID.ghostty: return "Ghostty"
+        case TerminalBundleID.orca: return "Orca"
+        case TerminalBundleID.terminalApp: return "Terminal"
+        case TerminalBundleID.iTerm2: return "iTerm2"
+        case TerminalBundleID.wezterm: return "WezTerm"
+        case TerminalBundleID.warp: return "Warp"
+        default: return bundleID
         }
     }
 
@@ -780,72 +847,70 @@ final class TerminalContextWatcher {
         guard pendingQueries.insert(bundleID).inserted else { return }
         let pid = app.processIdentifier
         let frame = Self.frontmostWindowFrame(forPID: pid)
+        queryActiveTab(bundleID: bundleID, app: app) { [weak self] result in
+            guard let self else { return }
+            self.pendingQueries.remove(bundleID)
+            // 待っている間に別のアプリへ切り替わっていたら，メモを動かさない．
+            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
+            self.deliver(result, bundleID: bundleID, pid: pid, windowFrame: frame)
+        }
+    }
 
-        func reporter(_ appName: String) -> @Sendable (TabQueryResult) -> Void {
-            { [weak self] result in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self?.pendingQueries.remove(bundleID)
-                        self?.report(result, appName: appName, bundleID: bundleID, pid: pid, windowFrame: frame)
-                    }
+    /// ターミナルで選ばれているタブを調べる．completion は必ず 1 回呼ぶ．
+    private func queryActiveTab(
+        bundleID: String,
+        app: NSRunningApplication,
+        completion: @escaping @MainActor (TabQueryResult) -> Void
+    ) {
+        let finish: @Sendable (TabQueryResult) -> Void = { result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    completion(result)
                 }
             }
         }
 
         switch bundleID {
         case TerminalBundleID.ghostty:
-            ghosttyWorker.queryActiveTab(completion: reporter("Ghostty"))
+            ghosttyWorker.queryActiveTab(completion: finish)
 
         case TerminalBundleID.orca:
             orcaWorker.queryActiveTab { [weak self] active in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.pendingQueries.remove(bundleID)
-                        guard let self, let active else { return }
-                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TerminalBundleID.orca else {
-                            return
-                        }
-                        let ctxID = "orca:\(active.tabID)"
-                        self.recordOwner(bundleID: TerminalBundleID.orca, pid: pid, for: ctxID)
-                        self.cachedOrcaTabTitles[ctxID] = active.title
-                        if let h = active.activeTerminalHandle, !h.isEmpty {
-                            self.cachedOrcaTerminalHandles[ctxID] = h
-                        }
-                        self.onObservation?(.terminal(
-                            bundleID: TerminalBundleID.orca,
-                            contextID: ctxID,
-                            label: active.title,
-                            windowFrame: frame
-                        ))
+                        completion(self?.recordOrcaTab(active) ?? .failed)
                     }
                 }
             }
 
         case TerminalBundleID.terminalApp:
-            appleScriptWorker.queryTerminalApp(completion: reporter("Terminal"))
+            appleScriptWorker.queryTerminalApp(completion: finish)
 
         case TerminalBundleID.iTerm2:
-            appleScriptWorker.queryITerm2(completion: reporter("iTerm2"))
+            appleScriptWorker.queryITerm2(completion: finish)
 
         case TerminalBundleID.wezterm:
-            let done = reporter("WezTerm")
             weztermWorker.queryFocusedPane(app: app) { paneID in
-                done(paneID.map { .resolved(contextID: TerminalContextID.wezterm(paneID: $0), label: "") } ?? .failed)
+                finish(paneID.map { .resolved(contextID: TerminalContextID.wezterm(paneID: $0), label: "") } ?? .failed)
             }
 
         case TerminalBundleID.warp:
-            pendingQueries.remove(bundleID)
-            report(
-                .resolved(contextID: TerminalContextID.warp, label: ""),
-                appName: "Warp",
-                bundleID: bundleID,
-                pid: pid,
-                windowFrame: frame
-            )
+            completion(.resolved(contextID: TerminalContextID.warp, label: ""))
 
         default:
-            pendingQueries.remove(bundleID)
+            completion(.failed)
         }
+    }
+
+    /// 送信に使う端末の情報を覚える．
+    private func recordOrcaTab(_ active: OrcaActiveTab?) -> TabQueryResult {
+        guard let active else { return .failed }
+        let contextID = "orca:\(active.tabID)"
+        cachedOrcaTabTitles[contextID] = active.title
+        if let handle = active.activeTerminalHandle, !handle.isEmpty {
+            cachedOrcaTerminalHandles[contextID] = handle
+        }
+        return .resolved(contextID: contextID, label: active.title)
     }
 
     static func frontmostWindowFrame(forPID pid: pid_t) -> NSRect? {

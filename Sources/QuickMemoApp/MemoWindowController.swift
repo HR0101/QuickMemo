@@ -129,7 +129,8 @@ final class MemoPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock（入力の切り替えにも使われる）やテンキーの印が付いていても，同じキー操作として扱う．
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if flags == .command, event.charactersIgnoringModifiers == "=" {
             onZoomInShortcut?()
             return true
@@ -197,6 +198,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     var activeContextID: String? {
         store.activeContextID
+    }
+
+    var hasTabMemo: Bool {
+        store.hasTabMemo
+    }
+
+    /// 現在のタブを調べられないときに，以前のタブのメモを開いて別のタブへ送ってしまうのを防ぐ．
+    func forgetActiveTab() {
+        saveCurrentSessionUIState()
+        store.activeContextID = nil
+        onStateChanged?()
     }
 
     var isPrivacyModeOn: Bool {
@@ -326,6 +338,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             store.updateSession(session)
         }
         onStateChanged?()
+    }
+
+    func setCloudFileName(_ name: String?, for contextID: String) {
+        store.setCloudFileName(name, for: contextID)
+    }
+
+    func setCloudDigest(_ digest: String, forFile name: String) {
+        store.setCloudDigest(digest, forFile: name)
     }
 
     var detachedSessions: [MemoSession] {

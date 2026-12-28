@@ -14,6 +14,7 @@ test:
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
 		Sources/Shared/NoteArchive.swift \
+		Sources/Shared/CloudMemoFolder.swift \
 		Sources/Shared/ClosedTabDetector.swift \
 		Sources/Shared/ProcessRunner.swift \
 		Sources/Shared/PromptTemplates.swift \

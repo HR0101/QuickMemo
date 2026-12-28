@@ -40,7 +40,10 @@ final class AppPreferences {
         static let privacyMode = "QuickMemo.privacyMode"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
         static let noteFolder = "QuickMemo.noteFolder"
+        /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
         static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
+        static let copiesToCloud = "QuickMemo.copiesToCloud"
+        static let tabCloseAction = "QuickMemo.tabCloseAction"
     }
 
     private let defaults = UserDefaults.standard
@@ -82,10 +85,24 @@ final class AppPreferences {
         set { defaults.set(newValue?.path, forKey: Keys.noteFolder) }
     }
 
-    /// タブが閉じられたとき，そのメモを自動で追記してクリアする．
-    var archivesClosedTabs: Bool {
-        get { defaults.bool(forKey: Keys.archivesClosedTabs) }
-        set { defaults.set(newValue, forKey: Keys.archivesClosedTabs) }
+    /// メモを iCloud Drive にも書き出す．暗号化されないため，既定はオフ．
+    var copiesToCloud: Bool {
+        get { defaults.bool(forKey: Keys.copiesToCloud) }
+        set { defaults.set(newValue, forKey: Keys.copiesToCloud) }
+    }
+
+    /// タブが閉じられたときのメモの扱い．未設定なら以前の設定を引き継ぐ．
+    var tabCloseAction: TabCloseAction {
+        get {
+            if let raw = defaults.string(forKey: Keys.tabCloseAction) {
+                return TabCloseAction(rawValue: raw) ?? .keep
+            }
+            return defaults.bool(forKey: Keys.archivesClosedTabs) ? .archive : .keep
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Keys.tabCloseAction)
+            defaults.removeObject(forKey: Keys.archivesClosedTabs)
+        }
     }
 
     var hotkeyPreset: GlobalHotkeyPreset {

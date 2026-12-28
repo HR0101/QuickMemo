@@ -7,19 +7,55 @@ public enum MemoRetention: Int, CaseIterable, Sendable {
     case oneDay = 1
     case sevenDays = 7
     case thirtyDays = 30
+    /// 自動では消さない．
+    case forever = -1
 
     private static let secondsPerDay: TimeInterval = 86_400
 
     public var isEnabled: Bool { self != .off }
 
     public var displayName: String {
-        self == .off
-            ? L10n.tr(ja: "保存しない", en: "Do Not Save")
-            : L10n.tr(ja: "\(rawValue)日間保存", en: "Keep for \(rawValue) Day\(rawValue == 1 ? "" : "s")")
+        switch self {
+        case .off:
+            return L10n.tr(ja: "保存しない", en: "Do Not Save")
+        case .forever:
+            return L10n.tr(ja: "ずっと保存", en: "Keep Forever")
+        case .oneDay, .sevenDays, .thirtyDays:
+            return L10n.tr(ja: "\(rawValue)日間保存", en: "Keep for \(rawValue) Day\(rawValue == 1 ? "" : "s")")
+        }
     }
 
     public func isExpired(updatedAt: Date, now: Date) -> Bool {
-        now.timeIntervalSince(updatedAt) > TimeInterval(rawValue) * Self.secondsPerDay
+        guard self != .forever else { return false }
+        return now.timeIntervalSince(updatedAt) > TimeInterval(rawValue) * Self.secondsPerDay
+    }
+}
+
+/// ターミナルのタブが閉じられたとき，そのメモをどうするか．既定は残す．
+public enum TabCloseAction: String, CaseIterable, Sendable {
+    case keep
+    case delete
+    /// ノートへ追記してから消す．
+    case archive
+
+    public var displayName: String {
+        switch self {
+        case .keep:
+            return L10n.tr(ja: "メモを残す", en: "Keep the Memo")
+        case .delete:
+            return L10n.tr(ja: "メモを削除（元に戻せません）", en: "Delete the Memo (Cannot Be Undone)")
+        case .archive:
+            return L10n.tr(ja: "ノートに追記してからクリア", en: "Append to Notes, Then Clear")
+        }
+    }
+
+    /// 自動で処理してよいメモか．「保存しない」と指定されたメモは，ファイルに残る追記の対象にしない．
+    public func applies(to session: MemoSession) -> Bool {
+        switch self {
+        case .keep: return false
+        case .delete: return !MemoArchiver.isTabIndependent(session.contextID)
+        case .archive: return session.isSavable
+        }
     }
 }
 
@@ -56,6 +92,10 @@ public struct SavedMemo: Codable, Sendable, Equatable {
     public var terminal: TerminalOwner?
     /// 閲覧モードを加える前に保存したファイルにはない．
     public var isViewMode: Bool?
+    /// iCloud Drive に書き出したファイルの名前．
+    public var cloudFileName: String?
+    /// 最後に iCloud Drive へ書き出せた内容のダイジェスト．
+    public var cloudDigest: String?
 
     public init(session: MemoSession, terminal: TerminalOwner?) {
         contextID = session.contextID
@@ -67,6 +107,8 @@ public struct SavedMemo: Codable, Sendable, Equatable {
         updatedAt = session.updatedAt
         self.terminal = terminal
         isViewMode = session.isViewMode
+        cloudFileName = session.cloudFileName
+        cloudDigest = session.cloudDigest
     }
 
     func makeSession(contextID: String) -> MemoSession {
@@ -78,7 +120,9 @@ public struct SavedMemo: Codable, Sendable, Equatable {
             isPinnedOnTop: isPinnedOnTop,
             colorTag: colorTag,
             updatedAt: updatedAt,
-            isViewMode: isViewMode ?? false
+            isViewMode: isViewMode ?? false,
+            cloudFileName: cloudFileName,
+            cloudDigest: cloudDigest
         )
     }
 }

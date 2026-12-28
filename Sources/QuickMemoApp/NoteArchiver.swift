@@ -1,6 +1,7 @@
 import AppKit
 
 /// 終わったメモをノートへ追記してから消す．追記に失敗したメモは消さない．
+/// タブが閉じられたメモを，設定に従って追記または削除する役割も持つ．
 @MainActor
 final class NoteArchiver {
     /// 閉じられたタブを調べる間隔（秒）．
@@ -13,7 +14,8 @@ final class NoteArchiver {
     private var pendingTerminals: Set<String> = []
     private(set) var lastErrorMessage: String?
 
-    var onArchived: (() -> Void)?
+    /// メモを消した後に呼ぶ．保存ファイルからも消すために使う．
+    var onMemoRemoved: (() -> Void)?
 
     init(controller: MemoWindowController, watcher: TerminalContextWatcher) {
         self.controller = controller
@@ -24,22 +26,24 @@ final class NoteArchiver {
         AppPreferences.shared.noteFolder
     }
 
-    var isAutomatic: Bool {
-        folder != nil && AppPreferences.shared.archivesClosedTabs
+    /// 追記先がないときは，追記の設定が残っていてもメモを残す．
+    var tabCloseAction: TabCloseAction {
+        let action = AppPreferences.shared.tabCloseAction
+        return action == .archive && folder == nil ? .keep : action
     }
 
     func setFolder(_ url: URL?) {
         AppPreferences.shared.noteFolder = url
-        if url == nil {
+        if url == nil, AppPreferences.shared.tabCloseAction == .archive {
             // 次に選んだフォルダへ，確認なしに自動で追記し始めないようにする．
-            AppPreferences.shared.archivesClosedTabs = false
+            AppPreferences.shared.tabCloseAction = .keep
         }
         lastErrorMessage = nil
         updateTimer()
     }
 
-    func setAutomatic(_ isOn: Bool) {
-        AppPreferences.shared.archivesClosedTabs = isOn
+    func setTabCloseAction(_ action: TabCloseAction) {
+        AppPreferences.shared.tabCloseAction = action
         lastErrorMessage = nil
         updateTimer()
     }
@@ -48,7 +52,7 @@ final class NoteArchiver {
         timer?.invalidate()
         timer = nil
         detector = ClosedTabDetector()
-        guard isAutomatic else { return }
+        guard tabCloseAction != .keep else { return }
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.checkClosedTabs()
@@ -69,7 +73,7 @@ final class NoteArchiver {
             controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed)
             detector.forget(contextID)
             lastErrorMessage = nil
-            onArchived?()
+            onMemoRemoved?()
             return .success(note)
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -79,8 +83,8 @@ final class NoteArchiver {
 
     private func checkClosedTabs() {
         guard let controller, let watcher else { return }
-        // 「保存しない」と指定されたメモは，自動ではファイルに残さない．
-        let candidates = controller.allSessions().filter(\.isSavable).map(\.contextID)
+        let action = tabCloseAction
+        let candidates = controller.allSessions().filter(action.applies(to:)).map(\.contextID)
         let byTerminal = Dictionary(grouping: candidates) { contextID in
             watcher.terminalOwner(for: contextID).flatMap { $0.isStillRunning ? $0.bundleID : nil }
         }
@@ -90,12 +94,29 @@ final class NoteArchiver {
                 guard let self else { return }
                 self.pendingTerminals.remove(bundleID)
                 // 一覧を取得できなかったときは，閉じたかどうかを判断しない．
-                guard self.isAutomatic, let openTabs else { return }
-                for contextID in self.detector.closedTabs(among: Set(contextIDs), open: openTabs)
-                where self.controller?.sessionSnapshot(for: contextID)?.isSavable == true {
-                    self.archive(contextID, isTabClosed: true)
+                guard let openTabs else { return }
+                for contextID in self.detector.closedTabs(among: Set(contextIDs), open: openTabs) {
+                    self.finishClosedTab(contextID)
                 }
             }
+        }
+    }
+
+    /// 問い合わせの間に設定やメモが変わることがあるため，処理する直前の状態で判断する．
+    private func finishClosedTab(_ contextID: String) {
+        let action = tabCloseAction
+        guard let controller, let session = controller.sessionSnapshot(for: contextID), action.applies(to: session) else {
+            return
+        }
+        switch action {
+        case .keep:
+            break
+        case .delete:
+            controller.discardFinishedMemo(contextID, isTabClosed: true)
+            detector.forget(contextID)
+            onMemoRemoved?()
+        case .archive:
+            archive(contextID, isTabClosed: true)
         }
     }
 }
@@ -147,7 +168,7 @@ final class NoteMenuController: NSObject, NSMenuDelegate {
             L10n.tr(ja: "タブを閉じたら自動で追記してクリア", en: "Append and Clear When a Tab Closes"),
             folder == nil ? nil : #selector(toggleAutomatic)
         )
-        automatic.state = archiver.isAutomatic ? .on : .off
+        automatic.state = archiver.tabCloseAction == .archive ? .on : .off
 
         menu.addItem(.separator())
         _ = add(
@@ -170,7 +191,7 @@ final class NoteMenuController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleAutomatic() {
-        archiver.setAutomatic(!archiver.isAutomatic)
+        archiver.setTabCloseAction(archiver.tabCloseAction == .archive ? .keep : .archive)
     }
 
     @objc private func removeFolder() {

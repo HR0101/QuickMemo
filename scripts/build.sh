@@ -19,6 +19,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
   "$ROOT_DIR/Sources/Shared/MemoSearch.swift"
   "$ROOT_DIR/Sources/Shared/NoteArchive.swift"
+  "$ROOT_DIR/Sources/Shared/CloudMemoFolder.swift"
   "$ROOT_DIR/Sources/Shared/ClosedTabDetector.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
@@ -62,6 +63,7 @@ compile_app_slice() {
     -framework Carbon \
     -framework CoreGraphics \
     -framework Foundation \
+    -framework ServiceManagement \
     -framework UniformTypeIdentifiers \
     "${APP_SOURCES[@]}" \
     -o "$out"

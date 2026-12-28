@@ -33,6 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var savingMenuController: SavingMenuController?
     private var noteArchiver: NoteArchiver?
     private var noteMenuController: NoteMenuController?
+    private let loginItemMenuController = LoginItemMenuController()
+    /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
+    private var isHotkeyPending = false
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -52,8 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        let isLoginLaunch = LoginItemMenuController.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
 
         let controller = MemoWindowController { [weak self] in
+            self?.updateTabTracking()
             self?.memoSaver?.scheduleSave()
             self?.refreshStatusMenuItems()
         }
@@ -114,30 +119,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let hkManager = GlobalHotkeyManager()
-        hkManager.onHotKeyPressed = { [weak controller] in
-            controller?.handleGlobalHotkey()
+        hkManager.onHotKeyPressed = { [weak self] in
+            self?.handleHotkey()
         }
         hkManager.register(preset: AppPreferences.shared.hotkeyPreset)
         self.hotkeyManager = hkManager
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
         self.memoSaver = saver
-        self.savingMenuController = SavingMenuController(controller: controller, saver: saver)
         self.templatesMenuController = TemplatesMenuController(controller: controller)
 
         let archiver = NoteArchiver(controller: controller, watcher: contextWatcher)
-        archiver.onArchived = { [weak saver] in
+        archiver.onMemoRemoved = { [weak saver] in
             saver?.saveNow()
         }
         controller.onFinishRequested = { [weak archiver] contextID in
             archiver?.archive(contextID) ?? .failure(NoteFolderNotSetError())
         }
         self.noteArchiver = archiver
+        self.savingMenuController = SavingMenuController(controller: controller, saver: saver, archiver: archiver)
         self.noteMenuController = NoteMenuController(controller: controller, archiver: archiver)
         archiver.updateTimer()
 
         setupStatusItem()
         saver.restore()
+        updateTabTracking()
         contextWatcher.start()
 
         let server = IPCServer { [weak self] request, reply in
@@ -165,18 +171,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             fallbackShowWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
-        } else {
+        } else if !isLoginLaunch {
+            // ログイン時は，ショートカットを使えるようにメニューバーで待つだけにする．
             controller.reopenLastActiveOrDefault()
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        windowController?.reopenLastActiveOrDefault()
+        withCurrentTab { [weak self] in
+            self?.windowController?.reopenLastActiveOrDefault()
+        }
         return true
     }
 
+    private func updateTabTracking() {
+        guard let watcher, let windowController else { return }
+        watcher.setTrackingEnabled(windowController.hasTabMemo)
+    }
+
+    /// メモがない間はタブを追っていないため，現在のタブを確かめてから処理する．
+    private func withCurrentTab(_ action: @escaping @MainActor () -> Void) {
+        guard let watcher, let windowController else { return }
+        watcher.refreshCurrentTab(activeContextID: windowController.activeContextID) { [weak windowController] isKnown in
+            if !isKnown {
+                windowController?.forgetActiveTab()
+            }
+            action()
+        }
+    }
+
+    private func handleHotkey() {
+        guard !isHotkeyPending else { return }
+        isHotkeyPending = true
+        withCurrentTab { [weak self] in
+            self?.isHotkeyPending = false
+            self?.windowController?.handleGlobalHotkey()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        memoSaver?.saveNow()
+        memoSaver?.saveBeforeQuit()
         hotkeyManager?.unregisterAll()
         watcher?.stop()
         ipcServer?.stop()
@@ -348,6 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.exportDirMenuItem = exportDirItem
 
         menu.addItem(.separator())
+        menu.addItem(loginItemMenuController.makeMenuItem())
 
         let quitItem = NSMenuItem(
             title: "",
@@ -459,6 +494,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusMenuItems()
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        loginItemMenuController.refresh()
+        withCurrentTab { [weak self] in
+            self?.refreshStatusMenuItems()
+        }
+    }
+
     @objc private func openAutomationSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
             NSWorkspace.shared.open(url)
@@ -470,7 +512,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if windowController.isWindowVisible {
             windowController.closeCurrentSession()
         } else {
-            windowController.reopenLastActiveOrDefault()
+            withCurrentTab { [weak windowController] in
+                windowController?.reopenLastActiveOrDefault()
+            }
         }
     }
 
@@ -515,6 +559,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuSelectSession(_ sender: NSMenuItem) {
         guard let contextID = sender.representedObject as? String else { return }
+        withCurrentTab { [weak self] in
+            self?.openSession(contextID)
+        }
+    }
+
+    private func openSession(_ contextID: String) {
         // 復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
         if MemoArchiver.isDetached(contextID),
            let activeID = windowController?.activeContextID,

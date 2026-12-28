@@ -296,6 +296,10 @@ public struct MemoSession: Sendable, Equatable {
     public var isExcludedFromSaving: Bool
     /// Markdown を整形して表示する閲覧モードか．
     public var isViewMode: Bool
+    /// iCloud Drive に書き出したファイルの名前．タブとの結び付きが変わっても引き継ぐ．
+    public var cloudFileName: String?
+    /// 最後に iCloud Drive へ書き出せた内容のダイジェスト．
+    public var cloudDigest: String?
 
     public init(
         contextID: String,
@@ -311,7 +315,9 @@ public struct MemoSession: Sendable, Equatable {
         expandedHeight: Double? = nil,
         updatedAt: Date = Date(),
         isExcludedFromSaving: Bool = false,
-        isViewMode: Bool = false
+        isViewMode: Bool = false,
+        cloudFileName: String? = nil,
+        cloudDigest: String? = nil
     ) {
         self.contextID = contextID
         self.label = label
@@ -327,6 +333,8 @@ public struct MemoSession: Sendable, Equatable {
         self.updatedAt = updatedAt
         self.isExcludedFromSaving = isExcludedFromSaving
         self.isViewMode = isViewMode
+        self.cloudFileName = cloudFileName
+        self.cloudDigest = cloudDigest
     }
 
     public var hasText: Bool {
@@ -399,6 +407,13 @@ public struct MemoSessionStore: Sendable {
         sessions[contextID]
     }
 
+    /// タブの切り替えに合わせて表示するメモがあるか．空のまま閉じたメモと，タブに結び付いていないメモは数えない．
+    public var hasTabMemo: Bool {
+        sessions.contains { contextID, session in
+            !MemoArchiver.isDetached(contextID) && (session.isOpen || session.hasText)
+        }
+    }
+
     @discardableResult
     public mutating func ensureSession(contextID: String, label: String? = nil) -> MemoSession {
         if var existing = sessions[contextID] {
@@ -442,6 +457,10 @@ public struct MemoSessionStore: Sendable {
             target.activePageIndex = source.activePageIndex
             target.colorTag = source.colorTag
             target.isViewMode = source.isViewMode
+            if source.cloudFileName != nil {
+                target.cloudFileName = source.cloudFileName
+                target.cloudDigest = source.cloudDigest
+            }
         }
         target.isExcludedFromSaving = target.isExcludedFromSaving || source.isExcludedFromSaving
         target.updatedAt = Date()
@@ -471,7 +490,9 @@ public struct MemoSessionStore: Sendable {
             expandedHeight: source.expandedHeight,
             updatedAt: source.updatedAt,
             isExcludedFromSaving: source.isExcludedFromSaving,
-            isViewMode: source.isViewMode
+            isViewMode: source.isViewMode,
+            cloudFileName: source.cloudFileName,
+            cloudDigest: source.cloudDigest
         )
         return detachedID
     }
@@ -495,8 +516,22 @@ public struct MemoSessionStore: Sendable {
         existing.activePageIndex = 0
         existing.isOpen = false
         existing.isViewMode = false
+        existing.cloudFileName = nil
+        existing.cloudDigest = nil
         existing.updatedAt = Date()
         sessions[contextID] = existing
+    }
+
+    public mutating func setCloudFileName(_ name: String?, for contextID: String) {
+        sessions[contextID]?.cloudFileName = name
+        sessions[contextID]?.cloudDigest = nil
+    }
+
+    /// 書き込みを待つ間にタブとの結び付きが変わることがあるため，ファイル名で探す．
+    public mutating func setCloudDigest(_ digest: String, forFile name: String) {
+        for (contextID, session) in sessions where session.cloudFileName == name {
+            sessions[contextID]?.cloudDigest = digest
+        }
     }
 
     public mutating func updateLabel(_ label: String?, for contextID: String) {
