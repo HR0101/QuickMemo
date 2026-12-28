@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-29
 
 ### Added
 - **Keep Forever** under Settings > Saving: saved memos stay until you clear them. Saving is still off by default.
