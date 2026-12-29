@@ -12,7 +12,7 @@ enum MarkdownHighlighter {
     private static let boldRegex = try? NSRegularExpression(pattern: #"\*\*[^*\n]+\*\*"#)
     private static let codeBlockRegex = try? NSRegularExpression(pattern: #"```[^\n]*\n[\s\S]*?```"#)
 
-    static func apply(to textView: NSTextView, baseFontSize: CGFloat) {
+    static func apply(to textView: NSTextView, style: MemoStyle, baseFontSize: CGFloat) {
         guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
         let length = storage.length
         guard length > 0 else { return }
@@ -20,28 +20,24 @@ enum MarkdownHighlighter {
         let fullRange = NSRange(location: 0, length: length)
         let text = storage.string
 
-        let baseFont = NSFont.systemFont(ofSize: baseFontSize)
-        // semibold では，日本語の文字が標準とほとんど同じ太さになる．
-        let boldFont = NSFont.systemFont(ofSize: baseFontSize, weight: .bold)
-        let monoFont = NSFont.monospacedSystemFont(ofSize: max(10, baseFontSize - 0.5), weight: .regular)
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = 4
+        let monoFont = style.codeFont(size: baseFontSize)
 
         storage.beginEditing()
         defer { storage.endEditing() }
 
         storage.removeAttribute(.strikethroughStyle, range: fullRange)
         storage.removeAttribute(.backgroundColor, range: fullRange)
+        storage.removeAttribute(.strokeWidth, range: fullRange)
+        storage.addAttributes(style.textAttributes(size: baseFontSize), range: fullRange)
         storage.addAttributes([
-            .font: baseFont,
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraphStyle,
+            .foregroundColor: style.ink,
+            .paragraphStyle: style.paragraphStyle(fontSize: baseFontSize),
         ], range: fullRange)
 
         // Blockquotes
         quoteRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
-            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: match.range)
+            storage.addAttribute(.foregroundColor, value: style.secondaryInk, range: match.range)
         }
 
         // Headings
@@ -50,31 +46,28 @@ enum MarkdownHighlighter {
             let hashesRange = match.range(at: 1)
             let level = hashesRange.length
             let bonus: CGFloat = level == 1 ? 3 : (level == 2 ? 1.5 : 0.5)
-            let hFont = NSFont.systemFont(ofSize: baseFontSize + bonus, weight: .bold)
-            storage.addAttribute(.font, value: hFont, range: match.range)
-            storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: hashesRange)
+            storage.addAttributes(style.textAttributes(size: baseFontSize + bonus, isBold: true), range: match.range)
+            storage.addAttribute(.foregroundColor, value: style.heading, range: match.range)
+            storage.addAttribute(.foregroundColor, value: style.headingMark, range: hashesRange)
         }
 
         // Bold
         boldRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
-            storage.addAttribute(.font, value: boldFont, range: match.range)
+            storage.addAttributes(style.textAttributes(size: baseFontSize, isBold: true), range: match.range)
         }
 
         // Bullets
         bulletRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
-            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: match.range(at: 1))
+            storage.addAttribute(.foregroundColor, value: style.secondaryInk, range: match.range(at: 1))
         }
 
         // Unchecked checkboxes
         uncheckedBoxRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
             let boxRange = match.range(at: 1)
-            storage.addAttributes([
-                .font: monoFont,
-                .foregroundColor: NSColor.controlAccentColor,
-            ], range: boxRange)
+            applyCode([.font: monoFont, .foregroundColor: style.accent], to: storage, range: boxRange)
         }
 
         // Checked lines
@@ -82,35 +75,36 @@ enum MarkdownHighlighter {
             guard let match else { return }
             let boxRange = match.range(at: 1)
             let bodyRange = match.range(at: 2)
-            storage.addAttributes([
-                .font: monoFont,
-                .foregroundColor: NSColor.systemGreen,
-            ], range: boxRange)
+            applyCode([.font: monoFont, .foregroundColor: style.done], to: storage, range: boxRange)
             if bodyRange.length > 0 {
                 storage.addAttributes([
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .foregroundColor: style.secondaryInk,
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                 ], range: bodyRange)
             }
         }
 
         // Inline code
-        let codeBg = NSColor.quaternaryLabelColor.withAlphaComponent(0.22)
+        let code: [NSAttributedString.Key: Any] = [
+            .font: monoFont, .backgroundColor: style.editorCodeBackground,
+        ]
         inlineCodeRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
-            storage.addAttributes([
-                .font: monoFont,
-                .backgroundColor: codeBg,
-            ], range: match.range)
+            applyCode(code, to: storage, range: match.range)
         }
 
         // Fenced code blocks
         codeBlockRegex?.enumerateMatches(in: text, range: fullRange) { match, _, _ in
             guard let match else { return }
-            storage.addAttributes([
-                .font: monoFont,
-                .backgroundColor: codeBg,
-            ], range: match.range)
+            applyCode(code, to: storage, range: match.range)
         }
+    }
+
+    /// 等幅の文字にする．見出しや太字の中でも，線は太くしない．
+    private static func applyCode(
+        _ attributes: [NSAttributedString.Key: Any], to storage: NSTextStorage, range: NSRange
+    ) {
+        storage.removeAttribute(.strokeWidth, range: range)
+        storage.addAttributes(attributes, range: range)
     }
 }

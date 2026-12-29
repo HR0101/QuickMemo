@@ -84,6 +84,7 @@ final class AppPreferences {
         static let tabCloseAction = "QuickMemo.tabCloseAction"
         static let headerItems = "QuickMemo.headerItems"
         static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
+        static let theme = "QuickMemo.theme"
     }
 
     private let defaults = UserDefaults.standard
@@ -100,6 +101,12 @@ final class AppPreferences {
 
     static func clampedOpacity(_ value: Double) -> Double {
         min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
+    }
+
+    /// すべてのメモに使うテーマ．
+    var theme: MemoTheme {
+        get { defaults.string(forKey: Keys.theme).flatMap(MemoTheme.init(rawValue:)) ?? .standard }
+        set { defaults.set(newValue.rawValue, forKey: Keys.theme) }
     }
 
     var memoRetention: MemoRetention {

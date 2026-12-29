@@ -29,6 +29,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/TerminalDelivery.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/AppPreferences.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/GlobalHotkeyManager.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/MemoTheme.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownPreview.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"
@@ -95,9 +96,11 @@ else
 fi
 
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
-rm -rf "$APP_RESOURCES/en.lproj" "$APP_RESOURCES/ja.lproj"
+rm -rf "$APP_RESOURCES/en.lproj" "$APP_RESOURCES/ja.lproj" "$APP_RESOURCES/Fonts"
 cp -R "$ROOT_DIR/Resources/en.lproj" "$APP_RESOURCES/en.lproj"
 cp -R "$ROOT_DIR/Resources/ja.lproj" "$APP_RESOURCES/ja.lproj"
+# テーマの書体と，そのライセンス文．
+cp -R "$ROOT_DIR/Resources/Fonts" "$APP_RESOURCES/Fonts"
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 echo "Building quick-memo CLI ($ARCHS)..."

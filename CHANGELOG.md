@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Themes** under Settings > Display: Sticky Note, Whiteboard, Blackboard, Dot Grid, Index Card, Blueprint, and Terminal, each with its own paper and lettering. The default look is unchanged. Whiteboard becomes Blackboard in Dark Mode, and color tags change the paper color in Sticky Note.
+- Three bundled Japanese fonts for the themes, Klee One, Yusei Magic, and Yomogi, under the SIL Open Font License 1.1. The app is about 16 MB larger, and a font is loaded only when it is needed.
+
+### Fixed
+- A memo's color dot and line kept the previous shade after switching between light and dark mode.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

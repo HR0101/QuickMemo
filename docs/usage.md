@@ -107,7 +107,10 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
 ## Pages, colors, and display
 
 - **Pages**: up to 5 per tab, each with its own undo history.
-- **Colors**: Default, Blue, Green, Amber, Red, and Purple. Use `⌘1`–`⌘6` or `--color`.
+- **Themes**: choose Standard, Sticky Note, Whiteboard, Blackboard, Dot Grid, Index Card, Blueprint, or Terminal on the Display tab of Settings. The theme applies to every memo.
+  - In Dark Mode, Sticky Note, Dot Grid, and Index Card use dark paper, and Whiteboard becomes Blackboard. Blackboard, Blueprint, and Terminal are always dark.
+  - Code uses a monospaced font in every theme.
+- **Colors**: Default, Blue, Green, Amber, Red, and Purple. Use `⌘1`–`⌘6` or `--color`. The color changes the paper in Sticky Note, and the line and headings in the other themes (only the line in Standard).
 - **Buttons at the top right**: a send button and a **⋯** menu with everything else. Choose **Choose Buttons…** in that menu to open the settings, where you can pick which buttons to show, or show them only while pointing at the memo.
 - **Mini-bar**: `⌘M` collapses the memo to its header.
 - **Opacity**: `⌘[` / `⌘]`, from 45% to 100%.
