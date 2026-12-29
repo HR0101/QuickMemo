@@ -148,7 +148,7 @@ Dead-End: caching with Redis, because nobody can operate it
 - **How the summary is made**: no AI is used. The newest records that fit on one line are listed, followed by the number left out.
 - **Which repository**: folders added with `git worktree` count as the same repository. Repositories with the same name in different places are separate. If you move a repository's folder, its earlier records are no longer shown.
 - **Exported notes** are shared by repositories with the same name.
-- **Not recorded**: memos marked **Don't Save This Memo**, and lines that contain a [secret](#when-a-secret-is-found).
+- **When nothing is recorded**: memos marked **Don't Save This Memo** are never recorded. If any of the lines contains a [secret](#when-a-secret-is-found), none of them is recorded and the reason is shown.
 
 > **Records are not encrypted.** They stay in `~/Library/Application Support/QuickMemo/decisions.json` even when saving memos is off. Only your macOS account can read the file. Unlike memos, it is included in Time Machine backups, because records are meant to last. Delete the ones you no longer need with **Delete…** in **Constraints and Dead-Ends…**.
 
