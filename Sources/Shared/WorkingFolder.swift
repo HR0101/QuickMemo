@@ -10,6 +10,7 @@ public enum TTYFolder: Sendable, Equatable {
     case multiplexer
     case unknown
 
+    private static let commandTimeout: TimeInterval = 1
     private static let remotePrograms: Set<String> = ["ssh", "mosh-client"]
     private static let multiplexerPrograms: Set<String> = ["tmux", "screen", "zellij"]
 
@@ -23,6 +24,29 @@ public enum TTYFolder: Sendable, Equatable {
         if remotePrograms.contains(program) { return .remote }
         if multiplexerPrograms.contains(program) { return .multiplexer }
         return folder.map { .folder($0) } ?? .unknown
+    }
+
+    /// 端末の前面で動いているプログラム．
+    static func foregroundProgram(ttyPath: String) -> (pid: pid_t, name: String)? {
+        foregroundProcess(ttyPath: ttyPath).map { ($0.kp_proc.p_pid, name(of: $0)) }
+    }
+
+    static func name(of pid: pid_t) -> String? {
+        ProcessIdentity.processInfo(pid).map(name(of:))
+    }
+
+    /// 端末の前面で動いているプログラムを起動したときの名前．調べられなければ nil．
+    static func foregroundCommand(ttyPath: String) -> String? {
+        foregroundProcess(ttyPath: ttyPath).flatMap { command(of: $0.kp_proc.p_pid) }
+    }
+
+    /// プロセスを起動したときの名前．プログラムのファイル名とは異なることがある．
+    public static func command(of pid: pid_t) -> String? {
+        let output = ProcessRunner.run(
+            executablePath: "/bin/ps", arguments: ["-o", "comm=", "-p", String(pid)], timeout: commandTimeout
+        )
+        guard let output, output.succeeded else { return nil }
+        return String(data: output.standardOutput, encoding: .utf8)
     }
 
     /// 前面のプロセスグループの先頭．先に終わっていれば，同じグループのほかのプロセス．
@@ -74,6 +98,11 @@ public struct WorkingFolders: Sendable {
         guard let ttyPath, !ttyPath.isEmpty, entries[contextID]?.tabTTY != ttyPath else { return }
         release(ttyPath, except: contextID)
         entries[contextID, default: Entry()].tabTTY = ttyPath
+    }
+
+    /// ターミナルから聞いた，タブの端末．
+    public func tabTTY(of contextID: String) -> String? {
+        entries[contextID]?.tabTTY
     }
 
     /// `!m` を実行した場所を覚える．

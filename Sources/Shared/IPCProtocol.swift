@@ -59,6 +59,8 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
     public var label: String?
     /// CLI を実行したフォルダ．
     public var workingDirectory: String?
+    /// tmux の中で実行した場合の，そのペイン．ほかの項目は，外側のターミナルを表す．
+    public var tmuxPane: TmuxPane?
 
     public init(
         terminalKind: TerminalKind,
@@ -68,7 +70,8 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         terminalHandle: String? = nil,
         ttyPath: String? = nil,
         label: String? = nil,
-        workingDirectory: String? = nil
+        workingDirectory: String? = nil,
+        tmuxPane: TmuxPane? = nil
     ) {
         self.terminalKind = terminalKind
         self.bundleIdentifier = bundleIdentifier
@@ -78,6 +81,7 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         self.ttyPath = ttyPath
         self.label = label
         self.workingDirectory = workingDirectory
+        self.tmuxPane = tmuxPane
     }
 }
 

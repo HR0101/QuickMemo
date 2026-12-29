@@ -6,6 +6,7 @@ public enum TerminalSendRoute: Sendable, Equatable {
     case orca(terminalHandle: String)
     case iterm2(sessionID: String)
     case wezterm(paneID: Int)
+    case tmux(TmuxPane)
     case clipboard(activateBundleID: String?)
 }
 
@@ -40,6 +41,9 @@ public enum TerminalSendRouter {
     ) -> TerminalSendRoute {
         let id = contextID ?? TerminalContextID.global
 
+        if let pane = TmuxPane(contextID: id) {
+            return .tmux(pane)
+        }
         if let tabID = TerminalContextID.value(of: id, prefix: TerminalContextID.ghosttyPrefix) {
             return .ghostty(tabID: tabID)
         }

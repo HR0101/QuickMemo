@@ -8,6 +8,7 @@
 - **One note per repository**: under **Settings > Saving > Which Note**, **Done** can append to a note for each repository or each worktree instead of the daily note. **Add Tags and Branch** adds a tag and the branch to each memo, and properties to new repository notes. **Open the Note for This Memo** opens it, in Obsidian if it is in a vault.
 - **What changed in Git after you sent**: when a memo is shown again and the branch, commit, or number of changed files is different from when you last sent text, one line at the bottom of the memo says so. Turn it off under **Settings > General**.
 - **JSON output and `--status`** for other tools: `--json` works with `--list`, `--print`, `--find`, and `--templates`, and `--status` prints the open and completed task counts of a tab, for example in Starship or the tmux status bar. These commands only read memos and never start QuickMemo.
+- **tmux panes**: `!m` inside tmux opens a memo for that pane, in any terminal. It follows window and pane switches, `⌘↩` puts text straight into the pane, and output can be imported, all without a permission or any change to your tmux settings.
 - **`m doctor`** checks versions, the signature, file permissions, the connection to QuickMemo, the terminal, and Automation permission, and says how to fix problems. `--copy` copies the result without paths, your user name, or tab IDs. To write just the word "doctor" in a memo, use `m -- doctor`.
 - **Help with Automation permission**: when QuickMemo is not allowed to control the terminal, the memo says so instead of only copying the text, and the warning in the menu bar explains how to fix it.
 - **First steps** are shown in an empty memo until you send text for the first time.
@@ -17,6 +18,7 @@
 
 ### Changed
 - **Memos stay visible when you switch to Finder**, so that you can drag files into them. Switching to any other app still hides them.
+- **Inside tmux, `!m` now opens the pane's memo** instead of the terminal tab's. A memo opened before this update stays in **Tab Memos**.
 
 ### Fixed
 - `m --export` with a relative path now saves in the folder you ran it from.

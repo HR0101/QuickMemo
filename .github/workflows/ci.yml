@@ -16,6 +16,9 @@ jobs:
       - name: Show Swift version
         run: swiftc --version
 
+      - name: Install tmux for its tests
+        run: brew install --quiet tmux
+
       - name: Run unit and IPC tests
         run: make test
 
