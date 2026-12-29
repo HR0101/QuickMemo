@@ -1954,13 +1954,21 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onSendToTerminalRequested?(request) { [weak self] result in
             switch result {
             case .sent, .copiedToClipboardFallback:
-                if let record { self?.onTextSent?(record) }
+                // 送っている間に「保存しない」に変えたときも残さない．
+                if let self, let record, !self.isExcludedFromSaving([source, target]) { self.onTextSent?(record) }
             case .failed:
                 break
             }
             completion(result, isSubmitted)
         }
         return true
+    }
+
+    /// どれかのメモが，今「保存しない」になっているか．
+    private func isExcludedFromSaving(_ sessions: [MemoSession?]) -> Bool {
+        sessions.contains { session in
+            session.flatMap { store.session(for: $0.contextID) }?.isExcludedFromSaving == true
+        }
     }
 
     // MARK: - ターミナルの出力の取り込み
@@ -1975,20 +1983,23 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             guard let self else { return }
             self.isReadingTerminal = false
             switch result {
-            case .read(let output, let keepsClipboard):
+            case .read(let output):
                 // 読み取る間に表示が変わったときは，別のメモに書き込まない．
                 let isUnchanged = self.loadedContextID == contextID && self.loadedPageID == loadedPageID
                     && self.panel.isVisible && !self.textView.hasMarkedText()
-                self.finishImport(isUnchanged ? output : nil, keepsClipboard: keepsClipboard)
+                self.finishImport(isUnchanged ? output : nil)
             case .unsupported:
                 self.showStatusToast(L10n.tr(ja: "このターミナルは非対応です", en: "Not supported here"))
+            case .clipboardUnavailable:
+                self.showStatusToast(L10n.tr(ja: "コピー内容を残せないため中止", en: "Can't keep clipboard"))
             case .failed:
                 self.showStatusToast(L10n.tr(ja: "取り込めませんでした", en: "Import failed"))
             }
         }
     }
 
-    private func finishImport(_ output: TerminalOutput?, keepsClipboard: Bool) {
+    /// - Parameter output: 取り込むのをやめたときは nil．
+    private func finishImport(_ output: TerminalOutput?) {
         let message: String
         if let output, let block = output.codeBlock {
             insertBlock(block)
@@ -2000,7 +2011,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 ? L10n.tr(ja: "取り込みを中止しました", en: "Import canceled")
                 : L10n.tr(ja: "取り込む文字がありません", en: "Nothing to import")
         }
-        showStatusToast(message + (keepsClipboard ? "" : L10n.tr(ja: "（コピー内容は消去）", en: " (clipboard cleared)")))
+        showStatusToast(message)
     }
 
     /// 前後の行とつながらないように，独立した行として挿入する．

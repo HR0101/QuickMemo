@@ -25,46 +25,64 @@ struct TerminalClipboard {
         }
         guard hasSecret else { return false }
 
+        scheduleRemoval()
+        return true
+    }
+
+    /// 後で消すことにした，秘密の情報を書き込んだときの状態．
+    private static var pendingRemoval: (name: NSPasteboard.Name, changeCount: Int)?
+
+    /// 今の内容が，後で消すことにした秘密の情報か．
+    var holdsSecretToRemove: Bool {
+        guard let pending = Self.pendingRemoval else { return false }
+        return pending == (pasteboard.name, pasteboard.changeCount)
+    }
+
+    func scheduleRemoval() {
         let changeCount = pasteboard.changeCount
+        Self.pendingRemoval = (pasteboard.name, changeCount)
         DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [pasteboard] in
             // 別のものがコピーされていれば，それを消さない．
             guard pasteboard.changeCount == changeCount else { return }
             pasteboard.clearContents()
         }
-        return true
     }
 }
 
-/// 文字を取り込む間だけ書き換わるクリップボードを，元に戻すための控え．
+/// Ghostty から文字を取り込む間だけ書き換わるクリップボードを，元に戻すための控え．
 @MainActor
 struct ClipboardSnapshot {
     private let pasteboard: NSPasteboard
     private let changeCount: Int
     private let items: [[(type: NSPasteboard.PasteboardType, data: Data)]]
-    /// 読み取りを許可されなかったときなど，内容の分からない項目があるか．
-    private let isIncomplete: Bool
+    private let holdsSecretToRemove: Bool
 
-    init(_ pasteboard: NSPasteboard) {
+    /// 読み取りを許可されなかったときなど，元に戻せるだけの控えを取れなければ nil．
+    init?(_ pasteboard: NSPasteboard) {
         self.pasteboard = pasteboard
         changeCount = pasteboard.changeCount
-        let sources = pasteboard.pasteboardItems ?? []
+        holdsSecretToRemove = TerminalClipboard(pasteboard: pasteboard).holdsSecretToRemove
+        guard let sources = pasteboard.pasteboardItems else { return nil }
         items = sources.map { item in
             item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
         }
-        isIncomplete = items.contains(where: \.isEmpty)
+        guard !items.contains(where: \.isEmpty) else { return nil }
     }
 
-    /// 1 回だけ書き換えられたときに，元に戻す．それより多ければ，利用者が別のものをコピーしているため，変えない．
-    /// - Returns: 元の内容が分からず，戻せなかったときは false．
-    func restore() -> Bool {
-        guard pasteboard.changeCount == changeCount + 1 else { return true }
-        pasteboard.clearContents()
-        guard !isIncomplete else { return false }
+    /// Ghostty が書いたファイルの場所が入っているときだけ，元に戻す．利用者が別のものをコピーしていれば変えない．
+    func restore() {
+        guard pasteboard.changeCount != changeCount,
+              let current = pasteboard.string(forType: .string), GhosttyExport.isExportPath(current)
+        else { return }
+        // 元の内容が，この Mac だけで使うように指定されていたかは調べられないため，ほかの機器へは送らない．
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.writeObjects(items.map { contents in
             let item = NSPasteboardItem()
             contents.forEach { item.setData($0.data, forType: $0.type) }
             return item
         })
-        return true
+        if holdsSecretToRemove {
+            TerminalClipboard(pasteboard: pasteboard).scheduleRemoval()
+        }
     }
 }

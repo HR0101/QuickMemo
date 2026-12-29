@@ -155,7 +155,7 @@ Press `⇧⌘I` in a memo to insert the text shown in its tab as a code block at
 | iTerm2, Orca | The text on screen, up to 50 lines |
 | Warp and others | Not supported. Copy in the terminal and paste into the memo with `⌘V` |
 
-- **In Ghostty, the clipboard is used while importing** and put back afterwards. A clipboard history app may record the location of a temporary file.
+- **In Ghostty, the clipboard is used while importing** and put back afterwards. The restored contents can be pasted only on this Mac, not on your iPhone or other devices. If the contents could not be put back, nothing is imported. A clipboard history app may record the location of a temporary file.
 - **Tested**: reading with `wezterm cli get-text` in WezTerm. The other terminals have not been tested yet.
 - Imported text is part of the memo: it is saved if saving is on, and a [secret](saving.md#when-a-secret-is-found) in it stops the memo from being saved.
 - If you switch tabs or pages while importing, it is canceled so that nothing is written to another memo.

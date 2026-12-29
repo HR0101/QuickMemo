@@ -142,7 +142,7 @@ See [Usage](docs/usage.md) for every command and shortcut.
 
 - **Memos are not saved by default.** They are gone once you quit QuickMemo or restart your Mac. To keep them, choose a period under **Settings… > Saving** in the menu bar, from one day to forever. While saving is on, text you send to a terminal is kept in the [send history](docs/saving.md#send-history) too.
 - **Saved memos are not encrypted.** This applies to saving on your Mac, copying to iCloud Drive, and appending to notes. If QuickMemo finds an API key or private key in a known format, it [stops saving that memo](docs/saving.md#when-a-secret-is-found), but it cannot catch every secret. Use `!m --no-save` for memos that must never be saved.
-- **Accessibility and Input Monitoring are not required.** In Ghostty, iTerm2, and Terminal.app, QuickMemo uses the Automation permission to tell tabs apart and send text.
+- **Accessibility and Input Monitoring are not required.** In Ghostty, iTerm2, and Terminal.app, QuickMemo uses the Automation permission to tell tabs apart, send text, and [import output](docs/usage.md#importing-terminal-output) when you ask for it.
 
 [Saving memos](docs/saving.md) explains when memos disappear, what happens when a tab closes, and how iCloud Drive works.
 

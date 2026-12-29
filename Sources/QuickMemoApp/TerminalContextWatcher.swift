@@ -11,10 +11,11 @@ enum TerminalSendResult: Sendable {
 
 /// ターミナルの文字を読み取った結果．
 enum TerminalReadResult: Sendable {
-    /// - Parameter keepsClipboard: クリップボードの内容を，読み取る前のまま残せたか．
-    case read(TerminalOutput, keepsClipboard: Bool)
+    case read(TerminalOutput)
     /// 読み取る方法がないターミナル．
     case unsupported
+    /// クリップボードの内容を元に戻せないため，読み取らなかった．
+    case clipboardUnavailable
     case failed
 }
 
@@ -625,8 +626,8 @@ final class TerminalContextWatcher {
             { output in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        let keepsClipboard = snapshot?.restore() ?? true
-                        completion(output.map { .read($0, keepsClipboard: keepsClipboard) } ?? .failed)
+                        snapshot?.restore()
+                        completion(output.map { .read($0) } ?? .failed)
                     }
                 }
             }
@@ -636,7 +637,11 @@ final class TerminalContextWatcher {
         }
         switch route {
         case .ghostty(let tabID):
-            ghosttyWorker.readText(tabID: tabID, completion: finish(ClipboardSnapshot(.general)))
+            guard let snapshot = ClipboardSnapshot(.general) else {
+                completion(.clipboardUnavailable)
+                return
+            }
+            ghosttyWorker.readText(tabID: tabID, completion: finish(snapshot))
         case .orca(let handle):
             orcaWorker.readScreen(handle: handle, completion: finishScreen)
         case .iterm2(let sessionID):

@@ -2462,6 +2462,15 @@ struct QuickMemoTestsRunner {
         }
         func exists(_ url: URL) -> Bool { manager.fileExists(atPath: url.path) }
 
+        let name = "aZ09-_aZ09-_aZ09-_aZ09"
+        for (path, isExport) in [
+            ("/var/folders/x/T/\(name)/screen.txt", true), ("/tmp/\(name)/selection.txt", true),
+            ("/tmp/\(name)/other.txt", false), ("/tmp/\(name)x/screen.txt", false), ("/tmp/notes/screen.txt", false),
+            ("\(name)/screen.txt", false), ("見て /tmp/\(name)/screen.txt", false), ("screen.txt", false), ("", false),
+        ] {
+            expectEqual(GhosttyExport.isExportPath(path), isExport, "is Ghostty's file: \(path)")
+        }
+
         try write("前からある", to: folder("a"))
         let export = GhosttyExport(directory: directory)
         expectEqual(export.take(.screen), nil, "a file from before the request is not used")

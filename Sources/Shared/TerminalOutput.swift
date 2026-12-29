@@ -124,9 +124,20 @@ public struct GhosttyExport: Sendable {
         return text
     }
 
+    /// クリップボードの文字が，Ghostty が書き出したファイルの場所か．
+    public static func isExportPath(_ text: String) -> Bool {
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        guard text.hasPrefix("/"), let file = parts.last, let folder = parts.dropLast().last else { return false }
+        return [Content.selection, .screen].contains { $0.fileName == file } && isFolderName(String(folder))
+    }
+
+    private static func isFolderName(_ name: String) -> Bool {
+        name.count == folderNameLength && name.allSatisfy(folderNameCharacters.contains)
+    }
+
     private static func folderNames(in directory: URL) -> Set<String> {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return Set(names.filter { $0.count == folderNameLength && $0.allSatisfy(folderNameCharacters.contains) })
+        return Set(names.filter(isFolderName))
     }
 
     /// 自分のフォルダで，中には目的のファイルだけがあるか．
@@ -220,7 +231,7 @@ extension TerminalScripts {
 extension OrcaCLI {
     /// 画面に見えている文字を読む．累積の出力は，描き直した行が重なって読めないため使わない．
     public static func readArguments(handle: String) -> [String] {
-        ["terminal", "read", "--terminal=\(handle)", "--screen", "--limit", String(TerminalOutput.lineLimit), "--json"]
+        ["terminal", "read", "--terminal=\(handle)", "--screen", "--json"]
     }
 
     public static func screenText(fromReadJSON data: Data) -> String? {
