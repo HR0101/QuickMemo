@@ -26,6 +26,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 !m --template review               # Insert the "review" prompt template
 !m --save-template review          # Save the current page as a template (-r to overwrite)
 !m --find "api error" --since 7d   # Search saved memos (saving must be on)
+!m --undelete                      # Bring the last deleted memo back into the current tab
 !m --restore                       # Move the latest restored memo into the current tab
 !git diff --stat | m -             # Append piped stdin to current tab's memo
 ```
@@ -52,6 +53,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `-f, --find <text>` | Search saved memos by title and text, newest first |
 | `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
 | `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
+| `--undelete` | [Bring the last deleted memo back](saving.md#bringing-back-a-deleted-memo) into the current tab (until QuickMemo quits) |
 | `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again |
 | `--template <name>` | Insert a prompt template into the current page |
 | `--templates` | List prompt templates |
@@ -83,6 +85,7 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | | `⌘F` / `⌘G` | Find / Find next |
 | | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
 | **Sub-Pages & Tags** | `⌘T` / `⌘⇧W` | Add sub-page (up to 5 per tab) / Close current sub-page |
+| | `⇧⌘T` | Restore a deleted memo or page |
 | | `⌘⇧[` / `⌘⇧]` | Switch to previous / next sub-page |
 | | `⌘1`–`⌘6` | Set color tag (Default, Blue, Green, Amber, Red, Purple) |
 | **Window & Export** | `⌘M` | Collapse to mini-bar / expand |
