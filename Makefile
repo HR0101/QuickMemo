@@ -7,6 +7,7 @@ test:
 	mkdir -p build
 	swiftc -swift-version 6 -framework Foundation \
 		Sources/Shared/L10n.swift \
+		Sources/Shared/SecretDetector.swift \
 		Sources/Shared/IPCProtocol.swift \
 		Sources/Shared/IPCSocket.swift \
 		Sources/Shared/EditorHelpers.swift \

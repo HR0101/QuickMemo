@@ -28,6 +28,17 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 
 > **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
+## When a secret is found
+
+A memo that contains an API key or a private key is automatically kept from being saved. A shield appears at the top right of the memo; click it to see why.
+
+- **What stops**: saving on your Mac, copying to iCloud Drive, `!m --find`, and appending to notes. Copies already saved on your Mac or in iCloud Drive are removed. The memo stays on screen and is gone when QuickMemo quits.
+- **What is found**: keys in a known format, such as PEM private keys, JWTs, and keys for AWS, GitHub, GitLab, Slack, Google, Stripe, npm, Hugging Face, OpenAI, and Anthropic. The check runs only on your Mac, and nothing is sent anywhere.
+- **To save it anyway**: click the shield and choose **Save This Memo Anyway**, or run `!m --allow-save`. Clearing the memo withdraws the permission.
+- **Not affected**: memos that were saved before this feature was added stay saved. Files you export yourself with `⌘S` or `--export`, and templates, are not blocked.
+
+> **This does not catch every secret.** Passwords and other text without a known format are not detected. Use `!m --no-save` for memos that must never be saved.
+
 ## Copying to iCloud Drive
 
 Turn on **Also Copy to iCloud Drive** under **Settings > Saving** to write each memo as a Markdown file in the `QuickMemo` folder of iCloud Drive. You can read the files on an iPhone in the Files app. This is off by default, and works even when saving on your Mac is off.
@@ -69,6 +80,7 @@ Choose a folder under **Settings > Saving > Notes Folder**. Then use **Done** in
 
 - **A memo is cleared only after it has been written.** If the note cannot be written, the memo stays and the reason is shown.
 - You can keep the note open in Obsidian. Text you were typing and the appended memo were both kept (tested with Obsidian 1.12.7).
+- A memo that contains a [secret](#when-a-secret-is-found) is not appended even when you choose **Done**; the reason is shown.
 - Memos marked **Don't Save This Memo** (`--no-save`) are never appended automatically. Quitting the terminal does not append anything either.
 - Daily note formats with month or weekday names, and templates using Templater or other plugins, are not supported. For such templates, open today's note in Obsidian first; QuickMemo then appends to it.
 

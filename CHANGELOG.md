@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Memos with secrets are not saved.** When a memo contains an API key, token, JWT, or private key in a known format, it is kept out of the saved file, iCloud Drive, search, and your notes, and copies already saved on your Mac or in iCloud Drive are removed. A shield at the top right of the memo tells you why, and **Save This Memo Anyway** or `!m --allow-save` allows it. Detection runs only on your Mac. Memos that were already saved stay saved.
+
+### Security
+- Text copied to the clipboard because it could not be sent to the original tab is marked so that clipboard managers skip it. If it contains a secret, it is kept off Universal Clipboard and removed after 30 seconds unless you copy something else first.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

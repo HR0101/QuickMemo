@@ -4,7 +4,8 @@ import Foundation
 
 enum TerminalSendResult: Sendable {
     case sent
-    case copiedToClipboardFallback
+    /// - Parameter isTemporary: 秘密の情報を含むため，しばらくすると消すか．
+    case copiedToClipboardFallback(isTemporary: Bool)
     case failed(String)
 }
 
@@ -463,11 +464,11 @@ final class TerminalContextWatcher {
             { ok in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        if !ok {
-                            Self.copyToClipboard(text)
-                        }
+                        let result: TerminalSendResult = ok
+                            ? .sent
+                            : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
                         Self.activate(bundleID: bundleID)
-                        completion(ok ? .sent : .copiedToClipboardFallback)
+                        completion(result)
                     }
                 }
             }
@@ -500,21 +501,15 @@ final class TerminalContextWatcher {
             weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: done)
 
         case .clipboard(let bundleID):
-            Self.copyToClipboard(text)
+            let isTemporary = TerminalClipboard().write(text)
             if let bundleID {
                 Self.activate(bundleID: bundleID)
             } else if (contextID ?? TerminalContextID.global) == TerminalContextID.global {
                 lastTerminalApplication?.activate()
             }
             // 非対応ターミナルのメモでは何も前面に出さない．無関係なターミナルに貼り付けてしまうのを防ぐ．
-            completion(.copiedToClipboardFallback)
+            completion(.copiedToClipboardFallback(isTemporary: isTemporary))
         }
-    }
-
-    private static func copyToClipboard(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
     }
 
     private static func runningApplication(_ bundleID: String) -> NSRunningApplication? {

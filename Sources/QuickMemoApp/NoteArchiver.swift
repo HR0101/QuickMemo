@@ -72,6 +72,9 @@ final class NoteArchiver {
         guard let folder else {
             return .failure(NoteFolderNotSetError())
         }
+        if session.isBlockedBySecret, let secret = session.detectedSecret {
+            return .failure(SecretInMemoError(secret: secret))
+        }
         do {
             let note = try NoteArchive(folder: folder).append(session)
             controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed)
@@ -122,6 +125,19 @@ final class NoteArchiver {
         case .archive:
             archive(contextID, isTabClosed: true)
         }
+    }
+}
+
+struct SecretInMemoError: LocalizedError {
+    let secret: SecretKind
+
+    var errorDescription: String? {
+        L10n.tr(
+            ja: "\(secret.displayName)が含まれています．追記するには，メモの右上の盾の印から「このメモを保存する」を選ぶか，"
+                + "!m --allow-save を実行してください",
+            en: "It contains a \(secret.displayName). To append it anyway, click the shield at the top right of the memo "
+                + "and choose Save This Memo Anyway, or run !m --allow-save"
+        )
     }
 }
 

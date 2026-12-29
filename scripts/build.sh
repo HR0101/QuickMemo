@@ -14,6 +14,7 @@ mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$BIN_DIR"
 
 APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/L10n.swift"
+  "$ROOT_DIR/Sources/Shared/SecretDetector.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"
@@ -32,6 +33,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/MemoTheme.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownPreview.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/TerminalClipboard.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MemoWindowController.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MainMenu.swift"
@@ -44,6 +46,7 @@ APP_SOURCES=(
 
 CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/L10n.swift"
+  "$ROOT_DIR/Sources/Shared/SecretDetector.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
   "$ROOT_DIR/Sources/Shared/MemoArchive.swift"

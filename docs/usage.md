@@ -52,7 +52,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `-f, --find <text>` | Search saved memos by title and text, newest first |
 | `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
 | `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
-| `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again |
+| `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again, even if it contains a [secret](saving.md#when-a-secret-is-found) |
 | `--template <name>` | Insert a prompt template into the current page |
 | `--templates` | List prompt templates |
 | `--save-template <name>` | Save the current page as a template (`-r` to overwrite) |

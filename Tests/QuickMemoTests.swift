@@ -73,6 +73,9 @@ struct QuickMemoTestsRunner {
             testDetachSession()
             testHasTabMemo()
             testMemoSearch()
+            testSecretDetector()
+            testSecretBlocksSaving()
+            testSecretPermission()
             try testPromptTemplates()
             try testPersistenceCLIOptions()
             try testCLIParser()
@@ -1378,6 +1381,135 @@ struct QuickMemoTestsRunner {
         _ = store.detachSession("ghostty:a")
         expect(!store.detachedSessions.isEmpty, "the memo is kept after its tab is gone")
         expect(!store.hasTabMemo, "memos without a tab need no following")
+    }
+
+    /// 本物に見える文字列をファイルに書かないよう，形式だけを組み立てる．
+    private static func fakeSecret(_ prefix: String, _ length: Int) -> String {
+        prefix + String(String(repeating: "a1B2c3D4", count: length / 8 + 1).prefix(length))
+    }
+
+    private mutating func testSecretDetector() {
+        let jwt = "eyJ" + String(repeating: "a", count: 20)
+        let samples: [(SecretKind, String)] = [
+            (.privateKey, "-----BEGIN " + "PRIVATE KEY-----"),
+            (.privateKey, "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nabc"),
+            (.privateKey, "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"),
+            (.jwt, [jwt, jwt, "signature_1234"].joined(separator: ".")),
+            (.aws, "AK" + "IA" + String(repeating: "Q2", count: 8)),
+            (.aws, "aws_secret_access_key = " + Self.fakeSecret("", 40)),
+            (.aws, "\"SecretAccessKey\"".replacingOccurrences(of: "Secret", with: "AwsSecret") + ": \"" + Self.fakeSecret("", 40) + "\""),
+            (.github, Self.fakeSecret("gh" + "p_", 36)),
+            (.github, Self.fakeSecret("github_" + "pat_", 82)),
+            (.gitlab, Self.fakeSecret("glp" + "at-", 20)),
+            (.slack, Self.fakeSecret("xox" + "b-", 40)),
+            (.slack, "https://hooks.slack.com/services/" + "T0AAAAAAA/B0AAAAAAA/" + Self.fakeSecret("", 24)),
+            (.google, Self.fakeSecret("AI" + "za", 35)),
+            (.stripe, Self.fakeSecret("sk_" + "live_", 24)),
+            (.npm, Self.fakeSecret("np" + "m_", 36)),
+            (.huggingFace, Self.fakeSecret("h" + "f_", 34)),
+            (.ai, Self.fakeSecret("sk-" + "ant-api03-", 80)),
+            (.ai, Self.fakeSecret("sk-" + "proj-", 60)),
+            (.ai, Self.fakeSecret("s" + "k-", 48)),
+        ]
+        for (kind, sample) in samples {
+            expectEqual(SecretDetector.find(in: sample), kind, "\(kind.rawValue) is found")
+            expectEqual(SecretDetector.find(in: "キーは\(sample)です\nb"), kind, "\(kind.rawValue) is found inside Japanese text")
+        }
+        expectEqual(Set(samples.map(\.0)), Set(SecretKind.allCases), "every kind has a sample")
+
+        let harmless = [
+            "", "API キーの扱いを決める", "password=hunter2", "TOKEN=xxxx", "-----BEGIN PUBLIC KEY-----", "-----BEGIN CERTIFICATE-----",
+            "sk-loading-spinner-container-large-primary", "sk-...", "ghp_xxxx", "AKIA...", "aws_secret_access_key = <your key>",
+            "git log 422d639f0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e", "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "eyJhbGciOiJIUzI1NiJ9",
+            "sk_test_" + String(repeating: "a", count: 24), "task-" + String(repeating: "a", count: 40), "https://example.com/?id=" + String(repeating: "a", count: 60),
+        ]
+        for text in harmless {
+            expectEqual(SecretDetector.find(in: text), nil, "\(text) is not a secret")
+        }
+
+        let long = String(repeating: "長いメモ sk- eyJ- gh_ aws_secret_access_key text\n", count: 2_000)
+        let start = Date()
+        expectEqual(SecretDetector.find(in: long), nil, "a long memo without secrets")
+        expect(Date().timeIntervalSince(start) < 1, "a long memo is checked quickly")
+    }
+
+    private mutating func testSecretBlocksSaving() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let secret = Self.fakeSecret("gh" + "p_", 36)
+        func saved(_ session: MemoSession) -> Int {
+            MemoArchiver.savedMemos(from: [session], retention: .forever, now: now, terminal: { _ in nil }).count
+        }
+
+        var session = MemoSession(contextID: "ghostty:1", label: "api", pages: [MemoPage(text: "memo")], updatedAt: now)
+        var tracker = CloudMemoTracker()
+        let written = tracker.changes(for: [session], now: now)
+        session.cloudFileName = written.names[session.contextID] ?? nil
+        expect(session.isSavable && saved(session) == 1 && written.operations.count == 1, "an ordinary memo is saved")
+
+        session.addPage()
+        session.currentPage.text = "key: \(secret)"
+        expect(session.isBlockedBySecret && !session.isSavable, "a secret on any page stops saving")
+        expectEqual(session.detectedSecret, .github, "the kind is known")
+        expectEqual(saved(session), 0, "it is not written to the Mac")
+        let changes = tracker.changes(for: [session], now: now)
+        expectEqual(changes.operations, [.remove(name: session.cloudFileName ?? "")], "the existing iCloud file is removed")
+        expect(!TabCloseAction.archive.applies(to: session), "it is not appended to notes automatically")
+        expect(TabCloseAction.delete.applies(to: session), "it can still be deleted with its tab")
+        expect(MemoSearch.search([session], query: "key").isEmpty, "it does not appear in search")
+
+        session.currentPage.text = "key: removed"
+        expect(session.isSavable, "saving resumes when the secret is gone")
+        session.currentPage.text = secret
+        session.allowsSecrets = true
+        expect(session.isSavable && saved(session) == 1, "the user can allow it")
+        session.isExcludedFromSaving = true
+        expect(!session.isSavable, "never-save is stronger than the permission")
+    }
+
+    private mutating func testSecretPermission() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let secret = Self.fakeSecret("gh" + "p_", 36)
+        func memo(_ id: String, _ text: String, allowed: Bool = false) -> MemoSession {
+            MemoSession(contextID: id, pages: [MemoPage(text: text)], updatedAt: now, allowsSecrets: allowed)
+        }
+
+        let file = MemoArchiver.savedMemos(
+            from: [memo("global", secret, allowed: true)], retention: .sevenDays, now: now, terminal: { _ in nil }
+        )
+        let restored = MemoArchiver.restoredMemos(from: file, retention: .sevenDays, now: now).first?.session
+        expectEqual(restored?.isSavable, true, "a memo that was already saved stays saved after a restart")
+        let ordinary = MemoArchiver.savedMemos(from: [memo("global", "a")], retention: .sevenDays, now: now, terminal: { _ in nil })
+        expectEqual(
+            MemoArchiver.restoredMemos(from: ordinary, retention: .sevenDays, now: now).first?.session.allowsSecrets, false,
+            "a restored memo without a secret has no permission"
+        )
+
+        for (target, source, isSavable) in [
+            (memo("t", secret, allowed: true), memo("saved:1", "text"), true),
+            (memo("t", "text"), memo("saved:1", secret, allowed: true), true),
+            (memo("t", secret), memo("saved:1", secret, allowed: true), false),
+            (memo("t", secret, allowed: true), memo("saved:1", secret), false),
+            (memo("t", "", allowed: true), memo("saved:1", secret), false),
+        ] {
+            var store = MemoSessionStore()
+            store.updateSession(target)
+            store.updateSession(source)
+            expectEqual(store.attachDetachedSession("saved:1", to: "t"), .attached, "memos are combined")
+            expectEqual(store.session(for: "t")?.isSavable, isSavable, "a combined memo is saved only if every secret was allowed")
+        }
+
+        var store = MemoSessionStore()
+        store.updateSession(memo("ghostty:1", secret, allowed: true))
+        let detached = store.detachSession("ghostty:1").flatMap { store.session(for: $0) }
+        expectEqual(detached?.isSavable, true, "the permission survives closing the terminal")
+        for clear in [
+            { $0.clearSession(for: "t") }, { $0.clearAllSessions() }, { $0.resetSession("t") },
+        ] as [(inout MemoSessionStore) -> Void] {
+            store.updateSession(memo("t", secret, allowed: true))
+            clear(&store)
+            store.applyText(secret, replace: true, for: "t")
+            expectEqual(store.session(for: "t")?.isSavable, false, "clearing a memo forgets the permission")
+        }
     }
 
     private mutating func testMemoSearch() {

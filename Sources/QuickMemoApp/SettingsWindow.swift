@@ -210,13 +210,21 @@ final class SettingsModel: ObservableObject {
         get { saver.retention }
         set {
             guard newValue != saver.retention else { return }
-            update { saver.setRetention(newValue) }
+            update {
+                saver.setRetention(newValue)
+                controller.applyHeaderPreferences()
+            }
         }
     }
 
     var copiesToCloud: Bool {
         get { saver.cloud.isEnabled }
-        set { update { saver.cloud.setEnabled(newValue) } }
+        set {
+            update {
+                saver.cloud.setEnabled(newValue)
+                controller.applyHeaderPreferences()
+            }
+        }
     }
 
     var tabCloseAction: TabCloseAction {
