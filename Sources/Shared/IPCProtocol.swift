@@ -126,6 +126,7 @@ public enum MemoCommand: String, Codable, Sendable {
     case archive
     case search
     case restore
+    case undelete
     case quit
     case ping
 }
@@ -762,6 +763,7 @@ public enum CLIParser {
         var updatedSince: Date? = nil
         var shouldRestore = false
         var restoreID: String? = nil
+        var shouldUndelete = false
         var excludeFromSaving: Bool? = nil
         var templateName: String? = nil
         var saveTemplateName: String? = nil
@@ -841,6 +843,8 @@ public enum CLIParser {
                     index += 1
                     restoreID = arguments[index]
                 }
+            case "--undelete":
+                shouldUndelete = true
             case "--no-save":
                 excludeFromSaving = true
             case "--allow-save":
@@ -942,6 +946,12 @@ public enum CLIParser {
         }
         if shouldRestore {
             return .request(IPCRequest(command: .restore, text: restoreID, focus: focus, context: context))
+        }
+        if shouldUndelete {
+            guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
+                throw CLIParseError("--undelete brings back the last deleted memo. It takes no text, page, or template.")
+            }
+            return .request(IPCRequest(command: .undelete, focus: focus, context: context))
         }
         if shouldArchive {
             guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
@@ -1087,6 +1097,7 @@ public enum CLIParser {
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
               --restore [id]     Move a restored memo into the current tab (default: most recent)
+              --undelete         Bring back the last cleared or deleted memo, until QuickMemo quits
               --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
               --template <name>  Insert a prompt template into the current page
               --templates        List prompt templates

@@ -12,10 +12,18 @@ By default, memos exist only in memory and are never written to a file.
 | Close the terminal tab | Stays ([you can change this](#when-a-tab-closes)) |
 | Quit the terminal | Stays (`!m --restore` moves it to another tab) |
 | Clear a page with `⌘K` | Only that page is cleared (`⌘Z` undoes it) |
-| `!m -c` / `!m -c -a` | This tab's memo / every memo is cleared |
+| `!m -c` / `!m -c -a` | This tab's memo / every memo is cleared ([can be restored](#bringing-back-a-deleted-memo)) |
 | Quit QuickMemo, or restart your Mac | All memos are gone, unless saving is on |
 
 Text you send with `⌘↩` may stay in the history of the AI CLI that received it. Clearing the memo does not remove it there.
+
+## Bringing back a deleted memo
+
+`⇧⌘T` or `!m --undelete` brings the last deleted memo back into the current tab. Do it again to bring back the one before it. **Restore Deleted Memo to Current Tab**, in **Tab Memos** in the menu bar, lets you choose from the last 10.
+
+- **What can come back**: memos and pages removed by clearing or closing a page, `!m -c`, `!m -c -a`, or **Delete the Memo** when a tab closes. Only pages with text are kept. Memos appended to your notes are not included.
+- **Where it goes**: an empty page is filled; otherwise pages are added at the end. Existing text is never replaced.
+- **How long it is kept**: in memory only, never in a file, until QuickMemo quits. Memos marked "Don't Save" can be brought back too.
 
 ## Saving on your Mac
 
@@ -51,7 +59,7 @@ Choose what happens under **Settings > Saving > When a Terminal Tab Closes**.
 | Setting | What happens |
 | --- | --- |
 | Keep the Memo (default) | It stays in **Tab Memos** until you quit QuickMemo |
-| Delete the Memo | It is deleted. **This cannot be undone** |
+| Delete the Memo | It is deleted. You can [bring it back](#bringing-back-a-deleted-memo) until QuickMemo quits |
 | Append to Notes, Then Clear | It is written to your [note folder](#keeping-finished-memos-in-your-notes), then cleared |
 
 - This works in Ghostty 1.4, WezTerm, iTerm2, and Terminal.app while QuickMemo is running, about 5 to 15 seconds after the tab closes. Orca and Warp are not supported, because QuickMemo cannot tell that a tab was closed.

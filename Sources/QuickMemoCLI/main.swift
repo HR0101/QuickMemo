@@ -124,7 +124,7 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
         return response.visible == true
     case .clear:
         return request.show == true
-    case .restore:
+    case .restore, .undelete:
         return response.ok
     case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping:
         return false
@@ -155,7 +155,7 @@ private func formatSearchResults(_ results: [MemoSearchResult]) {
 
 private func showsWindow(_ request: IPCRequest) -> Bool {
     switch request.command {
-    case .open, .toggle, .restore: return true
+    case .open, .toggle, .restore, .undelete: return true
     case .clear: return request.show == true
     case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping: return false
     }
@@ -176,7 +176,7 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
         if let path = response.exportPath { print(path) }
     case .export:
         fputs("Error exporting memo: \(response.message ?? "unknown error")\n", stderr)
-    case .search, .restore, .archive:
+    case .search, .restore, .undelete, .archive:
         if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
     default:
         break
@@ -195,7 +195,7 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
 private func needsSavedMemos(_ command: MemoCommand) -> Bool {
     switch command {
     case .print, .list, .clear, .copy, .export, .archive, .search, .restore: return true
-    case .open, .toggle, .hide, .setPin, .quit, .ping: return false
+    case .open, .toggle, .hide, .setPin, .undelete, .quit, .ping: return false
     }
 }
 
@@ -263,6 +263,13 @@ private func runCLI() -> Int32 {
                 return 0
             case .copy, .export, .archive:
                 fputs("QuickMemo is not running (temporary memo is empty).\n", stderr)
+                return 1
+            case .undelete:
+                let message = L10n.tr(
+                    ja: "QuickMemo が起動していないため，戻せるメモはありません",
+                    en: "QuickMemo is not running, so there are no deleted memos to restore"
+                )
+                fputs("\(message)\n", stderr)
                 return 1
             default:
                 break

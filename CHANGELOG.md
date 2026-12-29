@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Restore Deleted Memo** (`⇧⌘T`, the memo's **⋯** menu, **Tab Memos** in the menu bar, or `!m --undelete`): brings back the last 10 memos or pages you cleared or closed, including memos deleted with their tab or by clearing every tab. They are kept in memory only and are gone when QuickMemo quits.
+- **Confirm Before Running Risky Commands** under Settings > General (on by default): `⇧⌘↩` asks first when the text contains a command such as `rm -rf`, `sudo`, `| sh`, or `git push --force`, or when the tab looks like a root, SSH, or production session. You can still paste without running.
+
+### Security
+- Invisible characters are removed from text before it is sent to a terminal: control characters such as ESC, bidirectional overrides, zero-width spaces, and hidden tag characters. The memo shows how many were removed and is not changed. Emoji and scripts that need joiners are sent as is.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

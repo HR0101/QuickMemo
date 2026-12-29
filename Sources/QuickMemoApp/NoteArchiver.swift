@@ -74,7 +74,7 @@ final class NoteArchiver {
         }
         do {
             let note = try NoteArchive(folder: folder).append(session)
-            controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed)
+            controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed, isRecoverable: false)
             detector.forget(contextID)
             lastErrorMessage = nil
             onMemoRemoved?()
@@ -116,7 +116,7 @@ final class NoteArchiver {
         case .keep:
             break
         case .delete:
-            controller.discardFinishedMemo(contextID, isTabClosed: true)
+            controller.discardFinishedMemo(contextID, isTabClosed: true, isRecoverable: true)
             detector.forget(contextID)
             onMemoRemoved?()
         case .archive:

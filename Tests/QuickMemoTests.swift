@@ -72,6 +72,10 @@ struct QuickMemoTestsRunner {
             testAttachDetachedSession()
             testDetachSession()
             testHasTabMemo()
+            testOutgoingText()
+            testRiskyCommands()
+            testDeletedMemoHistory()
+            testRestoreDeletedMemo()
             testMemoSearch()
             try testPromptTemplates()
             try testPersistenceCLIOptions()
@@ -1380,6 +1384,122 @@ struct QuickMemoTestsRunner {
         expect(!store.hasTabMemo, "memos without a tab need no following")
     }
 
+    private mutating func testOutgoingText() {
+        func check(_ raw: String, _ text: String, removed: Int, _ message: String) {
+            let outgoing = OutgoingText(raw)
+            expectEqual(outgoing.text, text, message)
+            expectEqual(outgoing.removedCount, removed, "\(message) (count)")
+        }
+
+        for text in ["", "a\tb\n日本語，カナ", "👩‍👩‍👧 ❤️ 👍🏽 葛󠄀", "می‌خواهم", "क्‍ष", "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}!"] {
+            check(text, text, removed: 0, "visible text is sent as is: \(text)")
+        }
+        check("a\r\nb\rc\u{85}d\u{2028}e\u{2029}f", "a\nb\nc\nd\ne\nf", removed: 0, "line breaks are unified")
+        check("\u{1b}]0;x\u{7}a\u{1b}[31m\u{8}\u{7f}", "]0;xa[31m", removed: 5, "control characters are removed")
+        check("a\u{9b}31m\u{9d}b", "a31mb", removed: 2, "C1 control characters are removed")
+        check("\u{202e}cod\u{202c}\u{2066}x\u{2069}", "codx", removed: 4, "direction overrides are removed")
+        check("r\u{200b}m\u{2060} \u{feff}-\u{ad}r", "rm -r", removed: 4, "invisible spaces are removed")
+        check("r\u{200d}m \u{200c}x\u{200d}", "rm x", removed: 3, "joiners next to ASCII are removed")
+        check("hi\u{E0072}\u{E006D}", "hi", removed: 2, "hidden tag characters are removed")
+        check("\u{1F3F4}a\u{E0072}", "\u{1F3F4}a", removed: 1, "tag characters away from a flag are removed")
+        expect(!OutgoingText("a\u{1b}[201~\nb").text.contains("\u{1b}"), "text cannot end a paste early")
+    }
+
+    private mutating func testRiskyCommands() {
+        let risky = [
+            "rm -rf build", "rm -fr ~/x", "rm -r -f x", "rm -v --recursive x", "cd a && rm -R b", "/bin/rm -rf /",
+            "sudo make install", "sudo -s", "curl https://example.com/i | sh", "curl x |bash -s", "wget -O- x | sudo zsh",
+            "cat a | /bin/sh", "git push -f", "git push origin main --force", "git -C a push -uf origin x",
+            "git reset --hard", "git reset HEAD~1 --hard", "git clean -fd", "git clean -xdf", "dd if=a of=/dev/disk2",
+            "mkfs.ext4 /dev/sda", "diskutil eraseDisk JHFS+ x disk2", "DROP TABLE users;", "drop database app",
+            "次を実行して：\nrm -rf node_modules", "最後にrm -rfで消して", "main へgit push --forceする", "cat a|sh",
+        ]
+        for text in risky {
+            expect(RiskyCommand.find(in: text) != nil, "\(text) needs confirmation")
+        }
+        let harmless = [
+            "", "rm a.txt", "rm -f a.txt", "farm -rf", "confirm -r", "git push", "git push --force-with-lease",
+            "git push origin feature-f", "git reset --soft HEAD~1", "git clean -n", "git commit -f", "a | shasum", "ls | sort",
+            "pseudo code", "sudoku を作って", "sudo の使い方を教えて", "ログインの処理を直して", "drop the table styles",
+            "git push の後に ls を実行",
+        ]
+        for text in harmless {
+            expectEqual(RiskyCommand.find(in: text), nil, "\(text) needs no confirmation")
+        }
+        expectEqual(RiskyCommand.find(in: "ls\n次に sudo reboot; rm -rf x \nb"), "sudo reboot; rm -rf x", "the first command is shown")
+        let long = String(repeating: "git push origin main ", count: 5_000)
+        let start = Date()
+        expectEqual(RiskyCommand.find(in: long), nil, "a long memo has no match")
+        expect(Date().timeIntervalSince(start) < 1, "a long memo is checked quickly")
+
+        for label in [
+            "root@web1: ~", "✳ root@web1", "ssh web1", "ssh -p 2222 me@web1", "mosh web1", "me@prod-db1:~", "api.production.example.com",
+            "prod", "Production", "deploy@prod2",
+        ] {
+            expect(RiskyCommand.isSensitiveTab(label: label), "\(label) looks like a root, remote or production tab")
+        }
+        for label in [
+            "", "QuickMemo", "✳ ssh 設定の修正", "ssh keys cleanup", "fix ssh login", "Fix production bug", "product-page",
+            "me@mac: ~/prod-app", "~/work/prod", "chroot tools", "root cause analysis", "reproduce-bug", "ssh",
+        ] {
+            expect(!RiskyCommand.isSensitiveTab(label: label), "\(label) is an ordinary tab")
+        }
+    }
+
+    private mutating func testDeletedMemoHistory() {
+        var history = DeletedMemoHistory()
+        let pages = [MemoPage(text: "one"), MemoPage(text: " \n"), MemoPage(text: "three")]
+        let session = MemoSession(contextID: "a", label: "A", pages: pages, activePageIndex: 2, cloudFileName: "a.md")
+        history.record(session)
+        expectEqual(history.items.first?.session.pages.map(\.text), ["one", "three"], "blank pages are not kept")
+        expectEqual(history.items.first?.session.activePageIndex, 0, "the active page stays in range")
+        expectEqual(history.items.first?.session.cloudFileName, nil, "a restored memo does not reuse a removed iCloud file")
+        history.record(session, pageIDs: [pages[2].id])
+        expectEqual(history.items.first?.session.pages.map(\.text), ["three"], "only the removed page is kept")
+        history.record(session, pageIDs: [pages[1].id])
+        history.record(MemoSession(contextID: "b"))
+        expectEqual(history.items.count, 2, "blank memos are not kept")
+
+        for number in 1...12 {
+            history.record(MemoSession(contextID: "n", pages: [MemoPage(text: "\(number)")]))
+        }
+        expectEqual(history.items.count, DeletedMemoHistory.limit, "only the latest memos are kept")
+        expectEqual(history.items.first?.session.pages.first?.text, "12", "the newest memo comes first")
+        expectEqual(history.items.last?.session.pages.first?.text, "3", "the oldest memos are dropped")
+        if let newest = history.items.first {
+            history.remove(newest.id)
+        }
+        expectEqual(history.items.first?.session.pages.first?.text, "11", "a restored memo leaves the history")
+    }
+
+    private mutating func testRestoreDeletedMemo() {
+        func deleted(_ texts: [String], excluded: Bool = false) -> DeletedMemo {
+            var history = DeletedMemoHistory()
+            history.record(MemoSession(
+                contextID: "closed", label: "Closed", pages: texts.map { MemoPage(text: $0) }, colorTag: .red,
+                isExcludedFromSaving: excluded
+            ))
+            return history.items[0]
+        }
+
+        var store = MemoSessionStore()
+        store.ensureSession(contextID: "t", label: "Tab")
+        expectEqual(store.restoreDeletedMemo(deleted(["1", "2"]), to: "t"), .attached, "restores into an empty tab")
+        expectEqual(store.session(for: "t")?.pages.map(\.text), ["1", "2"], "every page comes back")
+        expectEqual(store.session(for: "t")?.colorTag, .red, "the color comes back to an empty tab")
+        expectEqual(store.session(for: "t")?.label, "Tab", "the tab keeps its own name")
+
+        store.clearSession(for: "t")
+        expectEqual(store.restoreDeletedMemo(deleted(["again"]), to: "t"), .attached, "restores a cleared page")
+        expectEqual(store.session(for: "t")?.pages.map(\.text), ["again", "2"], "a cleared page is filled in place")
+        expectEqual(store.restoreDeletedMemo(deleted(["3", "4"], excluded: true), to: "t"), .attached, "restores next to text")
+        expectEqual(store.session(for: "t")?.pages.map(\.text), ["again", "2", "3", "4"], "existing text is kept")
+        expectEqual(store.session(for: "t")?.activePageIndex, 2, "the restored page is shown")
+        expectEqual(store.session(for: "t")?.isExcludedFromSaving, true, "never-save is inherited")
+        expectEqual(store.restoreDeletedMemo(deleted(["5", "6"]), to: "t"), .tooManyPages, "the page limit is respected")
+        expectEqual(store.session(for: "t")?.pages.count, 4, "nothing changes when it does not fit")
+    }
+
     private mutating func testMemoSearch() {
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         let sessions = [
@@ -1478,6 +1598,8 @@ struct QuickMemoTestsRunner {
         )
         expectEqual(try parse("--restore"), .request(IPCRequest(command: .restore)), "--restore without an ID")
         expectEqual(try parse("--restore", "ab12"), .request(IPCRequest(command: .restore, text: "ab12")), "--restore with an ID")
+        expectEqual(try parse("--undelete"), .request(IPCRequest(command: .undelete)), "--undelete")
+        expect((try? parse("--undelete", "text")) == nil, "--undelete does not silently drop input")
         expectEqual(
             try parse("--no-save", "secret"),
             .request(IPCRequest(command: .open, text: "secret", excludeFromSaving: true)),

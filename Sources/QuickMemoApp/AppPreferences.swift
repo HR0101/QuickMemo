@@ -85,6 +85,7 @@ final class AppPreferences {
         static let headerItems = "QuickMemo.headerItems"
         static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
         static let theme = "QuickMemo.theme"
+        static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
     }
 
     private let defaults = UserDefaults.standard
@@ -124,6 +125,12 @@ final class AppPreferences {
     var isExcludedFromCapture: Bool {
         get { defaults.bool(forKey: Keys.excludeFromCapture) }
         set { defaults.set(newValue, forKey: Keys.excludeFromCapture) }
+    }
+
+    /// 元に戻しにくい操作をターミナルで実行する前に，確認を出す．
+    var confirmsRiskySend: Bool {
+        get { defaults.object(forKey: Keys.confirmsRiskySend) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.confirmsRiskySend) }
     }
 
     /// 終わったメモの追記先．Obsidian の Vault または任意のフォルダ．

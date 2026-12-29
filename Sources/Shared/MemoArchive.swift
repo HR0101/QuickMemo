@@ -43,7 +43,7 @@ public enum TabCloseAction: String, CaseIterable, Sendable {
         case .keep:
             return L10n.tr(ja: "メモを残す", en: "Keep the Memo")
         case .delete:
-            return L10n.tr(ja: "メモを削除（元に戻せません）", en: "Delete the Memo (Cannot Be Undone)")
+            return L10n.tr(ja: "メモを削除", en: "Delete the Memo")
         case .archive:
             return L10n.tr(ja: "ノートに追記してからクリア", en: "Append to Notes, Then Clear")
         }
