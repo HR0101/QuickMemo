@@ -26,29 +26,48 @@ public enum MarkdownMark: Sendable, CaseIterable {
         case .code: return "`"
         }
     }
+
+    fileprivate var style: MarkdownRun.Style {
+        switch self {
+        case .bold: return .bold
+        case .italic: return .italic
+        case .strikethrough: return .strikethrough
+        case .code: return .code
+        }
+    }
 }
 
 public enum MarkdownEditing {
     // MARK: - 装飾
 
-    /// 装飾の付いた文字の，記号を含む範囲と含まない範囲．
+    /// 位置を調べるための目印．通常の文章には現れない文字を使う．
+    private static let placeholder = "\u{F8FF}\u{E000}\u{F8FF}"
+
+    /// 装飾を付け外しする範囲．
     private struct Span {
+        /// 記号を含む範囲．
         var outer: NSRange
+        /// 記号を含まない範囲．装飾が付いていなければ outer と同じ．
         var inner: NSRange
+        var isMarked: Bool
     }
 
     /// 選択範囲に装飾を付ける．すでに付いていれば外す．何も選んでいなければ，記号の間にカーソルを置く．
-    /// - Returns: 空白だけを選んでいて，付けるところがなければ nil．
+    /// - Returns: 空白だけを選んでいるときと，付け外しすると記号の組が崩れるときは nil．
     public static func toggle(_ mark: MarkdownMark, in text: String, selection: NSRange) -> TextEdit? {
         let source = text as NSString
         guard selection.length > 0 else { return toggleEmpty(mark, in: source, at: selection.location) }
 
         // 装飾は行をまたげないため，行ごとに付ける．
         let segments = contentRanges(in: source, selection: selection)
-        let marked = segments.map { markedSpan(mark, in: source, around: $0) }
+        let spans = segments.map { span(of: mark, in: source, at: $0) }
+        if let part = segments.first, segments.count == 1, spans[0].outer == part, !spans[0].isMarked,
+           isPart(part, of: mark, in: source)
+        {
+            return removingMark(mark, fromPart: part, in: source)
+        }
         // 一部の行だけに付いているときは，全体に付ける．
-        let isRemoving = marked.allSatisfy { $0 != nil }
-        let spans = zip(segments, marked).map { $1 ?? Span(outer: $0, inner: $0) }
+        let isRemoving = spans.allSatisfy(\.isMarked)
         guard let start = spans.first?.outer.location, let end = spans.last.map({ NSMaxRange($0.outer) }) else {
             return nil
         }
@@ -60,7 +79,8 @@ public enum MarkdownEditing {
         // 複数行のときは，もう一度押すとすべての行から外せるよう，記号も含めて選ぶ．
         let selectsMarks = spans.count > 1
         for (index, span) in spans.enumerated() {
-            let content = source.substring(with: span.inner)
+            let text = source.substring(with: span.inner)
+            let content = isRemoving ? text : removingInnerMarks(mark, from: text)
             let (open, close) = isRemoving ? ("", "") : symbols(of: mark, around: content)
             result += source.substring(with: NSRange(location: next, length: span.outer.location - next))
             if index == 0 { selectionStart = result.utf16.count + (selectsMarks ? 0 : open.utf16.count) }
@@ -131,26 +151,115 @@ public enum MarkdownEditing {
         return prefixRegex.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count))?.range.length ?? 0
     }
 
-    /// すでに装飾が付いていれば，その範囲．記号ごと選んでいても，中だけを選んでいてもよい．
-    private static func markedSpan(_ mark: MarkdownMark, in source: NSString, around range: NSRange) -> Span? {
-        guard mark != .code else { return codeSpan(in: source, around: range) }
-        let symbol = mark.symbol
-        let length = symbol.utf16.count
-
-        let leading = runLength(of: symbol, in: source, startingAt: range.location)
-        let trailing = runLength(of: symbol, in: source, endingAt: NSMaxRange(range))
-        if hasMark(mark, runLength: min(leading, trailing)), range.length > length * 2 {
-            let inner = NSRange(location: range.location + length, length: range.length - length * 2)
-            return Span(outer: range, inner: inner)
+    /// 選択範囲を，付いている装飾に合わせて広げる．記号ごと選んでいても，中だけを選んでいてもよい．
+    private static func span(of mark: MarkdownMark, in source: NSString, at range: NSRange) -> Span {
+        if let inner = innerRange(of: mark, in: source, outer: range),
+           isWhollyMarked(mark, source.substring(with: range))
+        {
+            return Span(outer: range, inner: inner, isMarked: true)
         }
-        let before = runLength(of: symbol, in: source, endingAt: range.location)
-        let after = runLength(of: symbol, in: source, startingAt: NSMaxRange(range))
-        if hasMark(mark, runLength: min(before, after)) {
-            let outer = NSRange(location: range.location - length, length: range.length + length * 2)
-            return Span(outer: outer, inner: range)
+        guard let outer = outerRange(of: mark, in: source, inner: range) else {
+            return Span(outer: range, inner: range, isMarked: false)
         }
-        return nil
+        // 「**a** と **b**」の a から b までのように，前後が別々の装飾のときは，全体に付け直す．
+        let isMarked = isWhollyMarked(mark, source.substring(with: outer))
+        return Span(outer: outer, inner: isMarked ? range : outer, isMarked: isMarked)
     }
+
+    /// 「**とても重要な点**」の「重要」のように，装飾の一部だけを選んでいるか．
+    private static func isPart(_ range: NSRange, of mark: MarkdownMark, in source: NSString) -> Bool {
+        let text = source.substring(with: range)
+        return visibleText(text) == text && run(at: range, in: source)?.style.contains(mark.style) == true
+    }
+
+    /// 装飾の一部から，選んでいるところだけ装飾を外す．
+    private static func removingMark(_ mark: MarkdownMark, fromPart range: NSRange, in source: NSString) -> TextEdit? {
+        let symbol = mark.symbol
+        let text = source.substring(with: range)
+        let lineRange = source.lineRange(for: range)
+        let line = source.substring(with: lineRange)
+        // 長い記号で囲まれたコードは，途中で区切れない．
+        guard mark != .code || !line.contains("``") else { return nil }
+
+        // 記号のすぐ内側を選んでいれば，その記号を取る．そうでなければ，手前の文字の装飾を閉じる．
+        var start = range.location
+        var prefix = ""
+        if hasMark(mark, runLength: runLength(of: symbol, in: source, endingAt: start)) {
+            start -= symbol.utf16.count
+        } else {
+            // 記号の内側に空白があると，装飾にならない．
+            while start > lineRange.location, isSpace(source.character(at: start - 1)) { start -= 1 }
+            prefix = symbol + source.substring(with: NSRange(location: start, length: range.location - start))
+        }
+        var end = NSMaxRange(range)
+        var suffix = ""
+        if hasMark(mark, runLength: runLength(of: symbol, in: source, startingAt: end)) {
+            end += symbol.utf16.count
+        } else {
+            while end < NSMaxRange(lineRange), isSpace(source.character(at: end)) { end += 1 }
+            suffix = source.substring(with: NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range))) + symbol
+        }
+
+        let edit = TextEdit(
+            range: NSRange(location: start, length: end - start),
+            replacement: prefix + text + suffix,
+            selection: NSRange(location: start + prefix.utf16.count, length: range.length)
+        )
+        let localRange = NSRange(location: start - lineRange.location, length: end - start)
+        let result = (line as NSString).replacingCharacters(in: localRange, with: edit.replacement)
+        return visibleText(result) == visibleText(line) ? edit : nil
+    }
+
+    /// 前後の記号が 1 つの組になっていて，すべての文字に装飾が付いているか．
+    private static func isWhollyMarked(_ mark: MarkdownMark, _ text: String) -> Bool {
+        let runs = MarkdownParser.runs(in: text)
+        return !runs.isEmpty && runs.allSatisfy { $0.style.contains(mark.style) }
+    }
+
+    /// 範囲の両端にある記号の内側．
+    private static func innerRange(of mark: MarkdownMark, in source: NSString, outer: NSRange) -> NSRange? {
+        let leading = runLength(of: mark.symbol, in: source, startingAt: outer.location)
+        let trailing = runLength(of: mark.symbol, in: source, endingAt: NSMaxRange(outer))
+        guard let length = markLength(mark, before: leading, after: trailing), outer.length > length * 2 else { return nil }
+        let inner = NSRange(location: outer.location + length, length: outer.length - length * 2)
+        return mark == .code ? trimmingCodePadding(inner, in: source) : inner
+    }
+
+    /// 範囲のすぐ外側にある記号を含む範囲．
+    private static func outerRange(of mark: MarkdownMark, in source: NSString, inner: NSRange) -> NSRange? {
+        let before = runLength(of: mark.symbol, in: source, endingAt: inner.location)
+        let after = runLength(of: mark.symbol, in: source, startingAt: NSMaxRange(inner))
+        guard let length = markLength(mark, before: before, after: after) else { return nil }
+        return NSRange(location: inner.location - length, length: inner.length + length * 2)
+    }
+
+    /// 前後に並んでいる記号のうち，この装飾の分の長さ．付いていなければ nil．
+    private static func markLength(_ mark: MarkdownMark, before: Int, after: Int) -> Int? {
+        // コードは，中の `` ` `` より長い記号で囲まれていることがある．
+        if mark == .code { return before > 0 && before == after ? before : nil }
+        return hasMark(mark, runLength: min(before, after)) ? mark.symbol.utf16.count : nil
+    }
+
+    /// 全体に付ける前に，一部の文字に付いている同じ装飾を外す．重ねると，記号の組が崩れる．
+    private static func removingInnerMarks(_ mark: MarkdownMark, from text: String) -> String {
+        guard let regex = innerMarkRegexes[mark] else { return text }
+        let range = NSRange(location: 0, length: text.utf16.count)
+        let result = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1$2$1")
+        // コードの中の「*」など，記号ではない文字まで消えるときは，何もしない．
+        return visibleText(result) == visibleText(text) ? result : text
+    }
+
+    private static func visibleText(_ text: String) -> String {
+        MarkdownParser.runs(in: text).map(\.text).joined()
+    }
+
+    /// 1 つ目のグループは，重なっているほかの装飾の記号．2 つ目は中の文字．
+    private static let innerMarkRegexes: [MarkdownMark: NSRegularExpression] = [
+        .bold: #"(?<![\\*])(\*?)\*\*(?![\s*])(.+?)(?<![\s*\\])\*\*\1(?!\*)"#,
+        .italic: #"(?<![\\*])((?:\*\*)?)\*(?![\s*])(.+?)(?<![\s*\\])\*\1(?!\*)"#,
+        .strikethrough: #"(?<![\\~])()~~(?![\s~])(.+?)(?<![\s~\\])~~(?!~)"#,
+        .code: #"(?<![\\`])()`(?!`)([^`]+)`(?!`)"#,
+    ].compactMapValues { try? NSRegularExpression(pattern: $0) }
 
     /// `***` は太字と斜体の両方なので，記号の数で見分ける．
     private static func hasMark(_ mark: MarkdownMark, runLength: Int) -> Bool {
@@ -160,24 +269,6 @@ public enum MarkdownEditing {
         case .strikethrough: return runLength == 2
         case .code: return runLength == 1
         }
-    }
-
-    /// コードは，中の `` ` `` より長い記号で囲まれていることがある．
-    private static func codeSpan(in source: NSString, around range: NSRange) -> Span? {
-        let tick = MarkdownMark.code.symbol
-        let leading = runLength(of: tick, in: source, startingAt: range.location)
-        let trailing = runLength(of: tick, in: source, endingAt: NSMaxRange(range))
-        if leading > 0, leading == trailing, range.length > leading * 2 {
-            let inner = NSRange(location: range.location + leading, length: range.length - leading * 2)
-            return Span(outer: range, inner: trimmingCodePadding(inner, in: source))
-        }
-        let before = runLength(of: tick, in: source, endingAt: range.location)
-        let after = runLength(of: tick, in: source, startingAt: NSMaxRange(range))
-        if before > 0, before == after {
-            let outer = NSRange(location: range.location - before, length: range.length + before * 2)
-            return Span(outer: outer, inner: range)
-        }
-        return nil
     }
 
     /// `` ` `` を含むコードのために入れた，内側の空白を取り除く．
@@ -281,9 +372,6 @@ public enum MarkdownEditing {
 
     // MARK: - URL の貼り付け
 
-    /// 位置を調べるための目印．通常の文章には現れない文字を使う．
-    private static let placeholder = "\u{F8FF}\u{E000}\u{F8FF}"
-
     /// 選択している文字に URL を貼り付けたときの，`[文字](URL)` への置き換え．リンクにしないときは nil．
     public static func link(pasting pasted: String, in text: String, selection: NSRange) -> TextEdit? {
         let source = text as NSString
@@ -317,10 +405,19 @@ public enum MarkdownEditing {
     /// コードの中と，すでにリンクになっている文字は，リンクにしない．
     private static func canContainLink(in source: NSString, at selection: NSRange) -> Bool {
         let marked = source.replacingCharacters(in: selection, with: placeholder)
-        guard !isInCodeBlock(MarkdownParser.blocks(in: marked)) else { return false }
-        let line = (marked as NSString).lineRange(for: NSRange(location: selection.location, length: 0))
-        let runs = MarkdownParser.runs(in: (marked as NSString).substring(with: line))
-        return runs.contains { $0.text.contains(placeholder) && $0.url == nil && !$0.style.contains(.code) }
+        guard !isInCodeBlock(MarkdownParser.blocks(in: marked)), let run = run(at: selection, in: source) else {
+            return false
+        }
+        return run.url == nil && !run.style.contains(.code)
+    }
+
+    /// 1 行の中の範囲に付いている，装飾とリンク．
+    private static func run(at range: NSRange, in source: NSString) -> MarkdownRun? {
+        let lineRange = source.lineRange(for: range)
+        let localRange = NSRange(location: range.location - lineRange.location, length: range.length)
+        let line = source.substring(with: lineRange) as NSString
+        let marked = line.replacingCharacters(in: localRange, with: placeholder)
+        return MarkdownParser.runs(in: marked).first { $0.text.contains(placeholder) }
     }
 
     private static func isInCodeBlock(_ blocks: [MarkdownBlock]) -> Bool {
