@@ -221,6 +221,7 @@ struct TerminalSendRequest {
 final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     private static let headerHeight: CGFloat = 36
     private static let headerButtonSize: CGFloat = 22
+    private static let pagePillSize = NSSize(width: 18, height: 18)
     /// 右上の知らせに入れる，タブの名前の長さ．
     private static let toastLabelLimit = 12
     private static let headerButtonSpacing: CGFloat = 4
@@ -280,6 +281,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     ) -> Void)?
     /// 元に戻しにくい操作を実行する前の確認．
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
+    var askTabName: (TabNamePrompt) -> String? = { $0.ask() }
     var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
 
     /// 設定画面を開く．表示するタブを指定しなければ，前回のタブを開く．
@@ -671,6 +673,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             )
             pageItem.submenu = pageMenu
         }
+        let renameItem = menu.addItem(
+            withTitle: L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), action: #selector(renameTab), keyEquivalent: ""
+        )
+        renameItem.target = self
         if ChecklistTidy.hasCompleted(in: textView.string) {
             let completedItem = menu.addItem(
                 withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
@@ -702,6 +708,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func makePageMenu() -> NSMenu {
         let menu = NSMenu()
         guard let session = loadedContextID.flatMap({ store.session(for: $0) }) else { return menu }
+        for (title, action, isAvailable) in [
+            (L10n.tr(ja: "左へ移動", en: "Move Left"), #selector(movePageLeft), session.activePageIndex > 0),
+            (
+                L10n.tr(ja: "右へ移動", en: "Move Right"), #selector(movePageRight),
+                session.activePageIndex < session.pages.count - 1
+            ),
+        ] where isAvailable {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
         if session.activePageIndex > 0 {
             let mergeItem = menu.addItem(
                 withTitle: L10n.tr(ja: "前のページの末尾に結合", en: "Append to the Previous Page"),
@@ -888,6 +903,33 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         session.allowsSecrets = !excluded && (allowsFutureSecrets || session.detectedSecret != nil)
         store.updateSession(session)
         updateSecretWarning()
+        onStateChanged?()
+    }
+
+    @objc func renameTab() {
+        guard let session = loadedContextID.flatMap({ store.session(for: $0) }),
+              let name = askTabName(TabNamePrompt(currentName: session.customName ?? "", automaticName: session.label))
+        else { return }
+        renameSession(name, for: session.contextID)
+    }
+
+    /// メモに使うタブの名前を付ける．空なら，ターミナルが付けた名前に戻す．
+    func renameSession(_ rawName: String, for contextID: String) {
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: contextID)
+        let name = MemoSession.normalizedName(rawName)
+        guard session.customName != name else { return }
+        session.customName = name
+        session.updatedAt = Date()
+        if AppPreferences.shared.copiesToCloud {
+            // 次に書き出すときに，新しい名前のファイルに置き換える．
+            session.cloudFileName = nil
+            session.cloudDigest = nil
+        }
+        store.updateSession(session)
+        if loadedContextID == contextID {
+            updateHeader(for: session)
+        }
         onStateChanged?()
     }
 
@@ -1765,7 +1807,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let target = targetID.flatMap { store.session(for: $0) }
         var submit = submit
         if submit, AppPreferences.shared.confirmsRiskySend,
-           let warning = SendWarning(text: payload.text, tabLabel: target?.label)
+           let warning = SendWarning(text: payload.text, tabLabels: [target?.label, target?.customName].compactMap { $0 })
         {
             switch confirmRiskySend(warning) {
             case .submit: break
@@ -2017,6 +2059,22 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         ))
     }
 
+    @objc private func movePageLeft() {
+        moveCurrentPage(by: -1)
+    }
+
+    @objc private func movePageRight() {
+        moveCurrentPage(by: 1)
+    }
+
+    private func moveCurrentPage(by offset: Int) {
+        guard canMovePages, let loadedContextID else { return }
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: loadedContextID)
+        guard session.moveCurrentPage(by: offset) else { return }
+        showChangedPages(of: session)
+    }
+
     @objc func mergePageIntoPrevious() {
         guard canMovePages, let loadedContextID else { return }
         saveCurrentSessionUIState()
@@ -2054,8 +2112,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         clearUndoOfChangedPages(since: previous)
         showChangedPages(of: session)
 
-        let name = previous.label.count > Self.toastLabelLimit
-            ? previous.label.prefix(Self.toastLabelLimit) + "…" : previous.label
+        let name = previous.displayName.count > Self.toastLabelLimit
+            ? previous.displayName.prefix(Self.toastLabelLimit) + "…" : previous.displayName
         showStatusToast(
             result == .merged
                 ? L10n.tr(ja: "\(name) の最後のページに追記", en: "Appended to \(name)")
@@ -2480,12 +2538,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func updateHeader(for session: MemoSession) {
-        if session.label.isEmpty || session.label == "Quick Memo" {
+        if let customName = session.customName {
+            titleLabel.stringValue = customName
+        } else if session.label.isEmpty || session.label == "Quick Memo" {
             titleLabel.stringValue = "Quick Memo"
         } else {
             titleLabel.stringValue = "Memo · \(session.label)"
         }
-        titleLabel.toolTip = L10n.tr(ja: "タブ識別: \(session.contextID)", en: "Tab ID: \(session.contextID)")
+        let tabID = L10n.tr(ja: "タブ識別: \(session.contextID)", en: "Tab ID: \(session.contextID)")
+        titleLabel.toolTip = session.customName == nil ? tabID : "\(session.label)\n\(tabID)"
         updateSelectionStatus(text: session.currentPage.text)
         updateSecretWarning()
     }
@@ -2527,11 +2588,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                     btn.layer?.backgroundColor = layerColor(style.pillBackground)
                     btn.contentTintColor = style.secondaryInk
                 }
-                btn.toolTip = L10n.tr(ja: "ページ \(idx + 1) (⌘⇧[ / ⌘⇧])", en: "Page \(idx + 1) (⌘⇧[ / ⌘⇧])")
+                // 入力するたびに題名が変わるため，表示するときに調べる．
+                btn.addToolTip(NSRect(origin: .zero, size: Self.pagePillSize), owner: self, userData: nil)
+                btn.setAccessibilityLabel(L10n.tr(ja: "ページ \(idx + 1)", en: "Page \(idx + 1)"))
                 btn.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([
-                    btn.widthAnchor.constraint(equalToConstant: 18),
-                    btn.heightAnchor.constraint(equalToConstant: 18),
+                    btn.widthAnchor.constraint(equalToConstant: Self.pagePillSize.width),
+                    btn.heightAnchor.constraint(equalToConstant: Self.pagePillSize.height),
                 ])
                 pagesStack.addArrangedSubview(btn)
             }
@@ -2541,6 +2604,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             pagesStack.addArrangedSubview(addPageButton)
         }
         updateHeaderFit()
+    }
+
+    /// ページの番号にマウスを乗せたときに表示する，題名と行数．
+    func pageToolTip(at index: Int) -> String {
+        let shortcut = L10n.tr(ja: "ページ \(index + 1) (⌘⇧[ / ⌘⇧])", en: "Page \(index + 1) (⌘⇧[ / ⌘⇧])")
+        guard let session = loadedContextID.flatMap({ store.session(for: $0) }), session.pages.indices.contains(index)
+        else { return shortcut }
+        let page = session.pages[index]
+        guard let title = page.title else {
+            return L10n.tr(ja: "空のページ", en: "Empty page") + "\n" + shortcut
+        }
+        let details = "\(L10n.lineCount(page.lineCount)) · \(shortcut)"
+        // ツールチップは別のウインドウに出るため，画面共有や録画に映る．
+        return AppPreferences.shared.isExcludedFromCapture ? details : "\(title)\n\(details)"
     }
 
     private func updatePinAppearance(isPinned: Bool) {
@@ -2614,7 +2691,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let ts = formatter.string(from: Date())
-        let base = EditorTextHelpers.sanitizeExportFilename(session.label)
+        let base = EditorTextHelpers.sanitizeExportFilename(session.displayName)
         return "\(base)-\(ts).md"
     }
 
@@ -2793,5 +2870,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 self?.markSentInstructions()
             }
         }
+    }
+}
+
+extension MemoWindowController: NSViewToolTipOwner {
+    func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        pageToolTip(at: view.tag)
     }
 }

@@ -62,6 +62,17 @@ extension MemoSession {
         return page
     }
 
+    /// 表示中のページを左右のページと入れ替える．端のページは動かさない．
+    @discardableResult
+    public mutating func moveCurrentPage(by offset: Int) -> Bool {
+        let destination = activePageIndex + offset
+        guard offset != 0, pages.indices.contains(destination) else { return false }
+        pages.insert(pages.remove(at: activePageIndex), at: destination)
+        activePageIndex = destination
+        updatedAt = Date()
+        return true
+    }
+
     /// 表示中のページを前のページの末尾に加え，前のページを表示する．
     /// - Returns: 取り除いたページ．前のページがなければ nil．
     public mutating func mergeCurrentPageIntoPrevious() -> MemoPage? {
@@ -99,6 +110,7 @@ extension MemoSessionStore {
             target.activePageIndex = source.activePageIndex
             target.colorTag = source.colorTag
             target.isViewMode = source.isViewMode
+            target.customName = target.customName ?? source.customName
             if source.cloudFileName != nil {
                 target.cloudFileName = source.cloudFileName
                 target.cloudDigest = source.cloudDigest

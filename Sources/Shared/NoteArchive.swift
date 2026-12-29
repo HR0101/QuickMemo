@@ -147,7 +147,7 @@ public struct NoteArchive: Sendable {
     }
 
     static func entry(for session: MemoSession, time: String) -> String {
-        let label = session.label.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let label = session.displayName.split(whereSeparator: \.isNewline).joined(separator: " ")
         let pages = session.pages.enumerated().filter { !$0.element.text.allSatisfy(\.isWhitespace) }
         let body = pages.map { index, page in
             let text = page.text.trimmingCharacters(in: .newlines)

@@ -66,7 +66,7 @@ public struct CloudMemoTracker: Sendable {
             // タブ名は作業中に何度も変わるため，最初に付けた名前を使い続ける．
             var name = session.cloudFileName ?? ""
             if !Self.isValidName(name) || used.contains(name) {
-                name = Self.makeName(label: session.label, now: now)
+                name = Self.makeName(label: session.displayName, now: now)
                 changes.names[session.contextID] = name
             }
             used.insert(name)

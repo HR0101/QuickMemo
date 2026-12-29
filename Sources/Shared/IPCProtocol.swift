@@ -154,6 +154,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var updatedSince: Date?
     public var excludeFromSaving: Bool?
     public var overflow: PageOverflow?
+    /// タブに付ける名前．空なら，ターミナルが付けた名前に戻す．
+    public var name: String?
     public var context: TerminalContextHint?
 
     public init(
@@ -170,6 +172,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         updatedSince: Date? = nil,
         excludeFromSaving: Bool? = nil,
         overflow: PageOverflow? = nil,
+        name: String? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -185,6 +188,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.updatedSince = updatedSince
         self.excludeFromSaving = excludeFromSaving
         self.overflow = overflow
+        self.name = name
         self.context = context
     }
 }
@@ -302,6 +306,7 @@ public struct MemoPage: Sendable, Equatable {
 
 public struct MemoSession: Sendable, Equatable {
     public static let maxPages = 5
+    private static let maxNameLength = 60
 
     public let contextID: String
     public var label: String
@@ -325,6 +330,8 @@ public struct MemoSession: Sendable, Equatable {
     public var cloudFileName: String?
     /// 最後に iCloud Drive へ書き出せた内容のダイジェスト．
     public var cloudDigest: String?
+    /// 利用者がタブに付けた名前．ターミナルが付けた名前は label に残す．
+    public var customName: String?
 
     public init(
         contextID: String,
@@ -343,7 +350,8 @@ public struct MemoSession: Sendable, Equatable {
         allowsSecrets: Bool = false,
         isViewMode: Bool = false,
         cloudFileName: String? = nil,
-        cloudDigest: String? = nil
+        cloudDigest: String? = nil,
+        customName: String? = nil
     ) {
         self.contextID = contextID
         self.label = label
@@ -362,6 +370,20 @@ public struct MemoSession: Sendable, Equatable {
         self.isViewMode = isViewMode
         self.cloudFileName = cloudFileName
         self.cloudDigest = cloudDigest
+        self.customName = customName
+    }
+
+    /// 画面や書き出しに使う，タブの名前．
+    public var displayName: String {
+        customName ?? label
+    }
+
+    /// 名前として使える 1 行の文字列にする．空なら nil．
+    public static func normalizedName(_ raw: String) -> String? {
+        let name = raw.components(separatedBy: .newlines.union(.controlCharacters)).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+            .prefix(maxNameLength)
+        return name.isEmpty ? nil : String(name)
     }
 
     public var hasText: Bool {
@@ -438,12 +460,12 @@ public struct MemoSession: Sendable, Equatable {
     }
 
     public func markdownDocument() -> String {
-        if pages.count == 1 {
-            return pages[0].text
-        }
-        return pages.enumerated().map { idx, page in
+        let body = pages.count == 1 ? pages[0].text : pages.enumerated().map { idx, page in
             "## Page \(idx + 1)\n\n\(page.text)"
         }.joined(separator: "\n\n")
+        // ターミナルが付けた名前は作業中に何度も変わるため，見出しには利用者が付けた名前だけを使う．
+        guard let customName, hasText else { return body }
+        return "# \(customName)\n\n\(body)"
     }
 }
 
@@ -524,7 +546,8 @@ public struct MemoSessionStore: Sendable {
             allowsSecrets: source.allowsSecrets,
             isViewMode: source.isViewMode,
             cloudFileName: source.cloudFileName,
-            cloudDigest: source.cloudDigest
+            cloudDigest: source.cloudDigest,
+            customName: source.customName
         )
         return detachedID
     }
@@ -627,7 +650,7 @@ public struct MemoSessionStore: Sendable {
             .map {
                 SessionSummary(
                     contextID: $0.contextID,
-                    label: $0.label,
+                    label: $0.displayName,
                     charCount: $0.totalCharCount,
                     isOpen: $0.isOpen,
                     isActive: $0.contextID == activeContextID,
@@ -821,6 +844,7 @@ public enum CLIParser {
         var pinOverride: Bool? = nil
         var pageIndex: Int? = nil
         var colorTag: MemoColorTag? = nil
+        var name: String? = nil
         var focus = true
         var textParts: [String] = []
         var stopFlags = false
@@ -837,6 +861,11 @@ public enum CLIParser {
             if arg.hasPrefix("--page=") {
                 let raw = String(arg.dropFirst("--page=".count))
                 pageIndex = try parsePageNumber(raw)
+                index += 1
+                continue
+            }
+            if arg.hasPrefix("--name=") {
+                name = String(arg.dropFirst("--name=".count))
                 index += 1
                 continue
             }
@@ -940,6 +969,12 @@ public enum CLIParser {
                     throw CLIParseError("--color requires one of: none, blue, green, amber, red, purple")
                 }
                 colorTag = try parseColorTag(arguments[index])
+            case "--name":
+                index += 1
+                guard index < arguments.count, !arguments[index].hasPrefix("-") else {
+                    throw CLIParseError("--name requires a name. Use --name \"\" to go back to the terminal's name.")
+                }
+                name = arguments[index]
             case "--export":
                 shouldExport = true
                 if index + 1 < arguments.count && !arguments[index + 1].hasPrefix("-") {
@@ -1051,6 +1086,7 @@ public enum CLIParser {
                         pageIndex: pageIndex,
                         color: colorTag,
                         excludeFromSaving: excludeFromSaving,
+                        name: name,
                         context: context
                     )
                 )
@@ -1079,12 +1115,15 @@ public enum CLIParser {
                     pageIndex: pageIndex,
                     color: colorTag,
                     excludeFromSaving: excludeFromSaving,
+                    name: name,
                     context: context
                 )
             )
         }
 
-        if let pin = pinOverride, combinedText == nil, colorTag == nil, pageIndex == nil, excludeFromSaving == nil {
+        if let pin = pinOverride, combinedText == nil, colorTag == nil, pageIndex == nil, excludeFromSaving == nil,
+           name == nil
+        {
             return .request(
                 IPCRequest(command: .setPin, focus: focus, pin: pin, context: context)
             )
@@ -1100,6 +1139,7 @@ public enum CLIParser {
                 pageIndex: pageIndex,
                 color: colorTag,
                 excludeFromSaving: excludeFromSaving,
+                name: name,
                 context: context
             )
         )
@@ -1131,6 +1171,7 @@ public enum CLIParser {
           -r, --replace          Replace current page instead of appending text
               --page <1..5>      Target sub-page (1..5) in the current terminal tab
               --color <name>     Set tab color tag (none, blue, green, amber, red, purple)
+              --name <text>      Name this tab in QuickMemo (use "" to go back to the terminal's name)
               --export [path]    Export current tab's memo to a Markdown file
               --done             Append current tab's memo to your note folder, then clear it
           -c, --clear            Clear current tab's memo (combine with -a/--all or -o)

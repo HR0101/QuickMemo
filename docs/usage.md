@@ -38,6 +38,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `-r, --replace` | Replace current page instead of appending text |
 | `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab |
 | `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
+| `--name <text>` | [Name the tab](#naming-a-tab) (`""` goes back to the terminal's name) |
 | `--export [path]` | Export current tab's memo to a Markdown file |
 | `--done` | Append the whole memo to the [note folder](saving.md#keeping-finished-memos-in-your-notes), then clear it |
 | `-c, --clear` | Clear current tab's memo (combine with `-a/--all` or `-o/--open`) |
@@ -149,12 +150,20 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
 These are in the memo's **⋯** menu. They wait while you are composing text with an input method or while a checklist instruction is being sent.
 
 - **Move Selection to New Page** cuts the selected text into a new page. It works in edit mode, and is also in the right-click menu. `⌘Z` on the original page brings the text back there.
+- **Move Left** and **Move Right** change the order of the pages.
 - **Append to the Previous Page** adds the current page to the end of the previous one, after a blank line. If you undo it with `⌘Z`, press `⇧⌘T` to bring the page back.
 - **Move to Another Tab's Memo** moves the page with its undo history and keeps this tab's memo open. If the other memo already has 5 pages, the text is added to its last page. Moving a page out of a `--no-save` memo stops the other memo from being saved, too.
 
+## Naming a tab
+
+Choose **Rename This Tab…** in the memo's **⋯** menu, or run `!m --name review`. The name stays even when the terminal changes its own tab title.
+
+- **Where it is used**: the top left of the memo, the memo list, `!m --find`, the file name and heading of exports, headings in your notes, and the file name and heading of copies in iCloud Drive. The tab in your terminal is not renamed.
+- **How long it lasts**: it stays after you clear the memo. If [saving](saving.md#saving-on-your-mac) is on, it also survives a restart of QuickMemo. Otherwise it lasts until QuickMemo quits.
+
 ## Pages, colors, and display
 
-- **Pages**: up to 5 per tab, each with its own undo history.
+- **Pages**: up to 5 per tab, each with its own undo history. Point at a page number to see its first line and number of lines. If memos are excluded from screen sharing, only the number of lines is shown.
 - **Themes**: choose Standard, Sticky Note, Whiteboard, Blackboard, Dot Grid, Index Card, Blueprint, or Terminal on the Display tab of Settings. The theme applies to every memo.
   - In Dark Mode, Sticky Note, Dot Grid, and Index Card use dark paper, and Whiteboard becomes Blackboard. Blackboard, Blueprint, and Terminal are always dark.
   - Code uses a monospaced font in every theme.

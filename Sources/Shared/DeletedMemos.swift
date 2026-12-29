@@ -55,6 +55,7 @@ extension MemoSessionStore {
             target.activePageIndex = 0
             target.colorTag = memo.session.colorTag
             target.isViewMode = memo.session.isViewMode
+            target.customName = target.customName ?? memo.session.customName
         } else if pages.count == 1, target.currentPage.text.allSatisfy(\.isWhitespace) {
             target.currentPage = pages[0]
         } else {
