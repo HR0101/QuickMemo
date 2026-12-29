@@ -2062,24 +2062,30 @@ struct QuickMemoTestsRunner {
             edit(&now)
             return now.changes(since: sent)
         }
-        let prefix = "送信時: feat/auth @ a1b2c3d → 現在: "
+        func line(_ sent: String, _ now: String) -> String {
+            L10n.tr(ja: "送信時: \(sent) → 現在: \(now)", en: "At send: \(sent) → Now: \(now)")
+        }
+        func files(_ count: String) -> String {
+            L10n.tr(ja: "変更 \(count) 件", en: "\(count) file\(count.dropFirst() == "1" ? "" : "s")")
+        }
+        let head = "feat/auth @ a1b2c3d"
         expectEqual(changes { _ in }, nil, "nothing is shown without a change")
         expectEqual(changes { $0.commit = "a1b2c3d4" }, nil, "a longer short ID is the same commit")
-        expectEqual(changes { $0.changedFileCount = 6 }, prefix + "変更 +4 件", "more changed files")
-        expectEqual(changes { $0.changedFileCount = 0 }, prefix + "変更 -2 件", "fewer changed files")
+        expectEqual(changes { $0.changedFileCount = 6 }, line(head, files("+4")), "more changed files")
+        expectEqual(changes { $0.changedFileCount = 0 }, line(head, files("-2")), "fewer changed files")
         expectEqual(changes { $0.changedFileCount = nil }, nil, "an unknown count is not a change")
-        expectEqual(changes { $0.commit = "d4e5f6a"; $0.changedFileCount = 0 }, prefix + "d4e5f6a, 変更 -2 件", "committed")
-        expectEqual(changes { $0.branch = "main" }, prefix + "main @ a1b2c3d", "another branch at the same commit")
-        expectEqual(changes { $0.branch = nil; $0.commit = "d4e5f6a" }, prefix + "d4e5f6a", "a detached commit")
+        expectEqual(changes { $0.commit = "d4e5f6a"; $0.changedFileCount = 0 }, line(head, "d4e5f6a, " + files("-2")), "committed")
+        expectEqual(changes { $0.branch = "main" }, line(head, "main @ a1b2c3d"), "another branch at the same commit")
+        expectEqual(changes { $0.branch = nil; $0.commit = "d4e5f6a" }, line(head, "d4e5f6a"), "a detached commit")
         expectEqual(
             changes { $0 = GitState(root: "/src/web", branch: "main", commit: "0000000", changedFileCount: 9) },
-            prefix + "web: main @ 0000000", "another repository, without comparing the counts"
+            line(head, "web: main @ 0000000"), "another repository, without comparing the counts"
         )
         let unborn = GitState(root: "/src/new", branch: "main", changedFileCount: 1)
         var committed = unborn
         committed.commit = "1111111"
         committed.changedFileCount = 0
-        expectEqual(committed.changes(since: unborn), "送信時: main → 現在: 1111111, 変更 -1 件", "the first commit")
+        expectEqual(committed.changes(since: unborn), line("main", "1111111, " + files("-1")), "the first commit")
     }
 
     private mutating func testProtectedFolders() {
