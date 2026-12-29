@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] - 2026-12-29
 
 ### Added
 - **Themes** under Settings > Display: Sticky Note, Whiteboard, Blackboard, Dot Grid, Index Card, Blueprint, and Terminal, each with its own paper and lettering. The default look is unchanged. Whiteboard becomes Blackboard in Dark Mode, and color tags change the paper color in Sticky Note.
