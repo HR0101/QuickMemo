@@ -7,7 +7,8 @@ public indirect enum MarkdownBlock: Sendable, Equatable {
     case paragraph(lines: [String])
     case listItem(depth: Int, marker: MarkdownListMarker, lines: [String])
     case quote([MarkdownBlock])
-    case code(lines: [String])
+    /// language は，開始行の記号の後ろに書いた言語名．
+    case code(language: String?, lines: [String])
     case table(MarkdownTable)
     case rule
 }
@@ -144,7 +145,7 @@ public enum MarkdownParser {
             if let fence = codeFence(at: index, in: lines) {
                 endParagraph()
                 listIndents = []
-                result.append(.code(lines: fence.lines))
+                result.append(.code(language: fence.language, lines: fence.lines))
                 index = fence.nextIndex
                 continue
             }
@@ -227,8 +228,12 @@ public enum MarkdownParser {
     }
 
     /// 閉じられていないコードブロックは，末尾まで続くとみなす．
-    private static func codeFence(at start: Int, in lines: [Line]) -> (lines: [String], nextIndex: Int)? {
+    private static func codeFence(
+        at start: Int, in lines: [Line]
+    ) -> (language: String?, lines: [String], nextIndex: Int)? {
         guard let opening = match(fenceRegex, lines[start].text), let character = opening[2].first else { return nil }
+        // 言語名の後ろには，ファイル名などが続くことがある．
+        let language = lines[start].text.dropFirst(opening[0].count).split(whereSeparator: \.isWhitespace).first
         var code: [String] = []
         var index = start + 1
         while index < lines.count {
@@ -242,7 +247,7 @@ public enum MarkdownParser {
             let shared = zip(text, opening[1]).prefix { $0 == $1 }.count
             code.append(String(text.dropFirst(shared)))
         }
-        return (code, index)
+        return (language.map(String.init), code, index)
     }
 
     private static func table(at start: Int, in lines: [Line]) -> (table: MarkdownTable, nextIndex: Int)? {

@@ -121,6 +121,7 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
 
 - **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
 - **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
+  - Each code block has its language (such as `bash`, written after the opening fence) and a copy button at the top right. Only the code is copied. The last line break is left out, so a one-line command pasted into a terminal waits until you press `Enter`.
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
 - **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
 

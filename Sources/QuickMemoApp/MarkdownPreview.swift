@@ -6,6 +6,8 @@ private extension NSAttributedString.Key {
     static let checkboxOffset = NSAttributedString.Key("QuickMemo.checkboxOffset")
     /// リストの記号と本文をそろえるためのタブ．メモの内容には含まれない．
     static let layoutTab = NSAttributedString.Key("QuickMemo.layoutTab")
+    /// 言語名とコピーボタンを重ねるコード．値は RenderedCodeBlock．
+    static let codeBlock = NSAttributedString.Key("QuickMemo.codeBlock")
 }
 
 /// 閲覧モードの表示．元の文章は持たず，編集が必要な操作は呼び出し元に任せる．
@@ -66,11 +68,13 @@ final class MarkdownPreview: NSScrollView {
         let rendered = MarkdownRenderer(style: style, fontSize: fontSize).render(MarkdownParser.blocks(in: markdown))
         textView.placeholderAttributes = style.placeholderAttributes(fontSize: fontSize)
         textView.textStorage?.setAttributedString(rendered)
+        textView.rebuildCodeHeaders(style: style, fontSize: fontSize)
         textView.needsDisplay = true
     }
 
     /// 編集モードの間は，隠れた表示にメモの内容を残さない．
     func clear() {
+        textView.removeCodeHeaders()
         guard textView.textStorage?.length != 0 else { return }
         textView.string = ""
     }
@@ -83,8 +87,11 @@ final class MarkdownPreviewTextView: NSTextView {
     var onLinkClicked: ((URL) -> Void)?
     var undoManagerProvider: (() -> UndoManager?)?
     var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
+    /// コードのコピー先．
+    var pasteboard = NSPasteboard.general
 
     private static let escapeKeyCode: UInt16 = 53
+    private var codeHeaders: [(header: CodeBlockHeader, range: NSRange)] = []
 
     // allowsUndo がオフだと delegate に問い合わせないため，編集画面の取り消し履歴を直接返す．
     override var undoManager: UndoManager? { undoManagerProvider?() }
@@ -124,6 +131,51 @@ final class MarkdownPreviewTextView: NSTextView {
         // 解析時に許可した URL だけがリンクになっている．
         guard let url = link as? URL else { return }
         onLinkClicked?(url)
+    }
+
+    /// 幅が変わると，折り返しによってコードの位置も変わる．
+    override func setFrameSize(_ newSize: NSSize) {
+        let oldWidth = frame.width
+        super.setFrameSize(newSize)
+        if frame.width != oldWidth { layoutCodeHeaders() }
+    }
+
+    func rebuildCodeHeaders(style: MemoStyle, fontSize: CGFloat) {
+        removeCodeHeaders()
+        guard let textStorage else { return }
+        let whole = NSRange(location: 0, length: textStorage.length)
+        textStorage.enumerateAttribute(.codeBlock, in: whole) { value, range, _ in
+            guard let block = value as? RenderedCodeBlock else { return }
+            let header = CodeBlockHeader(block: block, style: style, fontSize: fontSize, pasteboard: pasteboard)
+            header.frame.size.height = CodeBlockHeader.height(fontSize: fontSize)
+            addSubview(header)
+            codeHeaders.append((header, range))
+        }
+        layoutCodeHeaders()
+    }
+
+    func removeCodeHeaders() {
+        codeHeaders.forEach { $0.header.removeFromSuperview() }
+        codeHeaders = []
+    }
+
+    /// 文字の表示に重ねたボタンは，自動では VoiceOver に伝わらない．
+    override func accessibilityChildren() -> [Any]? {
+        (super.accessibilityChildren() ?? []) + NSAccessibility.unignoredChildren(from: codeHeaders.map(\.header))
+    }
+
+    private func layoutCodeHeaders() {
+        guard !codeHeaders.isEmpty, let layoutManager, let textContainer else { return }
+        layoutManager.ensureLayout(for: textContainer)
+        for (header, range) in codeHeaders {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let box = layoutManager.boundsRect(for: header.block.box, glyphRange: glyphs)
+            header.frame = NSRect(
+                x: box.minX + textContainerOrigin.x, y: box.minY + textContainerOrigin.y,
+                width: box.width, height: header.frame.height
+            )
+            header.needsLayout = true
+        }
     }
 
     // ドラッグでウインドウを動かさず，文字を選択できるようにする．
@@ -242,17 +294,27 @@ private struct MarkdownRenderer {
                 append(inner, to: output, containers: containers + [bar], color: style.secondaryInk)
                 if !isLast { appendGap(to: output, containers: containers) }
 
-            case .code(let lines):
+            case .code(let language, let lines):
                 let box = NSTextBlock()
+                let codeBlock = RenderedCodeBlock(language: language, lines: lines, box: box)
                 box.setContentWidth(100, type: .percentageValueType)
                 box.setWidth(8, type: .absoluteValueType, for: .padding)
+                if codeBlock.needsHeader {
+                    let height = CodeBlockHeader.height(fontSize: fontSize)
+                    box.setWidth(height, type: .absoluteValueType, for: .padding, edge: .minY)
+                }
                 box.backgroundColor = style.codeBackground
                 let paragraph = freeParagraphStyle(containers + [box])
+                let start = output.length
                 for line in lines.isEmpty ? [""] : lines {
                     let text = NSMutableAttributedString(string: line, attributes: [
                         .font: style.codeFont(size: fontSize), .foregroundColor: color,
                     ])
                     appendLine(text, paragraph, to: output)
+                }
+                if codeBlock.needsHeader {
+                    let range = NSRange(location: start, length: output.length - start)
+                    output.addAttribute(.codeBlock, value: codeBlock, range: range)
                 }
                 if !isLast { appendGap(to: output, containers: containers) }
 
