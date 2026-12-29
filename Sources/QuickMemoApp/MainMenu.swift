@@ -98,6 +98,14 @@ enum MainMenuBuilder {
         sendSubmitItem.target = controller
         memoMenu.addItem(sendSubmitItem)
 
+        let sendNextItem = NSMenuItem(
+            title: L10n.tr(ja: "次の指示を送信して実行 (⌥⌘↩)", en: "Send & Submit Next Item (⌥⌘↩)"),
+            action: #selector(MemoWindowController.sendNextInstruction),
+            keyEquivalent: ""
+        )
+        sendNextItem.target = controller
+        memoMenu.addItem(sendNextItem)
+
         memoMenu.addItem(.separator())
 
         let finishItem = NSMenuItem(

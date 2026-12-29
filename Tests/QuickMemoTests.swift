@@ -46,11 +46,13 @@ struct QuickMemoTestsRunner {
             testMarkdownBlocks()
             testMarkdownInline()
             testMarkdownKeepsText()
+            testChecklistOutline()
             try testViewMode()
             testOrcaLayoutParser()
             testOrcaActiveWorkspace()
             testTerminalDetection()
             testControllingTTY()
+            testSendQueue()
             testTerminalSendRouter()
             testTerminalScripts()
             testWezTermCLI()
@@ -291,6 +293,59 @@ struct QuickMemoTestsRunner {
         expectEqual(MarkdownParser.runs(in: "\\*a\\* \\`"), [MarkdownRun("*a* `")], "escaped markers are shown")
     }
 
+    private mutating func testChecklistOutline() {
+        /// 項目を「行の範囲:文章」で，子を括弧で囲んで表す．
+        func describe(_ groups: [[ChecklistItem]]) -> String {
+            groups.map { group in
+                group.map { item in
+                    let box = item.boxOffset == nil ? "" : (item.isChecked ? "x " : "o ")
+                    let children = item.children.isEmpty ? "" : "(\(describe(item.children)))"
+                    return "\(item.lines.lowerBound)-\(item.lines.upperBound - 1):\(box)\(item.text)\(children)"
+                }.joined(separator: ", ")
+            }.joined(separator: " / ")
+        }
+        func check(_ text: String, _ expected: String, _ message: String) {
+            expectEqual(describe(ChecklistOutline(text).lists), expected, message)
+        }
+
+        check("", "", "an empty memo has no lists")
+        check("- [ ] a\n- [x] b\n* c\n1. d", "0-0:o a, 1-1:x b, 2-2:c, 3-3:d", "every kind of item is a sibling")
+        check("- [ ] a\n  - [x] b\n    - c\n  - d\n- e", "0-3:o a(1-2:x b(2-2:c), 3-3:d), 4-4:e", "children follow the indent")
+        check("- a\n - b\n\t- c", "0-0:a, 1-2:b(2-2:c)", "one space is not a child, a tab is")
+        check("- [ ] a\n  more\n\n  after a blank\n\n- b\n", "0-3:o a, 5-5:b", "an item owns its indented lines, not the blanks after it")
+        check("- a\ntext\n- b\n# h\n- c", "0-0:a / 2-2:b / 4-4:c", "other lines end a list")
+        check("- a\n  - b\n detail\n  - c", "0-3:a(1-1:b / 3-3:c)", "a parent's line splits its children")
+        check("- [ ] a\n  ```sh\n- [ ] no\n\n  ```\n- [ ] b", "0-4:o a, 5-5:o b", "code inside an item belongs to it")
+        check("```\n- [ ] no\n```\n- [ ] a\n~~~\n- [ ] open", "3-3:o a", "code is never an item")
+        check("> - [ ] quoted\n- [ ] a", "1-1:o a", "a quoted list is left alone")
+        check("- - -\n- a", "1-1:a", "a rule is not an item")
+
+        // 閲覧モードのチェックボックスと，同じ位置を指すこと．
+        func boxes(_ blocks: [MarkdownBlock]) -> [Int] {
+            blocks.flatMap { block -> [Int] in
+                guard case .listItem(_, .checkbox(_, let offset), _) = block else { return [] }
+                return [offset]
+            }
+        }
+        let texts = [
+            "日本語👩‍👩‍👧\r\n+ [ ] a\r\n   * [X] b\r\n\r\n\t- [x] c\n1. [ ] d\n-  [ ]\n- [ ]e",
+            "- [ ] a\n  ```\n  - [ ] b\n  ```\n  - [x] c\n| x | y |\n|---|---|\n- [ ] | d\n\n- [ ] e",
+            "- [ ] a | b\n--- | ---\n- [ ] c\n````\n```\n- [ ] d\n````\n- [ ] f\n***\n    - [ ] g",
+        ]
+        for text in texts {
+            let outline = ChecklistOutline(text)
+            expectEqual(
+                outline.allItems.compactMap(\.boxOffset), boxes(MarkdownParser.blocks(in: text)),
+                "checkboxes are where view mode shows them: \(text.debugDescription)"
+            )
+            let source = text as NSString
+            for line in outline.lines {
+                let range = NSRange(location: line.offset, length: line.text.utf16.count)
+                expectEqual(source.substring(with: range), line.text, "every line keeps its place")
+            }
+        }
+    }
+
     private mutating func testMarkdownKeepsText() {
         let untouched = [
             "snake_case_name と 2*3*4 と *.swift, *.md", "5~10 と 3~4", "a ** b ** c", "**閉じない", "`閉じない", "[x]: https",
@@ -487,6 +542,42 @@ struct QuickMemoTestsRunner {
         expectEqual(ControllingTTY.systemLookup(getpid())?.parentPID, getppid(), "sysctl lookup reads the parent PID")
     }
 
+    private mutating func testSendQueue() {
+        func pending(_ text: String) -> [String] {
+            SendQueue.pending(in: text).map(\.text)
+        }
+        expectEqual(pending(""), [], "nothing to send")
+        expectEqual(pending("text\n- plain\n- [x] done\n- [ ]\n- [ ]  \n"), [], "only unfinished items with text are sent")
+        expectEqual(pending("- [x] a\n- [ ] b  \ntext\n* [ ] c"), ["b", "c"], "items are sent from the top")
+        expectEqual(
+            pending("- [ ] 直して\n  - 理由\n    - 詳細\n  補足\n- [ ] 次"), ["直して\n- 理由\n  - 詳細\n補足", "次"],
+            "indented details go with the item, without the shared indent"
+        )
+        expectEqual(
+            pending("- [ ] run\n\n  ```sh\n  - [ ] x\n\n    ls\n  ```\n\n- [ ] b"), ["run\n\n```sh\n- [ ] x\n\n  ls\n```", "b"],
+            "code in an item is sent as it is"
+        )
+        expectEqual(
+            pending("- [ ] a\n  - [ ] a1\n    note\n  - [x] a2\n  end\n- [x] b\n  - [ ] b1"), ["a\nend", "a1\nnote", "b1"],
+            "child checkboxes are separate instructions"
+        )
+        expectEqual(pending("> - [ ] quoted\n```\n- [ ] code\n```"), [], "quotes and code are not instructions")
+
+        /// 送った項目に印を付けた文章．送っている間に文章が変わった場合も調べる．
+        func marked(_ index: Int, of text: String, changedTo later: String? = nil) -> String? {
+            let later = later ?? text
+            guard let offset = SendQueue.boxOffset(of: SendQueue.pending(in: text)[index], in: later),
+                  let toggle = MarkdownParser.checkboxToggle(at: offset, in: later)
+            else { return nil }
+            return (later as NSString).replacingCharacters(in: toggle.range, with: toggle.replacement)
+        }
+        expectEqual(marked(0, of: "👍\n- [ ] a\n- [ ] b"), "👍\n- [x] a\n- [ ] b", "the sent item is checked off")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "new line\n- [ ] a"), "new line\n- [x] a", "it is found after an edit above")
+        expectEqual(marked(1, of: "- [ ] a\n- [ ] a"), "- [ ] a\n- [x] a", "the same text twice: the sent one")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "- [ ] ab"), nil, "a rewritten item is not checked off")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "- [x] a"), nil, "an item checked by hand stays checked")
+    }
+
     private mutating func testTerminalSendRouter() {
         func route(_ id: String?, handle: String? = nil, known: String? = nil) -> TerminalSendRoute {
             TerminalSendRouter.route(contextID: id, terminalHandle: handle, knownBundleID: known)
@@ -528,13 +619,32 @@ struct QuickMemoTestsRunner {
             .executeAndReturnError(&error)
         expectEqual(evaluated?.stringValue, hostile, "AppleScript literal round-trips quotes, backslashes and newlines")
 
-        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submit: true)
+        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submitKey: .enter)
         expect(ghostty.contains("send key \"enter\""), "submit presses Enter")
         expect(!ghostty.contains("front window"), "Ghostty send never falls back to the front window")
+        expect(ghostty.contains("activate window"), "sending shows the terminal")
+        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, activates: false)
+        expect(!quiet.contains("activate"), "sending item by item keeps the memo in front")
+        expect(quiet.contains("select tab") && quiet.contains("send key"), "the tab is still selected and Enter is pressed")
+        let pasteOnly = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: nil)
+        expect(!pasteOnly.contains("send key") && !pasteOnly.contains("perform action"), "paste-only does not press a key")
+        let controlEnter = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .controlEnter)
+        expect(controlEnter.contains("perform action \"csi:13;5u\" on targetTerm"), "Control-Enter is sent as its key code")
+        expect(!controlEnter.contains("send key"), "Control-Enter does not trigger a Ghostty shortcut or press Enter")
         expect(
-            !TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submit: false).contains("send key"),
-            "paste-only does not press Enter"
+            TerminalScripts.ghosttyForegroundProcess(tabID: hostile)
+                .contains(EditorTextHelpers.appleScriptStringLiteral(hostile)),
+            "the tab ID is escaped when looking up its process"
         )
+
+        // 選んだキーは Claude Code だけに使い，分からないときは Enter を押す．
+        for command in ["claude", "claude\n", "/Users/me/.local/bin/claude"] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .controlEnter, "\(command) gets the chosen key")
+        }
+        for command in ["-/bin/zsh", "zsh", "ssh", "tmux", "codex", "node", "claude-helper", "", nil] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .enter, "\(command ?? "nil") gets Enter")
+        }
+        expectEqual(SubmitKey.enter.resolved(forCommand: "claude"), .enter, "Enter stays the default for Claude Code")
 
         let iTerm = TerminalScripts.iTerm2Send(text: "x", sessionID: "UUID-1", submit: false)
         expect(iTerm.contains("\"UUID-1\"") && iTerm.contains("newline NO"), "iTerm2 send targets a session without Enter")

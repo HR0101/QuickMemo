@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Send & Submit Next Item** (`⌥⌘↩` or the memo's **⋯** menu): sends the first unfinished checklist item on the page, with its indented details, and checks it off once it reaches the original tab. The memo stays in front, so you can press it again for the next item, and `⌘Z` unchecks the item.
+- **Submit Key for Claude Code** under Settings > General (Enter by default): choose `⌃Enter` if you have remapped Enter to insert a newline in Claude Code, so that `⇧⌘↩` and `⌥⌘↩` submit the text. Works in Ghostty. Tabs running anything else still get Enter.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added
