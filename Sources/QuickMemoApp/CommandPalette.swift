@@ -49,20 +49,34 @@ struct PaletteCommand {
     }
 }
 
+/// パレットで探せるもの．
+@MainActor
+struct PaletteContent {
+    var pages = PageSearch([], shownPageID: nil)
+    var commands: [PaletteCommand] = []
+    var history = SendHistory()
+    /// 送信履歴だけを探すか．
+    var isHistoryOnly = false
+    /// 保存がオフで，履歴を残していないか．
+    var isHistoryOff = false
+}
+
 /// パレットに並べる 1 件．
 @MainActor
 enum PaletteItem {
     case page(PageSearchResult)
     case command(PaletteCommand)
+    case sent(SentText)
 
     /// 先頭に付けると，操作だけを探す．
     private static let commandPrefix = ">"
 
-    static func items(for query: String, pages: PageSearch, commands: [PaletteCommand]) -> [PaletteItem] {
+    static func items(for query: String, in content: PaletteContent) -> [PaletteItem] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !content.isHistoryOnly else { return content.history.search(trimmed).map(PaletteItem.sent) }
         let isCommandOnly = trimmed.hasPrefix(commandPrefix) || trimmed.hasPrefix("＞")
         let terms = MemoSearch.terms(in: isCommandOnly ? String(trimmed.dropFirst()) : trimmed)
-        let matches = commands.filter { command in terms.allSatisfy { MemoSearch.contains(command.title, $0) } }
+        let matches = content.commands.filter { command in terms.allSatisfy { MemoSearch.contains(command.title, $0) } }
         guard !isCommandOnly else { return matches.map(PaletteItem.command) }
 
         // 操作の名前を最初から入力したときは，その操作をすぐに実行できるようにする．
@@ -70,8 +84,10 @@ enum PaletteItem {
             terms.first.map { MemoSearch.hasPrefix(command.title, $0) } ?? false
         }
         return matches.filter(isNamed).map(PaletteItem.command)
-            + pages.results(for: trimmed).map(PaletteItem.page)
+            + content.pages.results(for: trimmed).map(PaletteItem.page)
             + matches.filter { !isNamed($0) }.map(PaletteItem.command)
+            // 開いたときの一覧を短くするため，語を入力するまでは履歴を出さない．
+            + (terms.isEmpty ? [] : content.history.search(trimmed).map(PaletteItem.sent))
     }
 }
 
@@ -102,15 +118,16 @@ final class CommandPaletteController: NSObject {
 
     var onOpenPage: ((PageSearchResult) -> Void)?
     var onSendPage: ((_ page: PageSearchResult, _ submit: Bool) -> Void)?
+    var onInsertSent: ((SentText) -> Void)?
+    var onResend: ((_ item: SentText, _ submit: Bool) -> Void)?
 
     private let panel: PalettePanel
     private let field = NSTextField()
     private let table = NSTableView()
     private let scrollView = NSScrollView()
     private let footer = NSTextField(labelWithString: "")
-    private let emptyLabel = NSTextField(labelWithString: L10n.tr(ja: "見つかりません", en: "No Results"))
-    private var pages = PageSearch([], shownPageID: nil)
-    private var commands: [PaletteCommand] = []
+    private let emptyLabel = NSTextField(labelWithString: "")
+    private var content = PaletteContent()
     private(set) var items: [PaletteItem] = []
     /// 結果の数に合わせて高さを変えても，動かさない上端．
     private var topLeft = NSPoint.zero
@@ -129,10 +146,14 @@ final class CommandPaletteController: NSObject {
         panel.isVisible
     }
 
-    func show(over parent: NSWindow, pages: PageSearch, commands: [PaletteCommand]) {
-        self.pages = pages
-        self.commands = commands
+    func show(over parent: NSWindow, content: PaletteContent) {
+        self.content = content
         field.stringValue = ""
+        let placeholder = content.isHistoryOnly
+            ? L10n.tr(ja: "送信履歴を検索", en: "Search send history")
+            : L10n.tr(ja: "メモと操作を検索（> で操作だけ）", en: "Search memos and commands (> for commands)")
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(placeholder)
         place(over: parent)
         search()
         panel.level = parent.level
@@ -150,8 +171,7 @@ final class CommandPaletteController: NSObject {
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         // メモの文章を，次に開くまで残さない．
-        pages = PageSearch([], shownPageID: nil)
-        commands = []
+        content = PaletteContent()
         items = []
         table.reloadData()
         if returnsFocus {
@@ -167,11 +187,21 @@ final class CommandPaletteController: NSObject {
     }
 
     private func search() {
-        items = PaletteItem.items(for: field.stringValue, pages: pages, commands: commands)
+        items = PaletteItem.items(for: field.stringValue, in: content)
         table.reloadData()
         select(0)
+        emptyLabel.stringValue = emptyMessage
         emptyLabel.isHidden = !items.isEmpty
         updateHeight()
+    }
+
+    private var emptyMessage: String {
+        guard content.isHistoryOnly, content.history.items.isEmpty else {
+            return L10n.tr(ja: "見つかりません", en: "No Results")
+        }
+        return content.isHistoryOff
+            ? L10n.tr(ja: "メモの保存がオフのため，履歴を残していません", en: "No history is kept while saving memos is off")
+            : L10n.tr(ja: "送信履歴はありません", en: "Nothing Sent Yet")
     }
 
     private func select(_ row: Int) {
@@ -197,16 +227,21 @@ final class CommandPaletteController: NSObject {
         switch item {
         case .page(let page): onOpenPage?(page)
         case .command(let command): command.perform()
+        case .sent(let sent): onInsertSent?(sent)
         }
     }
 
     func sendSelected(submit: Bool) {
-        guard case .page(let page)? = selectedItem else {
+        switch selectedItem {
+        case .page(let page):
+            close(returnsFocus: true)
+            onSendPage?(page, submit)
+        case .sent(let sent):
+            close(returnsFocus: true)
+            onResend?(sent, submit)
+        case .command, nil:
             NSSound.beep()
-            return
         }
-        close(returnsFocus: true)
-        onSendPage?(page, submit)
     }
 
     @objc private func rowClicked() {
@@ -215,13 +250,16 @@ final class CommandPaletteController: NSObject {
     }
 
     private func updateFooter() {
+        let sending = L10n.tr(
+            ja: "　⌘↩ ターミナルへ貼り付け　⇧⌘↩ 送信して実行", en: "   ⌘↩ Paste to Terminal   ⇧⌘↩ Send & Submit"
+        )
         switch selectedItem {
         case .page(let page):
             let open = MemoArchiver.isDetached(page.contextID)
                 ? L10n.tr(ja: "↩ 現在のタブへ移して開く", en: "↩ Move to This Tab") : L10n.tr(ja: "↩ 開く", en: "↩ Open")
-            footer.stringValue = open + L10n.tr(
-                ja: "　⌘↩ ターミナルへ貼り付け　⇧⌘↩ 送信して実行", en: "   ⌘↩ Paste to Terminal   ⇧⌘↩ Send & Submit"
-            )
+            footer.stringValue = open + sending
+        case .sent:
+            footer.stringValue = L10n.tr(ja: "↩ メモに挿入", en: "↩ Insert into Memo") + sending
         case .command:
             footer.stringValue = L10n.tr(ja: "↩ 実行", en: "↩ Run")
         case nil:
@@ -273,9 +311,6 @@ final class CommandPaletteController: NSObject {
         background.layer?.masksToBounds = true
         panel.contentView = background
 
-        let placeholder = L10n.tr(ja: "メモと操作を検索（> で操作だけ）", en: "Search memos and commands (> for commands)")
-        field.placeholderString = placeholder
-        field.setAccessibilityLabel(placeholder)
         field.font = .systemFont(ofSize: 16)
         field.isBordered = false
         field.drawsBackground = false
@@ -351,8 +386,10 @@ final class CommandPaletteController: NSObject {
     }
 
     private func rowHeight(_ row: Int) -> CGFloat {
-        if case .page = items[row] { return Self.pageRowHeight }
-        return Self.commandRowHeight
+        switch items[row] {
+        case .page, .sent: return Self.pageRowHeight
+        case .command: return Self.commandRowHeight
+        }
     }
 }
 
@@ -396,8 +433,13 @@ extension CommandPaletteController: NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard items.indices.contains(row) else { return nil }
-        guard case .page(let page) = items[row] else { return PaletteCellView(items[row]) }
-        return PaletteCellView(items[row], snippet: pages.snippet(for: page, query: field.stringValue))
+        let snippet: String?
+        switch items[row] {
+        case .page(let page): snippet = content.pages.snippet(for: page, query: field.stringValue)
+        case .sent(let sent): snippet = sent.snippet(for: field.stringValue)
+        case .command: snippet = nil
+        }
+        return PaletteCellView(items[row], snippet: snippet)
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -416,6 +458,14 @@ private final class PaletteRowView: NSTableRowView {
 private final class PaletteCellView: NSTableCellView {
     private static let iconWidth: CGFloat = 18
     private static let spacing: CGFloat = 8
+
+    private static let dateFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        // 送った直後は「0 秒後」ではなく「今」と表示する．
+        formatter.dateTimeStyle = .named
+        formatter.locale = Locale(identifier: L10n.isJapanese ? "ja" : "en")
+        return formatter
+    }()
 
     /// 選んでいる行では，背景に合わせて白くする文字．
     private let secondaryLabels: [NSTextField]
@@ -445,6 +495,11 @@ private final class PaletteCellView: NSTableCellView {
             symbolName = "command"
             title.stringValue = command.title
             trailing.stringValue = (command.isOn ? "✓ " : "") + command.shortcut
+        case .sent(let sent):
+            symbolName = "paperplane"
+            title.stringValue = sent.title
+            detail.stringValue = [snippet, sent.tabName].compactMap { $0 }.joined(separator: " · ")
+            trailing.stringValue = Self.dateFormatter.localizedString(for: sent.sentAt, relativeTo: Date())
         }
         icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
         textField = title
@@ -494,5 +549,6 @@ private final class PaletteCellView: NSTableCellView {
             texts.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Self.spacing),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 }

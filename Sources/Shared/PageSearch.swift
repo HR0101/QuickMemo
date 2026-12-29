@@ -44,9 +44,9 @@ public struct PageSearch: Sendable {
                             pageCount: session.pages.count, tabName: session.displayName, title: title,
                             updatedAt: session.updatedAt
                         ),
-                        title: Self.fold(title),
-                        names: Self.fold("\(title)\n\(session.displayName)\n\(session.label)"),
-                        text: Self.fold(page.text),
+                        title: MemoSearch.fold(title),
+                        names: MemoSearch.fold("\(title)\n\(session.displayName)\n\(session.label)"),
+                        text: MemoSearch.fold(page.text),
                         originalText: page.text
                     )
                 }
@@ -56,7 +56,7 @@ public struct PageSearch: Sendable {
 
     /// 空白で区切ったすべての語を含むページを，題名，タブの名前，本文で一致した順に返す．同じ順位なら新しい順．
     public func results(for query: String) -> [PageSearchResult] {
-        let terms = MemoSearch.terms(in: Self.fold(query))
+        let terms = MemoSearch.terms(in: MemoSearch.fold(query))
         guard !terms.isEmpty else {
             return entries.map(\.result).filter { $0.pageID != shownPageID }
         }
@@ -69,22 +69,14 @@ public struct PageSearch: Sendable {
     /// 本文だけで一致したときの，その行．題名やタブの名前で一致したときは nil．
     public func snippet(for result: PageSearchResult, query: String) -> String? {
         guard let entry = entries.first(where: { $0.result.pageID == result.pageID }) else { return nil }
-        let missing = MemoSearch.terms(in: query).filter { !Self.contains(entry.names, Self.fold($0)) }
+        let missing = MemoSearch.terms(in: query).filter { !MemoSearch.containsFolded(entry.names, MemoSearch.fold($0)) }
         return missing.isEmpty ? nil : MemoSearch.snippet(in: [entry.originalText], terms: missing)
     }
 
     private func rank(of entry: Entry, terms: [String]) -> Rank? {
-        if terms.allSatisfy({ Self.contains(entry.title, $0) }) { return .title }
-        if terms.allSatisfy({ Self.contains(entry.names, $0) }) { return .tabName }
-        let isMatch = terms.allSatisfy { Self.contains(entry.names, $0) || Self.contains(entry.text, $0) }
+        if terms.allSatisfy({ MemoSearch.containsFolded(entry.title, $0) }) { return .title }
+        if terms.allSatisfy({ MemoSearch.containsFolded(entry.names, $0) }) { return .tabName }
+        let isMatch = terms.allSatisfy { MemoSearch.containsFolded(entry.names, $0) || MemoSearch.containsFolded(entry.text, $0) }
         return isMatch ? .text : nil
-    }
-
-    private static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
-    }
-
-    private static func contains(_ folded: String, _ foldedTerm: String) -> Bool {
-        folded.range(of: foldedTerm, options: .literal) != nil
     }
 }

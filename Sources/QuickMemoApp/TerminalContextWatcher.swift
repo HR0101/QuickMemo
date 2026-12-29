@@ -9,6 +9,15 @@ enum TerminalSendResult: Sendable {
     case failed(String)
 }
 
+/// ターミナルの文字を読み取った結果．
+enum TerminalReadResult: Sendable {
+    /// - Parameter keepsClipboard: クリップボードの内容を，読み取る前のまま残せたか．
+    case read(TerminalOutput, keepsClipboard: Bool)
+    /// 読み取る方法がないターミナル．
+    case unsupported
+    case failed
+}
+
 enum TerminalObservation: Sendable {
     case terminal(
         bundleID: String,
@@ -57,6 +66,11 @@ private enum AppleScriptRunner {
         guard descriptor.numberOfItems > 0 else { return [] }
         let values = (1...descriptor.numberOfItems).compactMap { descriptor.atIndex($0)?.stringValue }
         return values.count == descriptor.numberOfItems ? values : nil
+    }
+
+    static func runReturningString(_ source: String) -> String? {
+        guard case .success(let descriptor) = run(source) else { return nil }
+        return descriptor.stringValue
     }
 
     static func runReturningBool(_ source: String) -> Bool {
@@ -109,6 +123,22 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
             let key = submitKey.map { Self.resolve($0, tabID: tabID) }
             let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submitKey: key, activates: activates)
             completion(AppleScriptRunner.runReturningBool(source))
+        }
+    }
+
+    /// 選択範囲を読み取る．なければ画面を読み取る．
+    func readText(tabID: String, completion: @escaping @Sendable (TerminalOutput?) -> Void) {
+        queue.async {
+            for content in [GhosttyExport.Content.selection, .screen] {
+                let export = GhosttyExport()
+                // 選択範囲がなくても成功を返すことがあるため，書き出されたファイルがあるかで判断する．
+                _ = AppleScriptRunner.runReturningBool(TerminalScripts.ghosttyExport(content, tabID: tabID))
+                if let text = export.take(content) {
+                    completion(TerminalOutput(text: text, isSelection: content == .selection))
+                    return
+                }
+            }
+            completion(nil)
         }
     }
 
@@ -217,6 +247,12 @@ private final class OrcaQueryWorker: @unchecked Sendable {
         return output.standardOutput
     }
 
+    func readScreen(handle: String, completion: @escaping @Sendable (String?) -> Void) {
+        queue.async { [self] in
+            completion(runQuery(OrcaCLI.readArguments(handle: handle)).flatMap(OrcaCLI.screenText(fromReadJSON:)))
+        }
+    }
+
     func sendText(handle: String, text: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             guard let bin = orcaBinaryPath else {
@@ -255,6 +291,12 @@ private final class AppleTerminalScriptWorker: @unchecked Sendable {
     func listTabs(_ source: String, completion: @escaping @Sendable ([String]?) -> Void) {
         queue.async {
             completion(AppleScriptRunner.runReturningStrings(source))
+        }
+    }
+
+    func readText(_ source: String, completion: @escaping @Sendable (String?) -> Void) {
+        queue.async {
+            completion(AppleScriptRunner.runReturningString(source))
         }
     }
 
@@ -312,6 +354,19 @@ private final class WezTermWorker: @unchecked Sendable {
                 return
             }
             completion(WezTermCLI.paneTTYs(fromListJSON: output.standardOutput))
+        }
+    }
+
+    func readText(paneID: Int, app: NSRunningApplication, completion: @escaping @Sendable (String?) -> Void) {
+        let pid = app.processIdentifier
+        let cliPath = Self.cliPath(for: app)
+        queue.async {
+            let output = Self.run(cliPath, pid, WezTermCLI.readArguments(paneID: paneID), Self.queryTimeout)
+            guard let output, output.succeeded else {
+                completion(nil)
+                return
+            }
+            completion(String(decoding: output.standardOutput, as: UTF8.self))
         }
     }
 
@@ -542,6 +597,59 @@ final class TerminalContextWatcher {
             }
             // 非対応ターミナルのメモでは何も前面に出さない．無関係なターミナルに貼り付けてしまうのを防ぐ．
             completion(.copiedToClipboardFallback(isTemporary: isTemporary))
+        }
+    }
+
+    /// タブに表示されている文字を読み取る．タブを切り替えたり，ターミナルを前面に出したりはしない．
+    func readText(
+        contextID: String,
+        explicitTerminalHandle: String?,
+        completion: @escaping @MainActor (TerminalReadResult) -> Void
+    ) {
+        let route = TerminalReadRoute.route(
+            contextID: contextID,
+            terminalHandle: explicitTerminalHandle ?? cachedOrcaTerminalHandles[contextID],
+            knownBundleID: ownersByContext[contextID]?.bundleID
+        )
+        guard let route else {
+            completion(.unsupported)
+            return
+        }
+        // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: route.bundleID)
+        guard let app = running.first else {
+            completion(.failed)
+            return
+        }
+        func finish(_ snapshot: ClipboardSnapshot? = nil) -> @Sendable (TerminalOutput?) -> Void {
+            { output in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        let keepsClipboard = snapshot?.restore() ?? true
+                        completion(output.map { .read($0, keepsClipboard: keepsClipboard) } ?? .failed)
+                    }
+                }
+            }
+        }
+        let finishScreen: @Sendable (String?) -> Void = { [done = finish()] text in
+            done(text.map { TerminalOutput(text: $0, isSelection: false) })
+        }
+        switch route {
+        case .ghostty(let tabID):
+            ghosttyWorker.readText(tabID: tabID, completion: finish(ClipboardSnapshot(.general)))
+        case .orca(let handle):
+            orcaWorker.readScreen(handle: handle, completion: finishScreen)
+        case .iterm2(let sessionID):
+            appleScriptWorker.readText(TerminalScripts.iTerm2Text(sessionID: sessionID), completion: finishScreen)
+        case .terminalApp(let ttyPath):
+            appleScriptWorker.readText(TerminalScripts.terminalAppText(ttyPath: ttyPath), completion: finishScreen)
+        case .wezterm(let paneID):
+            // ペイン ID は WezTerm のプロセスごとに振られる．複数起動しているときは，どのペインか特定できない．
+            guard running.count == 1 else {
+                completion(.failed)
+                return
+            }
+            weztermWorker.readText(paneID: paneID, app: app, completion: finishScreen)
         }
     }
 

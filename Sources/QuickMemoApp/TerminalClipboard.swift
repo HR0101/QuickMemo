@@ -34,3 +34,37 @@ struct TerminalClipboard {
         return true
     }
 }
+
+/// 文字を取り込む間だけ書き換わるクリップボードを，元に戻すための控え．
+@MainActor
+struct ClipboardSnapshot {
+    private let pasteboard: NSPasteboard
+    private let changeCount: Int
+    private let items: [[(type: NSPasteboard.PasteboardType, data: Data)]]
+    /// 読み取りを許可されなかったときなど，内容の分からない項目があるか．
+    private let isIncomplete: Bool
+
+    init(_ pasteboard: NSPasteboard) {
+        self.pasteboard = pasteboard
+        changeCount = pasteboard.changeCount
+        let sources = pasteboard.pasteboardItems ?? []
+        items = sources.map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        }
+        isIncomplete = items.contains(where: \.isEmpty)
+    }
+
+    /// 1 回だけ書き換えられたときに，元に戻す．それより多ければ，利用者が別のものをコピーしているため，変えない．
+    /// - Returns: 元の内容が分からず，戻せなかったときは false．
+    func restore() -> Bool {
+        guard pasteboard.changeCount == changeCount + 1 else { return true }
+        pasteboard.clearContents()
+        guard !isIncomplete else { return false }
+        pasteboard.writeObjects(items.map { contents in
+            let item = NSPasteboardItem()
+            contents.forEach { item.setData($0.data, forType: $0.type) }
+            return item
+        })
+        return true
+    }
+}

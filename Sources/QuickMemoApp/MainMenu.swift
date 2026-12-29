@@ -126,6 +126,13 @@ enum MainMenuBuilder {
         paletteItem.keyEquivalentModifierMask = [.command, .shift]
         paletteItem.target = controller
         memoMenu.addItem(paletteItem)
+        let historyItem = NSMenuItem(
+            title: L10n.tr(ja: "送信履歴…", en: "Send History…"),
+            action: #selector(MemoWindowController.showSendHistory),
+            keyEquivalent: "y"
+        )
+        historyItem.target = controller
+        memoMenu.addItem(historyItem)
         memoMenu.addItem(.separator())
 
         let sendPasteItem = NSMenuItem(
@@ -151,6 +158,15 @@ enum MainMenuBuilder {
         )
         sendNextItem.target = controller
         memoMenu.addItem(sendNextItem)
+
+        let importItem = NSMenuItem(
+            title: L10n.tr(ja: "ターミナルの出力を取り込む", en: "Import Terminal Output"),
+            action: #selector(MemoWindowController.importTerminalOutput),
+            keyEquivalent: "I"
+        )
+        importItem.keyEquivalentModifierMask = [.command, .shift]
+        importItem.target = controller
+        memoMenu.addItem(importItem)
 
         memoMenu.addItem(.separator())
 

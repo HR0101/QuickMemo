@@ -85,7 +85,9 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 | | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
 | | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and press Enter |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
+| | `⇧⌘I` | [Import terminal output](#importing-terminal-output) |
 | **Search** | `⇧⌘P` | [Search every memo and command](#searching-memos-and-commands) |
+| | `⌘Y` | Search the [send history](#sending-text-again) |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
 | | `⇧⌘L` | Move [completed items](#tidying-completed-items) to the end of their list |
 | | `⌘B` / `⌘I` | Add or remove bold / italic |
@@ -127,6 +129,36 @@ Press `⇧⌘P` in a memo to open the search window. **Search Memos and Commands
 - **Commands**: run pinning, view mode, exports, templates, and more by name. Start with `>` to list only commands.
 - **Restored memos** [move into the current tab](saving.md#saving-on-your-mac) when you open them.
 - **Memos that are not saved** are included, because results are only shown on screen. `!m --find` does not find them.
+
+## Sending text again
+
+While [saving memos](saving.md#saving-on-your-mac) is on, QuickMemo keeps a history of the text you send to a terminal. Press `⌘Y` in a memo to list it, newest first, and type to search the text and tab names.
+
+| Key | Action |
+| --- | --- |
+| `↩` | Insert at the cursor |
+| `⌘↩` | Paste into this tab's terminal |
+| `⇧⌘↩` | The same, then press Enter |
+
+- Searching with `⇧⌘P` also lists matching history below memos and commands.
+- Sending the same text again moves it to the top instead of adding a copy. The newest 500 items are kept.
+- See [Send history](saving.md#send-history) for how long it is kept and what is left out.
+
+## Importing terminal output
+
+Press `⇧⌘I` in a memo to insert the text shown in its tab as a code block at the cursor. **Import Terminal Output** in the memo's **⋯** menu does the same. `⌘Z` undoes it.
+
+| Terminal | What is imported |
+| --- | --- |
+| Ghostty | The selection, or the last 50 lines if nothing is selected |
+| WezTerm, Terminal.app | The last 50 lines |
+| iTerm2, Orca | The text on screen, up to 50 lines |
+| Warp and others | Not supported. Copy in the terminal and paste into the memo with `⌘V` |
+
+- **In Ghostty, the clipboard is used while importing** and put back afterwards. A clipboard history app may record the location of a temporary file.
+- **Tested**: reading with `wezterm cli get-text` in WezTerm. The other terminals have not been tested yet.
+- Imported text is part of the memo: it is saved if saving is on, and a [secret](saving.md#when-a-secret-is-found) in it stops the memo from being saved.
+- If you switch tabs or pages while importing, it is canceled so that nothing is written to another memo.
 
 ## Sending instructions one at a time
 

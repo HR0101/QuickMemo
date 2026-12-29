@@ -16,6 +16,7 @@ test:
 		Sources/Shared/PageMoves.swift \
 		Sources/Shared/PageTitles.swift \
 		Sources/Shared/PageSearch.swift \
+		Sources/Shared/SendHistory.swift \
 		Sources/Shared/GlobalHotkey.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \
@@ -31,6 +32,7 @@ test:
 		Sources/Shared/PromptTemplates.swift \
 		Sources/Shared/TerminalContext.swift \
 		Sources/Shared/TerminalDelivery.swift \
+		Sources/Shared/TerminalOutput.swift \
 		Tests/QuickMemoTests.swift \
 		-o build/quick-memo-tests
 	./build/quick-memo-tests

@@ -104,6 +104,11 @@ struct QuickMemoTestsRunner {
             testRestoreDeletedMemo()
             testMemoSearch()
             testPageSearch()
+            testSendHistory()
+            try testSendHistoryFile()
+            testTerminalReadRoute()
+            testTerminalOutput()
+            try testGhosttyExport()
             testSecretDetector()
             testSecretBlocksSaving()
             testSecretPermission()
@@ -2302,6 +2307,199 @@ struct QuickMemoTestsRunner {
             store.applyText(secret, replace: true, for: "t")
             expectEqual(store.session(for: "t")?.isSavable, false, "clearing a memo forgets the permission")
         }
+    }
+
+    private mutating func testSendHistory() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func item(_ text: String, daysAgo: Double, memo: String = "t:1", tab: String = "zsh") -> SentText {
+            SentText(sentAt: now.addingTimeInterval(-daysAgo * 86_400), contextID: memo, tabName: tab, text: text)
+        }
+
+        // 残してよい文章
+        let secret = Self.fakeSecret("gh" + "p_", 36)
+        let normal = MemoSession(contextID: "t:1", pages: [MemoPage(text: "メモ")])
+        let excluded = MemoSession(contextID: "t:2", isExcludedFromSaving: true)
+        let blocked = MemoSession(contextID: "t:3", pages: [MemoPage(text: "前半"), MemoPage(text: secret)])
+        var allowed = blocked
+        allowed.allowsSecrets = true
+        expect(blocked.isBlockedBySecret && !allowed.isBlockedBySecret, "the sample memo has a secret")
+        expect(SentText.isRecordable("指示", source: normal, target: normal), "normal text is recorded")
+        expect(SentText.isRecordable("指示", source: nil, target: nil), "text without a memo is recorded")
+        expect(!SentText.isRecordable("指示", source: excluded, target: normal), "text from a no-save memo is not recorded")
+        expect(!SentText.isRecordable("指示", source: normal, target: excluded), "text sent to a no-save memo's tab is not recorded")
+        expect(!SentText.isRecordable("前半", source: blocked, target: normal), "text from a memo held back for a secret is not recorded")
+        expect(SentText.isRecordable("前半", source: allowed, target: normal), "other text of an allowed memo is recorded")
+        expect(!SentText.isRecordable(secret, source: allowed, target: normal), "a secret is not recorded even if its memo is saved")
+        expect(!SentText.isRecordable(" \n", source: normal, target: normal), "blank text is not recorded")
+
+        // 追加と期限
+        var history = SendHistory([item("古い", daysAgo: 8), item("新しい", daysAgo: 1)])
+        expectEqual(history.items.map(\.text), ["新しい", "古い"], "newest first")
+        history.add(item("古い", daysAgo: 0, tab: "docs"))
+        expectEqual(history.items.map(\.text), ["古い", "新しい"], "sending the same text again moves it to the top")
+        expectEqual(history.items.first?.tabName, "docs", "with the latest tab")
+        history.add(item("期限切れ", daysAgo: 8))
+        history.removeExpired(retention: .sevenDays, now: now)
+        expectEqual(history.items.map(\.text), ["古い", "新しい"], "expired text is removed")
+        history.add(item("ずっと前", daysAgo: 999))
+        history.removeExpired(retention: .forever, now: now)
+        expectEqual(history.items.count, 3, "Keep Forever removes nothing")
+        for index in 0..<(SendHistory.maxCount + 5) {
+            history.add(item("\(index)", daysAgo: 0))
+        }
+        expectEqual(history.items.count, SendHistory.maxCount, "the number of items is limited")
+        expectEqual(history.items.first?.text, "\(SendHistory.maxCount + 4)", "the newest items are kept")
+
+        // 「保存しない」に変えたメモ
+        var mixed = SendHistory([
+            item("同じメモ", daysAgo: 1, memo: "t:2"), item("再起動の前", daysAgo: 2, memo: "old"), item("別のメモ", daysAgo: 3),
+        ])
+        mixed.removeAll(from: MemoSession(
+            contextID: "t:2", pages: [MemoPage(text: "見出し\n再起動の前\n続き")], isExcludedFromSaving: true
+        ))
+        expectEqual(mixed.items.map(\.text), ["別のメモ"], "text from the memo is removed, even if its tab has changed")
+
+        // 検索
+        let searched = SendHistory([
+            item("# 設計を直して\nAPI の方針に合わせる", daysAgo: 1), item("ＡＰＩのテスト", daysAgo: 2, tab: "設計"),
+            item("ほかの指示", daysAgo: 3),
+        ])
+        expectEqual(searched.search("").count, 3, "everything without a query")
+        expectEqual(searched.search("api").map(\.title), ["設計を直して", "ＡＰＩのテスト"], "width and case are ignored")
+        expectEqual(searched.search("設計 テスト").map(\.title), ["ＡＰＩのテスト"], "tab names match too")
+        expectEqual(searched.search("api").map { $0.snippet(for: "api") }, ["API の方針に合わせる", nil], "a line is shown only if needed")
+    }
+
+    private mutating func testSendHistoryFile() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = SendHistoryFile(url: directory.appendingPathComponent("data/history.jsonl"))
+        expectEqual(file.load(), SendHistory(), "no file means no history")
+
+        let first = SentText(sentAt: Date(timeIntervalSince1970: 100), contextID: "t:1", tabName: "api", text: "1行目\n2行目")
+        let second = SentText(sentAt: Date(timeIntervalSince1970: 200), contextID: "t:2", tabName: "docs", text: "次")
+        let history = SendHistory([first, second])
+        try file.save(history)
+        expectEqual(file.load(), history, "the history survives a restart")
+        let lines = try String(contentsOf: file.url, encoding: .utf8).split(separator: "\n")
+        expectEqual(lines.count, 2, "one line per item")
+        expect(lines.first?.contains("1行目") == true, "the oldest item comes first")
+        expectEqual(permissions(of: file.url), 0o600, "only the user can read the history")
+        for _ in 0..<2 {
+            let values = try URL(fileURLWithPath: file.url.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            expectEqual(values.isExcludedFromBackup, true, "the history stays out of backups")
+            try file.save(history)
+        }
+
+        let whole = try Data(contentsOf: file.url)
+        try whole.dropLast(20).write(to: file.url)
+        expectEqual(file.load().items, [first], "a half-written line does not lose the others")
+
+        try file.save(SendHistory())
+        expect(!FileManager.default.fileExists(atPath: file.url.path), "an empty history leaves no file")
+        try file.delete()
+    }
+
+    private mutating func testTerminalReadRoute() {
+        func route(_ id: String, handle: String? = nil, bundleID: String? = nil) -> TerminalReadRoute? {
+            TerminalReadRoute.route(contextID: id, terminalHandle: handle, knownBundleID: bundleID)
+        }
+        expectEqual(route("ghostty:tab-1"), .ghostty(tabID: "tab-1"), "Ghostty")
+        expectEqual(route("iterm2:ABC"), .iterm2(sessionID: "ABC"), "iTerm2")
+        expectEqual(route("wezterm:3"), .wezterm(paneID: 3), "WezTerm")
+        expectEqual(route("orca:tab", handle: "term_1"), .orca(terminalHandle: "term_1"), "Orca")
+        let tty = "tty:/dev/ttys001"
+        expectEqual(route(tty, bundleID: TerminalBundleID.terminalApp), .terminalApp(ttyPath: "/dev/ttys001"), "Terminal.app")
+        for (id, bundleID) in [
+            (tty, nil), (tty, "com.example.terminal"), (TerminalContextID.warp, TerminalBundleID.warp), ("orca:tab", nil),
+            ("ghostty:default", nil), (TerminalContextID.global, TerminalBundleID.terminalApp), ("saved:1", nil),
+        ] {
+            expectEqual(route(id, bundleID: bundleID), nil, "\(id) cannot be read")
+        }
+        let script = TerminalScripts.ghosttyExport(.selection, tabID: "a\"b")
+        expect(script.contains(#"is wantedTabID"#) && script.contains(#""a\"b""#), "the tab ID is escaped")
+        expect(script.contains(#""write_selection_file:copy,plain""#), "the selection is written as plain text")
+        expect(!script.contains("activate") && !script.contains("select tab"), "reading does not change what is shown")
+        expectEqual(WezTermCLI.readArguments(paneID: 3).suffix(2), ["--start-line", "-50"], "WezTerm reads past the screen")
+    }
+
+    private mutating func testTerminalOutput() {
+        func block(_ text: String, isSelection: Bool = false) -> String? {
+            TerminalOutput(text: text, isSelection: isSelection).codeBlock
+        }
+        expectEqual(block("\n$ make test   \n\n  ok\n   \n\n"), "```\n$ make test\n\n  ok\n```", "padding is removed")
+        expectEqual(block(" \n\n"), nil, "nothing to import")
+        expectEqual(block("a\r\nb\u{1b}[31mc\u{0}"), "```\na\nb[31mc\n```", "control characters are removed")
+        expectEqual(block("````\ncode\n````"), "`````\n````\ncode\n````\n`````", "a longer fence than the text has")
+        let long = (1...80).map(String.init).joined(separator: "\n")
+        expectEqual(block(long)?.split(separator: "\n").dropFirst().first, "31", "only the last lines of the screen")
+        expectEqual(block(long, isSelection: true)?.split(separator: "\n").count, 82, "the whole selection")
+
+        func json(_ source: String?) -> Data {
+            let field = source.map { #", "source": "\#($0)""# } ?? ""
+            return Data(#"{"ok": true, "result": {"terminal": {"handle": "t", "tail": ["$ ls", "a b"]\#(field)}}}"#.utf8)
+        }
+        expectEqual(OrcaCLI.screenText(fromReadJSON: json("screen")), "$ ls\na b", "Orca's screen")
+        expectEqual(OrcaCLI.screenText(fromReadJSON: json(nil)), "$ ls\na b", "older Orca versions")
+        expectEqual(OrcaCLI.screenText(fromReadJSON: json("screen-unavailable")), nil, "repainted lines are not used")
+        expectEqual(OrcaCLI.screenText(fromReadJSON: Data("{}".utf8)), nil, "an unexpected answer")
+    }
+
+    private mutating func testGhosttyExport() throws {
+        let directory = try makeTemporaryDirectory()
+        let outside = try makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let manager = FileManager.default
+        func folder(_ character: Character) -> URL {
+            directory.appendingPathComponent(String(repeating: character, count: 22), isDirectory: true)
+        }
+        func write(_ text: String, to folder: URL, name: String = "screen.txt") throws {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        func exists(_ url: URL) -> Bool { manager.fileExists(atPath: url.path) }
+
+        try write("前からある", to: folder("a"))
+        let export = GhosttyExport(directory: directory)
+        expectEqual(export.take(.screen), nil, "a file from before the request is not used")
+        expect(exists(folder("a")), "and is not deleted")
+
+        try write("画面", to: folder("b"))
+        expectEqual(export.take(.selection), nil, "the screen is not mistaken for a selection")
+        expectEqual(export.take(.screen), "画面", "the new file is read")
+        expect(!exists(folder("b")) && exists(folder("a")), "and only that file is deleted")
+
+        try write("一つ目", to: folder("c"))
+        try write("二つ目", to: folder("d"))
+        expectEqual(export.take(.screen), nil, "nothing is read if there are two")
+        expect(exists(folder("c")) && exists(folder("d")), "nor deleted")
+        try manager.removeItem(at: folder("c"))
+        try manager.removeItem(at: folder("d"))
+
+        // 関係のないフォルダと，ほかの場所へのリンク
+        try write("別のアプリ", to: directory.appendingPathComponent("com.example.app"))
+        try write("画面", to: folder("e"))
+        try write("ほかのファイル", to: folder("e"), name: "note.txt")
+        expectEqual(export.take(.screen), nil, "a folder with other files is not Ghostty's")
+        try write("外のファイル", to: outside)
+        try manager.createSymbolicLink(at: folder("f"), withDestinationURL: outside)
+        expectEqual(export.take(.screen), nil, "a link to another folder is not followed")
+        try manager.createDirectory(at: folder("g"), withIntermediateDirectories: true)
+        try manager.createSymbolicLink(
+            at: folder("g").appendingPathComponent("screen.txt"), withDestinationURL: outside.appendingPathComponent("screen.txt")
+        )
+        expectEqual(export.take(.screen), nil, "a link to another file is not followed")
+        expect(exists(outside.appendingPathComponent("screen.txt")), "files elsewhere are not deleted")
+        try manager.removeItem(at: folder("g"))
+
+        // 過去の出力を含む大きなファイル
+        try write(String(repeating: "過去の出力\n", count: 100_000) + "最後の行\n", to: folder("h"))
+        let tail = export.take(.screen)
+        expect(tail?.hasSuffix("過去の出力\n最後の行\n") == true, "the end of a large file is read")
+        expect(tail?.hasPrefix("過去の出力\n") == true && (tail?.utf8.count ?? 0) <= 1_048_576, "from the start of a line")
     }
 
     private mutating func testPageSearch() {

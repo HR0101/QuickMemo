@@ -282,6 +282,14 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    var hasSendHistory: Bool {
+        !saver.history.items.isEmpty
+    }
+
+    func deleteSendHistory() {
+        update { saver.deleteHistory() }
+    }
+
     var tabCloseAction: TabCloseAction {
         get { archiver.tabCloseAction }
         set { update { archiver.setTabCloseAction(newValue) } }
@@ -637,6 +645,7 @@ private struct DisplaySettingsView: View {
 
 private struct SavingSettingsView: View {
     @ObservedObject var model: SettingsModel
+    @State private var isConfirmingDeletion = false
 
     var body: some View {
         Form {
@@ -670,6 +679,28 @@ private struct SavingSettingsView: View {
                 .disabled(!model.saver.cloud.isAvailable && !model.copiesToCloud)
                 if model.copiesToCloud {
                     Button(L10n.tr(ja: "iCloud のフォルダを開く", en: "Open iCloud Folder"), action: model.openCloudFolder)
+                }
+            }
+            Section {
+                LabeledContent {
+                    Button(L10n.tr(ja: "すべて削除…", en: "Delete All…")) { isConfirmingDeletion = true }
+                        .disabled(!model.hasSendHistory)
+                } label: {
+                    SettingLabel(
+                        title: L10n.tr(ja: "送信履歴", en: "Send History"),
+                        note: L10n.tr(
+                            ja: "送った文章を，メモと同じ期間だけ残します．暗号化しません．",
+                            en: "Text you sent to a terminal, kept as long as memos. Not encrypted."
+                        )
+                    )
+                }
+                .confirmationDialog(
+                    L10n.tr(ja: "送信履歴をすべて削除しますか？", en: "Delete all send history?"),
+                    isPresented: $isConfirmingDeletion
+                ) {
+                    Button(L10n.tr(ja: "削除", en: "Delete"), role: .destructive, action: model.deleteSendHistory)
+                } message: {
+                    Text(L10n.tr(ja: "元に戻せません．メモは消しません．", en: "This cannot be undone. Memos are not deleted."))
                 }
             }
             Section {

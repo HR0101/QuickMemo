@@ -9,20 +9,37 @@ final class MemoSaver {
 
     let cloud: CloudMemoSaver
     private let file: MemoArchiveFile
+    private let historyFile: SendHistoryFile
     private weak var controller: MemoWindowController?
     private weak var watcher: TerminalContextWatcher?
     private var pendingSave: DispatchWorkItem?
     private var lastSaved: [SavedMemo]?
-    private(set) var lastErrorMessage: String? {
-        didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
+    /// ターミナルへ送った文章．保存がオフの間は空にする．
+    private(set) var history = SendHistory()
+    /// 「保存しない」にしたメモのうち，送った文章を履歴から消し終えたもの．
+    private var excludedContextIDs: Set<String> = []
+    private var memoErrorMessage: String? {
+        didSet { if memoErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    private(set) var historyErrorMessage: String? {
+        didSet { if historyErrorMessage != oldValue { onErrorChanged?() } }
+    }
+    var lastErrorMessage: String? {
+        memoErrorMessage ?? historyErrorMessage
     }
     /// 失敗した理由が変わったときに呼ぶ．
     var onErrorChanged: (() -> Void)?
 
-    init(controller: MemoWindowController, watcher: TerminalContextWatcher, file: MemoArchiveFile = MemoArchiveFile()) {
+    init(
+        controller: MemoWindowController,
+        watcher: TerminalContextWatcher,
+        file: MemoArchiveFile = MemoArchiveFile(),
+        historyFile: SendHistoryFile = SendHistoryFile()
+    ) {
         self.controller = controller
         self.watcher = watcher
         self.file = file
+        self.historyFile = historyFile
         cloud = CloudMemoSaver(controller: controller)
         cloud.onRecordsChanged = { [weak self] in
             self?.saveToDisk()
@@ -38,6 +55,8 @@ final class MemoSaver {
 
     func restore() {
         guard retention.isEnabled else { return }
+        history = historyFile.load()
+        updateHistory { $0.removeExpired(retention: retention, now: Date()) }
         let restored = MemoArchiver.restoredMemos(from: file.load(), retention: retention, now: Date())
         for memo in restored {
             guard let terminal = memo.terminal else { continue }
@@ -75,8 +94,10 @@ final class MemoSaver {
         pendingSave = nil
         guard retention.isEnabled, let controller else { return }
 
+        let sessions = controller.allSessions()
+        pruneHistory(for: sessions)
         let memos = MemoArchiver.savedMemos(
-            from: controller.allSessions(),
+            from: sessions,
             retention: retention,
             now: Date(),
             terminal: { [weak watcher] in watcher?.terminalOwner(for: $0) }
@@ -85,9 +106,9 @@ final class MemoSaver {
         do {
             try file.save(memos)
             lastSaved = memos
-            lastErrorMessage = nil
+            memoErrorMessage = nil
         } catch {
-            lastErrorMessage = error.localizedDescription
+            memoErrorMessage = error.localizedDescription
             fputs("QuickMemo failed to save memos: \(error.localizedDescription)\n", stderr)
         }
     }
@@ -95,7 +116,8 @@ final class MemoSaver {
     func setRetention(_ newValue: MemoRetention) {
         AppPreferences.shared.memoRetention = newValue
         lastSaved = nil
-        lastErrorMessage = nil
+        memoErrorMessage = nil
+        historyErrorMessage = nil
         if newValue.isEnabled {
             saveNow()
             return
@@ -105,7 +127,55 @@ final class MemoSaver {
         do {
             try file.deleteAll()
         } catch {
-            lastErrorMessage = error.localizedDescription
+            memoErrorMessage = error.localizedDescription
+        }
+        deleteHistory()
+    }
+
+    // MARK: - 送信履歴
+
+    /// 送った文章を，メモと同じ設定で残す．
+    func recordSent(_ item: SentText) {
+        guard retention.isEnabled else { return }
+        updateHistory { history in
+            history.add(item)
+            history.removeExpired(retention: retention, now: Date())
+        }
+    }
+
+    func deleteHistory() {
+        history = SendHistory()
+        do {
+            try historyFile.delete()
+            historyErrorMessage = nil
+        } catch {
+            historyErrorMessage = error.localizedDescription
+        }
+    }
+
+    /// 期限が切れた文章と，「保存しない」に変えたメモの文章を消す．
+    private func pruneHistory(for sessions: [MemoSession]) {
+        let excluded = sessions.filter(\.isExcludedFromSaving)
+        updateHistory { history in
+            history.removeExpired(retention: retention, now: Date())
+            for session in excluded where !excludedContextIDs.contains(session.contextID) {
+                history.removeAll(from: session)
+            }
+        }
+        excludedContextIDs = Set(excluded.map(\.contextID))
+    }
+
+    private func updateHistory(_ change: (inout SendHistory) -> Void) {
+        var updated = history
+        change(&updated)
+        guard updated != history else { return }
+        history = updated
+        do {
+            try historyFile.save(updated)
+            historyErrorMessage = nil
+        } catch {
+            historyErrorMessage = error.localizedDescription
+            fputs("QuickMemo failed to save the send history: \(error.localizedDescription)\n", stderr)
         }
     }
 }
