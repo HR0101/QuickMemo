@@ -7,7 +7,8 @@ public indirect enum MarkdownBlock: Sendable, Equatable {
     case paragraph(lines: [String])
     case listItem(depth: Int, marker: MarkdownListMarker, lines: [String])
     case quote([MarkdownBlock])
-    case code(lines: [String])
+    /// language は，開始行の記号の後ろに書いた言語名．
+    case code(language: String?, lines: [String])
     case table(MarkdownTable)
     case rule
 }
@@ -144,7 +145,7 @@ public enum MarkdownParser {
             if let fence = codeFence(at: index, in: lines) {
                 endParagraph()
                 listIndents = []
-                result.append(.code(lines: fence.lines))
+                result.append(.code(language: fence.language, lines: fence.lines))
                 index = fence.nextIndex
                 continue
             }
@@ -227,8 +228,12 @@ public enum MarkdownParser {
     }
 
     /// 閉じられていないコードブロックは，末尾まで続くとみなす．
-    private static func codeFence(at start: Int, in lines: [Line]) -> (lines: [String], nextIndex: Int)? {
+    private static func codeFence(
+        at start: Int, in lines: [Line]
+    ) -> (language: String?, lines: [String], nextIndex: Int)? {
         guard let opening = match(fenceRegex, lines[start].text), let character = opening[2].first else { return nil }
+        // 言語名の後ろには，ファイル名などが続くことがある．
+        let language = lines[start].text.dropFirst(opening[0].count).split(whereSeparator: \.isWhitespace).first
         var code: [String] = []
         var index = start + 1
         while index < lines.count {
@@ -242,7 +247,7 @@ public enum MarkdownParser {
             let shared = zip(text, opening[1]).prefix { $0 == $1 }.count
             code.append(String(text.dropFirst(shared)))
         }
-        return (code, index)
+        return (language.map(String.init), code, index)
     }
 
     private static func table(at start: Int, in lines: [Line]) -> (table: MarkdownTable, nextIndex: Int)? {
@@ -323,6 +328,63 @@ public enum MarkdownParser {
             let range = result.range(at: group)
             return range.location == NSNotFound ? "" : source.substring(with: range)
         }
+    }
+}
+
+// MARK: - 行ごとの役割
+
+extension MarkdownParser {
+    /// 元の文章の 1 行と，リストの中での役割．行を並べ替えたり取り出したりする処理で使う．
+    struct OutlineLine {
+        enum Role {
+            case blank
+            case item(marker: MarkdownListMarker, text: String)
+            /// 項目ではない行．コードの中の `- [ ]` も含む．
+            case other
+        }
+
+        var text: String
+        /// 元の文章での行頭の位置（UTF-16 単位）．
+        var offset: Int
+        /// 字下げの幅．コードの中の行は，開始行の幅にそろえる．
+        var indent: Int
+        var role: Role
+        /// 閉じられていないコードブロックの開始行か．後ろの行は，すべてコードになっている．
+        var opensUnclosedCode = false
+    }
+
+    /// 親の項目からこの幅以上字下げされていれば，子の項目とみなす．
+    static var childIndent: Int { nestedIndent }
+
+    /// 閲覧モードと同じ規則で，各行の役割を調べる．引用の中のリストは項目とみなさない．
+    static func outline(of text: String) -> [OutlineLine] {
+        let lines = lines(of: text)
+        var result: [OutlineLine] = []
+
+        func append(_ range: Range<Int>, indent: Int) {
+            result += lines[range].map { OutlineLine(text: $0.text, offset: $0.offset, indent: indent, role: .other) }
+        }
+
+        while result.count < lines.count {
+            let index = result.count
+            let line = lines[index]
+            let indent = indentWidth(of: line.text)
+            if line.isBlank {
+                result.append(OutlineLine(text: line.text, offset: line.offset, indent: indent, role: .blank))
+            } else if let fence = codeFence(at: index, in: lines) {
+                append(index..<fence.nextIndex, indent: indent)
+                // 閉じる行があれば，コードの行数は開始行と終了行の分だけ少ない．
+                result[index].opensUnclosedCode = fence.lines.count == fence.nextIndex - index - 1
+            } else if let table = table(at: index, in: lines) {
+                append(index..<table.nextIndex, indent: indent)
+            } else if match(ruleRegex, line.text) == nil, let item = listLine(line) {
+                let role = OutlineLine.Role.item(marker: item.marker, text: item.text)
+                result.append(OutlineLine(text: line.text, offset: line.offset, indent: item.indent, role: role))
+            } else {
+                append(index..<(index + 1), indent: indent)
+            }
+        }
+        return result
     }
 }
 

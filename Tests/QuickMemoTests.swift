@@ -1,6 +1,19 @@
 import Darwin
 import Foundation
 
+/// 失敗したときに同じ入力で調べ直せるよう，毎回同じ順に値を返す乱数（SplitMix64）．
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+    }
+}
+
 @main
 struct QuickMemoTestsRunner {
     private var failures: [String] = []
@@ -45,13 +58,20 @@ struct QuickMemoTestsRunner {
             testEditorHelpers()
             testGlobalHotkey()
             testMarkdownBlocks()
+            testMovingCompletedItems()
+            testRemovingCompletedItems()
+            testMarkdownMarks()
+            testMovingLines()
+            testPastingURL()
             testMarkdownInline()
             testMarkdownKeepsText()
+            testChecklistOutline()
             try testViewMode()
             testOrcaLayoutParser()
             testOrcaActiveWorkspace()
             testTerminalDetection()
             testControllingTTY()
+            testSendQueue()
             testTerminalSendRouter()
             testTerminalScripts()
             testWezTermCLI()
@@ -216,6 +236,137 @@ struct QuickMemoTestsRunner {
         )
     }
 
+    /// 選択範囲を `‹` と `›` で，カーソルを `|` で表した文章．
+    private func parseSelection(_ marked: String) -> (text: String, selection: NSRange) {
+        let start = (marked as NSString).range(of: marked.contains("‹") ? "‹" : "|").location
+        let end = marked.contains("›") ? (marked as NSString).range(of: "›").location - 1 : start
+        let text = marked.filter { !"‹›|".contains($0) }
+        return (text, NSRange(location: start, length: end - start))
+    }
+
+    private func describe(_ edit: TextEdit, in text: String) -> String {
+        let result = NSMutableString(string: edit.applied(to: text))
+        if edit.selection.length > 0 {
+            result.insert("›", at: NSMaxRange(edit.selection))
+            result.insert("‹", at: edit.selection.location)
+        } else {
+            result.insert("|", at: edit.selection.location)
+        }
+        return result as String
+    }
+
+    private mutating func testMarkdownMarks() {
+        /// もう一度押すと，元に戻ることも調べる．
+        func check(_ mark: MarkdownMark, _ before: String, _ after: String?, _ message: String, isReversible: Bool = true) {
+            let (text, selection) = parseSelection(before)
+            let edit = MarkdownEditing.toggle(mark, in: text, selection: selection)
+            expectEqual(edit.map { describe($0, in: text) }, after, message)
+            guard isReversible, let edit else { return }
+            let changed = edit.applied(to: text)
+            let undone = MarkdownEditing.toggle(mark, in: changed, selection: edit.selection)
+            expectEqual(undone?.applied(to: changed), text, "\(message) (again)")
+        }
+        check(.bold, "確認‹テスト›です", "確認**‹テスト›**です", "bold")
+        check(.italic, "‹a›", "*‹a›*", "italic")
+        check(.strikethrough, "‹a b›", "~~‹a b›~~", "strikethrough")
+        check(.code, "‹ls -l›", "`‹ls -l›`", "code")
+        check(.bold, "‹**a**›", "‹a›", "bold selected with its marks is removed", isReversible: false)
+        check(.italic, "**‹a›**", "***‹a›***", "italic is added to bold")
+        check(.italic, "***‹a›***", "**‹a›**", "italic is removed from bold italic")
+        check(.bold, "‹***a***›", "‹*a*›", "bold is removed from bold italic", isReversible: false)
+        check(.bold, "x‹ a ›y", "x **‹a›** y", "spaces stay outside")
+        check(.bold, "‹  ›", nil, "spaces alone are left alone")
+        check(
+            .bold, "‹- [ ] a\n\n  2. b\n# c\n> - d›", "- [ ] ‹**a**\n\n  2. **b**\n# **c**\n> - **d**›",
+            "every line is marked after its list, heading and quote marks"
+        )
+        check(.bold, "‹**a**\nb›", "‹**a**\n**b**›", "a partly bold selection becomes bold", isReversible: false)
+        check(.code, "‹a`b›", "`` ‹a`b› ``", "code with a backquote uses longer marks", isReversible: false)
+        check(.code, "‹`` a`b ``›", "‹a`b›", "and they are removed together", isReversible: false)
+        // 前後に記号があっても，1 つの組とは限らない．
+        check(.bold, "‹**a** と **b**›", "**‹a と b›**", "separate bold words become one", isReversible: false)
+        check(.bold, "**‹a** と **b›**", "**‹a と b›**", "selected from inside one word to inside another", isReversible: false)
+        check(.bold, "‹x **a** y›", "**‹x a y›**", "a bold word in the middle", isReversible: false)
+        check(.bold, "‹x ***a*** y›", "**‹x *a* y›**", "italic is kept", isReversible: false)
+        check(.italic, "‹*a* **b** *c*›", "*‹a **b** c›*", "bold is kept", isReversible: false)
+        check(.strikethrough, "‹~~a~~ b ~~c~~›", "~~‹a b c›~~", "separate strikethrough", isReversible: false)
+        check(.code, "‹`npm test` と `npm run build`›", "`‹npm test と npm run build›`", "separate code", isReversible: false)
+        // 装飾の一部だけを選んでいれば，そこだけ外す．
+        check(.bold, "**とても‹重要›な点**", "**とても**‹重要›**な点**", "a part in the middle", isReversible: false)
+        check(.bold, "x **‹重要›な点**", "x ‹重要›**な点**", "a part at the start", isReversible: false)
+        check(.bold, "**重要な‹点›** x", "**重要な**‹点› x", "a part at the end", isReversible: false)
+        check(.bold, "- **very ‹important› thing**", "- **very** ‹important› **thing**", "spaces move out of the marks", isReversible: false)
+        check(.italic, "***‹a›b***", nil, "nothing changes when the marks would no longer match")
+        check(.code, "`npm ‹test›`", "`npm` ‹test›", "a part of code", isReversible: false)
+        check(.bold, "**a**‹b›", "**a****‹b›**", "next to a bold word", isReversible: false)
+        check(.bold, "‹a `**b**` c›", "**‹a `**b**` c›**", "marks in code are text")
+        check(.bold, "a|b", "a**|**b", "an empty pair")
+        check(.italic, "**|**", "***|***", "an empty pair inside another")
+        check(.code, "``|``", "```|```", "a fence is not an empty pair", isReversible: false)
+        check(.bold, "|", "**|**", "an empty memo")
+        for mark in MarkdownMark.allCases {
+            let edit = MarkdownEditing.toggle(mark, in: "日本語", selection: NSRange(location: 1, length: 1))
+            let runs = MarkdownParser.runs(in: edit?.applied(to: "日本語") ?? "")
+            expect(runs.count == 3 && runs[1].text == "本" && !runs[1].style.isEmpty, "view mode shows it: \(mark)")
+        }
+    }
+
+    private mutating func testMovingLines() {
+        func check(_ before: String, up: String?, down: String?, _ message: String) {
+            let (text, selection) = parseSelection(before)
+            let moved = [true, false].map { MarkdownEditing.moveLines(in: text, selection: selection, up: $0) }
+            expectEqual(moved[0].map { describe($0, in: text) }, up, "\(message) (up)")
+            expectEqual(moved[1].map { describe($0, in: text) }, down, "\(message) (down)")
+        }
+        check("a\nb|b\nc", up: "b|b\na\nc", down: "a\nc\nb|b", "one line")
+        check("a|", up: nil, down: nil, "a single line")
+        check("|", up: nil, down: nil, "an empty memo")
+        check("a\nb\n|", up: "a\n|\nb", down: nil, "the empty last line")
+        check("a\nb|\n", up: "b|\na\n", down: "a\n\nb|", "above the empty last line")
+        check("a\r\nb|", up: "b|\r\na", down: nil, "line breaks stay where they are")
+        check("a\n‹b\nc›c\nd", up: "‹b\nc›c\na\nd", down: "a\nd\n‹b\nc›c", "several lines")
+        check("a\n‹b\n›c\nd", up: "‹b\n›a\nc\nd", down: "a\nc\n‹b\n›d", "a whole line selected with its line break")
+        check("a\n‹b\n›c", up: "‹b\n›a\nc", down: "a\nc\n‹b›", "to the end without a line break")
+
+        func copied(_ before: String, up: Bool) -> String {
+            let (text, selection) = parseSelection(before)
+            return describe(MarkdownEditing.duplicateLines(in: text, selection: selection, up: up), in: text)
+        }
+        expectEqual(copied("a\nb|c\nd", up: false), "a\nbc\nb|c\nd", "duplicate below")
+        expectEqual(copied("a\nb|c\nd", up: true), "a\nb|c\nbc\nd", "duplicate above")
+        expectEqual(copied("a|", up: false), "a\na|", "duplicate the last line")
+        expectEqual(copied("‹a\nb›\r\n", up: false), "a\nb\r\n‹a\nb›\r\n", "duplicate several lines")
+    }
+
+    private mutating func testPastingURL() {
+        let url = "https://example.com/a?b=1#c"
+        func check(_ before: String, _ after: String?, _ message: String, url pasted: String = "https://example.com/a?b=1#c") {
+            let (text, selection) = parseSelection(before)
+            let edit = MarkdownEditing.link(pasting: pasted, in: text, selection: selection)
+            expectEqual(edit.map { describe($0, in: text) }, after, message)
+        }
+        check("見て‹資料›ください", "見て[資料](\(url))|ください", "selected text becomes a link")
+        check("- [ ] ‹a b ›c", "- [ ] [a b](\(url))| c", "spaces stay outside", url: " \(url)\n")
+        check("‹a›", nil, "other text is pasted as it is", url: "text")
+        check("‹a›", nil, "several words are pasted as they are", url: "\(url) more")
+        for unsafe in ["file:///etc/hosts", "javascript:alert(1)", "example.com", "https://", ""] {
+            check("‹a›", nil, "not a web address: \(unsafe)", url: unsafe)
+        }
+        check("‹https://old.example.com›", nil, "a URL is replaced")
+        check("‹a\nb›", nil, "several lines are replaced")
+        check("‹  ›", nil, "spaces are replaced")
+        check("```\n‹a›\n```", nil, "not in a code block")
+        check("> ```\n> ‹a›", nil, "not in a quoted code block")
+        check("run `x ‹a› y`", nil, "not in code")
+        check("[‹a›](https://old.example.com)", nil, "not in another link")
+        check("‹[a](https://old.example.com)›", nil, "not around another link")
+        check("‹a]›", "[a\\]](\(url))|", "an unpaired bracket is escaped")
+        check("‹a[0]›", "[a[0]](\(url))|", "paired brackets are kept")
+        check("‹a›", "[a](https://ja.wikipedia.org/wiki/A_(B))|", "paired parentheses are kept", url: "https://ja.wikipedia.org/wiki/A_(B)")
+        check("‹a›", "[a](https://example.com/%29x)|", "an unpaired parenthesis is encoded", url: "https://example.com/)x")
+        check("‹a›", nil, "a URL too long to show as a link", url: "https://example.com/" + String(repeating: "x", count: 3_000))
+    }
+
     private mutating func testGlobalHotkey() {
         let letter: UInt16 = 40, space: UInt16 = 49, function5: UInt16 = 96, leftArrow: UInt16 = 123, returnKey: UInt16 = 36
 
@@ -280,9 +431,15 @@ struct QuickMemoTestsRunner {
         ], "blocks are parsed and checkboxes keep their source offset")
 
         expectEqual(MarkdownParser.blocks(in: "```swift\n# a\n- [ ] b\n\n```\n~~~\n```"), [
-            .code(lines: ["# a", "- [ ] b", ""]), .code(lines: ["```"]),
+            .code(language: "swift", lines: ["# a", "- [ ] b", ""]), .code(language: nil, lines: ["```"]),
         ], "nothing inside a fence is interpreted, and an unclosed fence runs to the end")
-        expectEqual(MarkdownParser.blocks(in: "  ```\n  a\n    b\nc\n  ```"), [.code(lines: ["a", "  b", "c"])], "the fence indent is removed")
+        expectEqual(MarkdownParser.blocks(in: "  ```\n  a\n    b\nc\n  ```"), [.code(language: nil, lines: ["a", "  b", "c"])], "the fence indent is removed")
+        for (fence, language) in [
+            ("```", nil), ("```  ", nil), ("``` bash", "bash"), ("~~~json title=\"a.json\"", "json"),
+            ("````c++", "c++"), ("  ```日本語", "日本語"),
+        ] as [(String, String?)] {
+            expectEqual(MarkdownParser.blocks(in: "\(fence)\na"), [.code(language: language, lines: ["a"])], "language of \(fence.debugDescription)")
+        }
 
         expectEqual(MarkdownParser.blocks(in: "表\n| a | b |\n|:-:|--:|\n| 1 \\| 2 | |\n| x | y | z |\n次"), [
             .paragraph(lines: ["表"]),
@@ -313,6 +470,99 @@ struct QuickMemoTestsRunner {
         expectEqual(MarkdownParser.blocks(in: " \n\n"), [], "a blank memo has no blocks")
     }
 
+    private mutating func testMovingCompletedItems() {
+        func check(_ text: String, _ expected: String?, _ message: String, count: Int? = nil) {
+            let result = ChecklistTidy.movingCompletedToEnd(in: text, selection: NSRange(location: 0, length: 0))
+            expectEqual(result?.text, expected, message)
+            if let count { expectEqual(result?.count, count, "\(message) (count)") }
+        }
+        check("", nil, "an empty memo has nothing to move")
+        check("- [ ] a\n- [x] b", nil, "a tidy list is left alone")
+        check("- [x] a\n- [x] b\n", nil, "a finished list is left alone")
+        check("- [x] a\n- [ ] b\n- [X] c\n- d\n- [ ] e", "- [ ] b\n- d\n- [ ] e\n- [x] a\n- [X] c", "the order is kept on both sides", count: 2)
+        check("- [x] a\r\n- [ ] b", "- [ ] b\r\n- [x] a", "line breaks stay where they are")
+        check(
+            "- [x] a\n  - 補足\n\n    続き\n- [ ] b\n  - [x] b1\n  - [ ] b2",
+            "- [ ] b\n  - [ ] b2\n  - [x] b1\n- [x] a\n  - 補足\n\n    続き",
+            "an item moves with its details, and children are sorted too", count: 2
+        )
+        check("- [x] a\n  - [ ] a1\n- [ ] b", nil, "an item with unfinished children is not finished")
+        check(
+            "- [x] a\n- [ ] b\n\n- [x] c\n- [ ] d", "- [ ] b\n- [x] a\n\n- [ ] d\n- [x] c",
+            "groups separated by a blank line are sorted separately"
+        )
+        check("- [x] a\n\n- [ ] b\n\n- [ ] c\n", "- [ ] b\n\n- [ ] c\n\n- [x] a\n", "a list with a blank line after every item is one group")
+        check("- [x] a\ntext\n- [ ] b", nil, "items do not cross other lines")
+        check("# A\n- [x] a\n- [ ] b\n# B\n- [ ] c", "# A\n- [ ] b\n- [x] a\n# B\n- [ ] c", "items stay under their heading")
+        check("```\n- [x] a\n- [ ] b\n```", nil, "code is left alone")
+        check(
+            "- [x] a\n  ```\n- [ ] no\n  ```\n- [ ] b", "- [ ] b\n- [x] a\n  ```\n- [ ] no\n  ```",
+            "code in an item moves with it"
+        )
+        check("- p\n  - [x] a\n text\n  - [ ] b", nil, "children do not cross their parent's lines")
+        check("  - [x] a\n- [ ] b", nil, "items with different indents do not become children")
+        check(
+            "- [x] a\n- [ ] b\n- [ ] c\n  ```\n  code", "- [ ] b\n- [x] a\n- [ ] c\n  ```\n  code",
+            "code that is not closed stays at the end"
+        )
+
+        func cursor(_ text: String, at location: Int) -> Int? {
+            ChecklistTidy.movingCompletedToEnd(in: text, selection: NSRange(location: location, length: 0))?.selection.location
+        }
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 7), 15, "the cursor follows its line")
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 10), 1, "the cursor follows a line that moves up")
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 17), 17, "the cursor stays at the end")
+    }
+
+    private mutating func testRemovingCompletedItems() {
+        func check(_ text: String, _ expected: String?, _ message: String, count: Int? = nil) {
+            let result = ChecklistTidy.removingCompleted(in: text, selection: NSRange(location: 0, length: 0))
+            expectEqual(result?.text, expected, message)
+            if let count { expectEqual(result?.count, count, "\(message) (count)") }
+            expectEqual(ChecklistTidy.hasCompleted(in: text), expected != nil, "\(message) (menu)")
+        }
+        check("- [ ] a\n- b\n[x] c", nil, "nothing is finished")
+        check("- [x] a", "", "the only item")
+        check("- [x] a\n- [ ] b\n- [x] c\n", "- [ ] b\n", "the last line break is kept", count: 2)
+        check("- [ ] a\n- [x] b", "- [ ] a", "no line break is added")
+        check("- [x] a\n  補足\n  - [x] a1\n- [ ] b", "- [ ] b", "details and finished children go together", count: 1)
+        check("- [x] a\n  - [x] a1\n  - [ ] a2\n  - note", "- [x] a\n  - [ ] a2\n  - note", "unfinished children are never deleted", count: 1)
+        check("- [ ] a\n\n- [x] b\n\n- [ ] c", "- [ ] a\n\n- [ ] c", "blank lines do not pile up")
+        check("text\n\n- [x] a\n\ntext", "text\n\ntext", "a finished list leaves one blank line")
+        check("# A\n- [x] a\n\ntext", "# A\n\ntext", "the blank line below is kept")
+        check("```\n- [x] a\n```\n> - [x] b", nil, "code and quotes are left alone")
+        check("- [x] a\n  ```\n  code\n- [ ] b", nil, "items after code that is not closed are never deleted")
+
+        func cursor(_ location: Int) -> Int? {
+            let selection = NSRange(location: location, length: 3)
+            return ChecklistTidy.removingCompleted(in: "- [x] a\n- [ ] b\n- [x] c", selection: selection)?.selection.location
+        }
+        expectEqual(cursor(3), 0, "the cursor moves to the next line that is left")
+        expectEqual(cursor(10), 2, "the cursor stays on its line")
+        expectEqual(cursor(18), 0, "the cursor moves to the last line")
+
+        // 並べ替えと削除を繰り返しても，未完了の項目が消えたり増えたりしない．
+        var generator = SeededGenerator(state: 28)
+        let parts = ["- [ ] ", "- [x] ", "  - [ ] ", "  - [x] ", "    - [x] ", "- ", "  ", "", "```", "# ", "text"]
+        for _ in 0..<300 {
+            let lines = (0..<12).map { "\(parts.randomElement(using: &generator) ?? "")" + "\($0)" }
+            let text = lines.map { $0.hasPrefix("```") ? "```" : $0 }.map { Int($0) == nil ? $0 : "" }.joined(separator: "\n")
+            let start = NSRange(location: 0, length: 0)
+            let moved = ChecklistTidy.movingCompletedToEnd(in: text, selection: start)?.text ?? text
+            let sorted = { (value: String) in value.components(separatedBy: "\n").sorted() }
+            guard sorted(moved) == sorted(text), ChecklistTidy.movingCompletedToEnd(in: moved, selection: start) == nil else {
+                expect(false, "moving keeps every line and is stable: \(text.debugDescription)")
+                break
+            }
+            let removed = ChecklistTidy.removingCompleted(in: text, selection: start)?.text ?? text
+            let open = { (value: String) in ChecklistOutline(value).allItems.filter { $0.boxOffset != nil && !$0.isChecked }.map(\.text) }
+            guard open(removed) == open(text), !ChecklistTidy.hasCompleted(in: removed) else {
+                expect(false, "deleting keeps every unfinished item: \(text.debugDescription)")
+                break
+            }
+        }
+    }
+
     private mutating func testMarkdownInline() {
         let link = URL(string: "https://example.com/a_b")
         expectEqual(MarkdownParser.runs(in: "a **b *c*** ~~d~~ `*e*`"), [
@@ -334,6 +584,59 @@ struct QuickMemoTestsRunner {
         ], "a plain URL ends before brackets and Japanese text")
         expectEqual(MarkdownParser.runs(in: "![図](https://example.com/a_b)"), [MarkdownRun("図", url: link)], "an image is shown as a link")
         expectEqual(MarkdownParser.runs(in: "\\*a\\* \\`"), [MarkdownRun("*a* `")], "escaped markers are shown")
+    }
+
+    private mutating func testChecklistOutline() {
+        /// 項目を「行の範囲:文章」で，子を括弧で囲んで表す．
+        func describe(_ groups: [[ChecklistItem]]) -> String {
+            groups.map { group in
+                group.map { item in
+                    let box = item.boxOffset == nil ? "" : (item.isChecked ? "x " : "o ")
+                    let children = item.children.isEmpty ? "" : "(\(describe(item.children)))"
+                    return "\(item.lines.lowerBound)-\(item.lines.upperBound - 1):\(box)\(item.text)\(children)"
+                }.joined(separator: ", ")
+            }.joined(separator: " / ")
+        }
+        func check(_ text: String, _ expected: String, _ message: String) {
+            expectEqual(describe(ChecklistOutline(text).lists), expected, message)
+        }
+
+        check("", "", "an empty memo has no lists")
+        check("- [ ] a\n- [x] b\n* c\n1. d", "0-0:o a, 1-1:x b, 2-2:c, 3-3:d", "every kind of item is a sibling")
+        check("- [ ] a\n  - [x] b\n    - c\n  - d\n- e", "0-3:o a(1-2:x b(2-2:c), 3-3:d), 4-4:e", "children follow the indent")
+        check("- a\n - b\n\t- c", "0-0:a, 1-2:b(2-2:c)", "one space is not a child, a tab is")
+        check("- [ ] a\n  more\n\n  after a blank\n\n- b\n", "0-3:o a, 5-5:b", "an item owns its indented lines, not the blanks after it")
+        check("- a\ntext\n- b\n# h\n- c", "0-0:a / 2-2:b / 4-4:c", "other lines end a list")
+        check("- a\n  - b\n detail\n  - c", "0-3:a(1-1:b / 3-3:c)", "a parent's line splits its children")
+        check("- [ ] a\n  ```sh\n- [ ] no\n\n  ```\n- [ ] b", "0-4:o a, 5-5:o b", "code inside an item belongs to it")
+        check("```\n- [ ] no\n```\n- [ ] a\n~~~\n- [ ] open", "3-3:o a", "code is never an item")
+        check("> - [ ] quoted\n- [ ] a", "1-1:o a", "a quoted list is left alone")
+        check("- - -\n- a", "1-1:a", "a rule is not an item")
+
+        // 閲覧モードのチェックボックスと，同じ位置を指すこと．
+        func boxes(_ blocks: [MarkdownBlock]) -> [Int] {
+            blocks.flatMap { block -> [Int] in
+                guard case .listItem(_, .checkbox(_, let offset), _) = block else { return [] }
+                return [offset]
+            }
+        }
+        let texts = [
+            "日本語👩‍👩‍👧\r\n+ [ ] a\r\n   * [X] b\r\n\r\n\t- [x] c\n1. [ ] d\n-  [ ]\n- [ ]e",
+            "- [ ] a\n  ```\n  - [ ] b\n  ```\n  - [x] c\n| x | y |\n|---|---|\n- [ ] | d\n\n- [ ] e",
+            "- [ ] a | b\n--- | ---\n- [ ] c\n````\n```\n- [ ] d\n````\n- [ ] f\n***\n    - [ ] g",
+        ]
+        for text in texts {
+            let outline = ChecklistOutline(text)
+            expectEqual(
+                outline.allItems.compactMap(\.boxOffset), boxes(MarkdownParser.blocks(in: text)),
+                "checkboxes are where view mode shows them: \(text.debugDescription)"
+            )
+            let source = text as NSString
+            for line in outline.lines {
+                let range = NSRange(location: line.offset, length: line.text.utf16.count)
+                expectEqual(source.substring(with: range), line.text, "every line keeps its place")
+            }
+        }
     }
 
     private mutating func testMarkdownKeepsText() {
@@ -532,6 +835,42 @@ struct QuickMemoTestsRunner {
         expectEqual(ControllingTTY.systemLookup(getpid())?.parentPID, getppid(), "sysctl lookup reads the parent PID")
     }
 
+    private mutating func testSendQueue() {
+        func pending(_ text: String) -> [String] {
+            SendQueue.pending(in: text).map(\.text)
+        }
+        expectEqual(pending(""), [], "nothing to send")
+        expectEqual(pending("text\n- plain\n- [x] done\n- [ ]\n- [ ]  \n"), [], "only unfinished items with text are sent")
+        expectEqual(pending("- [x] a\n- [ ] b  \ntext\n* [ ] c"), ["b", "c"], "items are sent from the top")
+        expectEqual(
+            pending("- [ ] 直して\n  - 理由\n    - 詳細\n  補足\n- [ ] 次"), ["直して\n- 理由\n  - 詳細\n補足", "次"],
+            "indented details go with the item, without the shared indent"
+        )
+        expectEqual(
+            pending("- [ ] run\n\n  ```sh\n  - [ ] x\n\n    ls\n  ```\n\n- [ ] b"), ["run\n\n```sh\n- [ ] x\n\n  ls\n```", "b"],
+            "code in an item is sent as it is"
+        )
+        expectEqual(
+            pending("- [ ] a\n  - [ ] a1\n    note\n  - [x] a2\n  end\n- [x] b\n  - [ ] b1"), ["a\nend", "a1\nnote", "b1"],
+            "child checkboxes are separate instructions"
+        )
+        expectEqual(pending("> - [ ] quoted\n```\n- [ ] code\n```"), [], "quotes and code are not instructions")
+
+        /// 送った項目に印を付けた文章．送っている間に文章が変わった場合も調べる．
+        func marked(_ index: Int, of text: String, changedTo later: String? = nil) -> String? {
+            let later = later ?? text
+            guard let offset = SendQueue.boxOffset(of: SendQueue.pending(in: text)[index], in: later),
+                  let toggle = MarkdownParser.checkboxToggle(at: offset, in: later)
+            else { return nil }
+            return (later as NSString).replacingCharacters(in: toggle.range, with: toggle.replacement)
+        }
+        expectEqual(marked(0, of: "👍\n- [ ] a\n- [ ] b"), "👍\n- [x] a\n- [ ] b", "the sent item is checked off")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "new line\n- [ ] a"), "new line\n- [x] a", "it is found after an edit above")
+        expectEqual(marked(1, of: "- [ ] a\n- [ ] a"), "- [ ] a\n- [x] a", "the same text twice: the sent one")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "- [ ] ab"), nil, "a rewritten item is not checked off")
+        expectEqual(marked(0, of: "- [ ] a", changedTo: "- [x] a"), nil, "an item checked by hand stays checked")
+    }
+
     private mutating func testTerminalSendRouter() {
         func route(_ id: String?, handle: String? = nil, known: String? = nil) -> TerminalSendRoute {
             TerminalSendRouter.route(contextID: id, terminalHandle: handle, knownBundleID: known)
@@ -573,13 +912,32 @@ struct QuickMemoTestsRunner {
             .executeAndReturnError(&error)
         expectEqual(evaluated?.stringValue, hostile, "AppleScript literal round-trips quotes, backslashes and newlines")
 
-        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submit: true)
+        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submitKey: .enter)
         expect(ghostty.contains("send key \"enter\""), "submit presses Enter")
         expect(!ghostty.contains("front window"), "Ghostty send never falls back to the front window")
+        expect(ghostty.contains("activate window"), "sending shows the terminal")
+        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, activates: false)
+        expect(!quiet.contains("activate"), "sending item by item keeps the memo in front")
+        expect(quiet.contains("select tab") && quiet.contains("send key"), "the tab is still selected and Enter is pressed")
+        let pasteOnly = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: nil)
+        expect(!pasteOnly.contains("send key") && !pasteOnly.contains("perform action"), "paste-only does not press a key")
+        let controlEnter = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .controlEnter)
+        expect(controlEnter.contains("perform action \"csi:13;5u\" on targetTerm"), "Control-Enter is sent as its key code")
+        expect(!controlEnter.contains("send key"), "Control-Enter does not trigger a Ghostty shortcut or press Enter")
         expect(
-            !TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submit: false).contains("send key"),
-            "paste-only does not press Enter"
+            TerminalScripts.ghosttyForegroundProcess(tabID: hostile)
+                .contains(EditorTextHelpers.appleScriptStringLiteral(hostile)),
+            "the tab ID is escaped when looking up its process"
         )
+
+        // 選んだキーは Claude Code だけに使い，分からないときは Enter を押す．
+        for command in ["claude", "claude\n", "/Users/me/.local/bin/claude"] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .controlEnter, "\(command) gets the chosen key")
+        }
+        for command in ["-/bin/zsh", "zsh", "ssh", "tmux", "codex", "node", "claude-helper", "", nil] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .enter, "\(command ?? "nil") gets Enter")
+        }
+        expectEqual(SubmitKey.enter.resolved(forCommand: "claude"), .enter, "Enter stays the default for Claude Code")
 
         let iTerm = TerminalScripts.iTerm2Send(text: "x", sessionID: "UUID-1", submit: false)
         expect(iTerm.contains("\"UUID-1\"") && iTerm.contains("newline NO"), "iTerm2 send targets a session without Enter")

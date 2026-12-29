@@ -71,6 +71,7 @@ final class AppPreferences {
         static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
         static let theme = "QuickMemo.theme"
         static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
+        static let submitKey = "QuickMemo.submitKey"
     }
 
     private let defaults = UserDefaults.standard
@@ -122,6 +123,12 @@ final class AppPreferences {
     var confirmsRiskySend: Bool {
         get { defaults.object(forKey: Keys.confirmsRiskySend) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.confirmsRiskySend) }
+    }
+
+    /// Claude Code で送信に使うキー．
+    var submitKey: SubmitKey {
+        get { defaults.string(forKey: Keys.submitKey).flatMap(SubmitKey.init(rawValue:)) ?? .enter }
+        set { defaults.set(newValue.rawValue, forKey: Keys.submitKey) }
     }
 
     /// 終わったメモの追記先．Obsidian の Vault または任意のフォルダ．

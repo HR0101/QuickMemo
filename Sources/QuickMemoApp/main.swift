@@ -79,15 +79,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        controller.onSendToTerminalRequested = { [weak contextWatcher, weak controller] contextID, explicitHandle, text, submit in
+        controller.onSendToTerminalRequested = { [weak contextWatcher] request, completion in
             contextWatcher?.sendTextToTerminal(
-                contextID: contextID,
-                explicitTerminalHandle: explicitHandle,
-                text: text.text,
-                submit: submit
-            ) { result in
-                controller?.notifyTerminalSendCompleted(result, removedCount: text.removedCount)
-            }
+                contextID: request.contextID,
+                explicitTerminalHandle: request.terminalHandle,
+                text: request.text.text,
+                submit: request.submit,
+                staysInMemo: request.staysInMemo,
+                completion: completion
+            )
         }
 
         contextWatcher.onObservation = { [weak self] observation in

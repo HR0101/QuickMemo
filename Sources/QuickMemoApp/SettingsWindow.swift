@@ -200,6 +200,11 @@ final class SettingsModel: ObservableObject {
         set { update { AppPreferences.shared.confirmsRiskySend = newValue } }
     }
 
+    var submitKey: SubmitKey {
+        get { AppPreferences.shared.submitKey }
+        set { update { AppPreferences.shared.submitKey = newValue } }
+    }
+
     // MARK: - 表示
 
     var theme: MemoTheme {
@@ -465,6 +470,17 @@ private struct GeneralSettingsView: View {
                         note: L10n.tr(
                             ja: "⇧⌘↩ で rm -rf や sudo などを送るときと，root や本番環境のタブへ送るときに確認します．",
                             en: "Asks when ⇧⌘↩ would run commands such as rm -rf or sudo, or send to a root or production tab."
+                        )
+                    )
+                }
+                Picker(selection: $model.submitKey) {
+                    ForEach(SubmitKey.allCases, id: \.self) { Text($0.displayName) }
+                } label: {
+                    SettingLabel(
+                        title: L10n.tr(ja: "Claude Code の送信キー", en: "Submit Key for Claude Code"),
+                        note: L10n.tr(
+                            ja: "⇧⌘↩ と ⌥⌘↩ で最後に押すキーです．Ghostty で使えます．Claude Code 以外には Enter を押します．",
+                            en: "Pressed last by ⇧⌘↩ and ⌥⌘↩. Works in Ghostty. Anything other than Claude Code gets Enter."
                         )
                     )
                 }

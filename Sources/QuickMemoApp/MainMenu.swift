@@ -49,6 +49,24 @@ enum MainMenuBuilder {
         checklistItem.target = controller
         editMenu.addItem(checklistItem)
 
+        let moveCompletedItem = NSMenuItem(
+            title: L10n.tr(ja: "完了した項目を末尾へ移動", en: "Move Completed Items to End"),
+            action: #selector(MemoWindowController.moveCompletedItemsToEnd),
+            keyEquivalent: "L"
+        )
+        moveCompletedItem.keyEquivalentModifierMask = [.command, .shift]
+        moveCompletedItem.target = controller
+        editMenu.addItem(moveCompletedItem)
+
+        // 誤って消さないよう，ショートカットは付けない．
+        let removeCompletedItem = NSMenuItem(
+            title: L10n.tr(ja: "完了した項目を削除", en: "Delete Completed Items"),
+            action: #selector(MemoWindowController.removeCompletedItems),
+            keyEquivalent: ""
+        )
+        removeCompletedItem.target = controller
+        editMenu.addItem(removeCompletedItem)
+
         let viewModeItem = NSMenuItem(
             title: L10n.tr(ja: "閲覧モード（Markdown を整形表示）", en: "View Mode (Formatted Markdown)"),
             action: #selector(MemoWindowController.toggleViewMode),
@@ -56,6 +74,24 @@ enum MainMenuBuilder {
         )
         viewModeItem.target = controller
         editMenu.addItem(viewModeItem)
+
+        editMenu.addItem(.separator())
+        // ⇧ を含むキーは，大文字で書かないと働かない．
+        let marks: [(mark: MarkdownMark, title: String, key: String, modifiers: NSEvent.ModifierFlags)] = [
+            (.bold, L10n.tr(ja: "太字", en: "Bold"), "b", .command),
+            (.italic, L10n.tr(ja: "斜体", en: "Italic"), "i", .command),
+            (.strikethrough, L10n.tr(ja: "取り消し線", en: "Strikethrough"), "X", [.command, .shift]),
+            (.code, L10n.tr(ja: "コード", en: "Code"), "c", [.command, .option]),
+        ]
+        for (mark, title, key, modifiers) in marks {
+            let item = NSMenuItem(
+                title: title, action: #selector(MemoWindowController.applyMarkdownMark(_:)), keyEquivalent: key
+            )
+            item.keyEquivalentModifierMask = modifiers
+            item.representedObject = mark
+            item.target = controller
+            editMenu.addItem(item)
+        }
 
         editMenu.addItem(.separator())
 
@@ -97,6 +133,14 @@ enum MainMenuBuilder {
         )
         sendSubmitItem.target = controller
         memoMenu.addItem(sendSubmitItem)
+
+        let sendNextItem = NSMenuItem(
+            title: L10n.tr(ja: "次の指示を送信して実行 (⌥⌘↩)", en: "Send & Submit Next Item (⌥⌘↩)"),
+            action: #selector(MemoWindowController.sendNextInstruction),
+            keyEquivalent: ""
+        )
+        sendNextItem.target = controller
+        memoMenu.addItem(sendNextItem)
 
         memoMenu.addItem(.separator())
 
