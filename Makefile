@@ -17,6 +17,7 @@ test:
 		Sources/Shared/ChecklistOutline.swift \
 		Sources/Shared/SendQueue.swift \
 		Sources/Shared/ChecklistTidy.swift \
+		Sources/Shared/MarkdownEditing.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
 		Sources/Shared/NoteArchive.swift \

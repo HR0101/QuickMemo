@@ -30,6 +30,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
   "$ROOT_DIR/Sources/Shared/SendQueue.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistTidy.swift"
+  "$ROOT_DIR/Sources/Shared/MarkdownEditing.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
   "$ROOT_DIR/Sources/Shared/TerminalDelivery.swift"

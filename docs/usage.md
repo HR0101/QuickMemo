@@ -82,6 +82,11 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
 | | `⇧⌘L` | Move [completed items](#tidying-completed-items) to the end of their list |
+| | `⌘B` / `⌘I` | Add or remove bold / italic |
+| | `⇧⌘X` / `⌥⌘C` | Add or remove strikethrough / code |
+| | `⌥↑` / `⌥↓` | Move lines up / down |
+| | `⇧⌥↑` / `⇧⌥↓` | Duplicate lines above / below |
+| | `⌘V` a URL onto selected text | Turn the text into a link (`[text](URL)`) |
 | | `⌘E` | Switch between edit mode and view mode |
 | | `Tab` / `⇧Tab` | Indent / unindent lines |
 | | `⌘F` / `⌘G` | Find / Find next |
@@ -120,6 +125,8 @@ Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and
 Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
 
 - **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
+  - Bold and the other marks apply to the selected text. With nothing selected, an empty pair is inserted around the cursor. With several lines selected, each line is marked after its list or heading marks.
+  - A URL pasted onto text in code or in an existing link replaces the text instead of making a link.
 - **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
   - Each code block has its language (such as `bash`, written after the opening fence) and a copy button at the top right. Only the code is copied. The last line break is left out, so a one-line command pasted into a terminal waits until you press `Enter`.
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.

@@ -59,6 +59,9 @@ struct QuickMemoTestsRunner {
             testMarkdownBlocks()
             testMovingCompletedItems()
             testRemovingCompletedItems()
+            testMarkdownMarks()
+            testMovingLines()
+            testPastingURL()
             testMarkdownInline()
             testMarkdownKeepsText()
             testChecklistOutline()
@@ -230,6 +233,137 @@ struct QuickMemoTestsRunner {
             "foo-bar-baz",
             "sanitizeExportFilename strips path separators"
         )
+    }
+
+    /// 選択範囲を `‹` と `›` で，カーソルを `|` で表した文章．
+    private func parseSelection(_ marked: String) -> (text: String, selection: NSRange) {
+        let start = (marked as NSString).range(of: marked.contains("‹") ? "‹" : "|").location
+        let end = marked.contains("›") ? (marked as NSString).range(of: "›").location - 1 : start
+        let text = marked.filter { !"‹›|".contains($0) }
+        return (text, NSRange(location: start, length: end - start))
+    }
+
+    private func describe(_ edit: TextEdit, in text: String) -> String {
+        let result = NSMutableString(string: edit.applied(to: text))
+        if edit.selection.length > 0 {
+            result.insert("›", at: NSMaxRange(edit.selection))
+            result.insert("‹", at: edit.selection.location)
+        } else {
+            result.insert("|", at: edit.selection.location)
+        }
+        return result as String
+    }
+
+    private mutating func testMarkdownMarks() {
+        /// もう一度押すと，元に戻ることも調べる．
+        func check(_ mark: MarkdownMark, _ before: String, _ after: String?, _ message: String, isReversible: Bool = true) {
+            let (text, selection) = parseSelection(before)
+            let edit = MarkdownEditing.toggle(mark, in: text, selection: selection)
+            expectEqual(edit.map { describe($0, in: text) }, after, message)
+            guard isReversible, let edit else { return }
+            let changed = edit.applied(to: text)
+            let undone = MarkdownEditing.toggle(mark, in: changed, selection: edit.selection)
+            expectEqual(undone?.applied(to: changed), text, "\(message) (again)")
+        }
+        check(.bold, "確認‹テスト›です", "確認**‹テスト›**です", "bold")
+        check(.italic, "‹a›", "*‹a›*", "italic")
+        check(.strikethrough, "‹a b›", "~~‹a b›~~", "strikethrough")
+        check(.code, "‹ls -l›", "`‹ls -l›`", "code")
+        check(.bold, "‹**a**›", "‹a›", "bold selected with its marks is removed", isReversible: false)
+        check(.italic, "**‹a›**", "***‹a›***", "italic is added to bold")
+        check(.italic, "***‹a›***", "**‹a›**", "italic is removed from bold italic")
+        check(.bold, "‹***a***›", "‹*a*›", "bold is removed from bold italic", isReversible: false)
+        check(.bold, "x‹ a ›y", "x **‹a›** y", "spaces stay outside")
+        check(.bold, "‹  ›", nil, "spaces alone are left alone")
+        check(
+            .bold, "‹- [ ] a\n\n  2. b\n# c\n> - d›", "- [ ] ‹**a**\n\n  2. **b**\n# **c**\n> - **d**›",
+            "every line is marked after its list, heading and quote marks"
+        )
+        check(.bold, "‹**a**\nb›", "‹**a**\n**b**›", "a partly bold selection becomes bold", isReversible: false)
+        check(.code, "‹a`b›", "`` ‹a`b› ``", "code with a backquote uses longer marks", isReversible: false)
+        check(.code, "‹`` a`b ``›", "‹a`b›", "and they are removed together", isReversible: false)
+        // 前後に記号があっても，1 つの組とは限らない．
+        check(.bold, "‹**a** と **b**›", "**‹a と b›**", "separate bold words become one", isReversible: false)
+        check(.bold, "**‹a** と **b›**", "**‹a と b›**", "selected from inside one word to inside another", isReversible: false)
+        check(.bold, "‹x **a** y›", "**‹x a y›**", "a bold word in the middle", isReversible: false)
+        check(.bold, "‹x ***a*** y›", "**‹x *a* y›**", "italic is kept", isReversible: false)
+        check(.italic, "‹*a* **b** *c*›", "*‹a **b** c›*", "bold is kept", isReversible: false)
+        check(.strikethrough, "‹~~a~~ b ~~c~~›", "~~‹a b c›~~", "separate strikethrough", isReversible: false)
+        check(.code, "‹`npm test` と `npm run build`›", "`‹npm test と npm run build›`", "separate code", isReversible: false)
+        // 装飾の一部だけを選んでいれば，そこだけ外す．
+        check(.bold, "**とても‹重要›な点**", "**とても**‹重要›**な点**", "a part in the middle", isReversible: false)
+        check(.bold, "x **‹重要›な点**", "x ‹重要›**な点**", "a part at the start", isReversible: false)
+        check(.bold, "**重要な‹点›** x", "**重要な**‹点› x", "a part at the end", isReversible: false)
+        check(.bold, "- **very ‹important› thing**", "- **very** ‹important› **thing**", "spaces move out of the marks", isReversible: false)
+        check(.italic, "***‹a›b***", nil, "nothing changes when the marks would no longer match")
+        check(.code, "`npm ‹test›`", "`npm` ‹test›", "a part of code", isReversible: false)
+        check(.bold, "**a**‹b›", "**a****‹b›**", "next to a bold word", isReversible: false)
+        check(.bold, "‹a `**b**` c›", "**‹a `**b**` c›**", "marks in code are text")
+        check(.bold, "a|b", "a**|**b", "an empty pair")
+        check(.italic, "**|**", "***|***", "an empty pair inside another")
+        check(.code, "``|``", "```|```", "a fence is not an empty pair", isReversible: false)
+        check(.bold, "|", "**|**", "an empty memo")
+        for mark in MarkdownMark.allCases {
+            let edit = MarkdownEditing.toggle(mark, in: "日本語", selection: NSRange(location: 1, length: 1))
+            let runs = MarkdownParser.runs(in: edit?.applied(to: "日本語") ?? "")
+            expect(runs.count == 3 && runs[1].text == "本" && !runs[1].style.isEmpty, "view mode shows it: \(mark)")
+        }
+    }
+
+    private mutating func testMovingLines() {
+        func check(_ before: String, up: String?, down: String?, _ message: String) {
+            let (text, selection) = parseSelection(before)
+            let moved = [true, false].map { MarkdownEditing.moveLines(in: text, selection: selection, up: $0) }
+            expectEqual(moved[0].map { describe($0, in: text) }, up, "\(message) (up)")
+            expectEqual(moved[1].map { describe($0, in: text) }, down, "\(message) (down)")
+        }
+        check("a\nb|b\nc", up: "b|b\na\nc", down: "a\nc\nb|b", "one line")
+        check("a|", up: nil, down: nil, "a single line")
+        check("|", up: nil, down: nil, "an empty memo")
+        check("a\nb\n|", up: "a\n|\nb", down: nil, "the empty last line")
+        check("a\nb|\n", up: "b|\na\n", down: "a\n\nb|", "above the empty last line")
+        check("a\r\nb|", up: "b|\r\na", down: nil, "line breaks stay where they are")
+        check("a\n‹b\nc›c\nd", up: "‹b\nc›c\na\nd", down: "a\nd\n‹b\nc›c", "several lines")
+        check("a\n‹b\n›c\nd", up: "‹b\n›a\nc\nd", down: "a\nc\n‹b\n›d", "a whole line selected with its line break")
+        check("a\n‹b\n›c", up: "‹b\n›a\nc", down: "a\nc\n‹b›", "to the end without a line break")
+
+        func copied(_ before: String, up: Bool) -> String {
+            let (text, selection) = parseSelection(before)
+            return describe(MarkdownEditing.duplicateLines(in: text, selection: selection, up: up), in: text)
+        }
+        expectEqual(copied("a\nb|c\nd", up: false), "a\nbc\nb|c\nd", "duplicate below")
+        expectEqual(copied("a\nb|c\nd", up: true), "a\nb|c\nbc\nd", "duplicate above")
+        expectEqual(copied("a|", up: false), "a\na|", "duplicate the last line")
+        expectEqual(copied("‹a\nb›\r\n", up: false), "a\nb\r\n‹a\nb›\r\n", "duplicate several lines")
+    }
+
+    private mutating func testPastingURL() {
+        let url = "https://example.com/a?b=1#c"
+        func check(_ before: String, _ after: String?, _ message: String, url pasted: String = "https://example.com/a?b=1#c") {
+            let (text, selection) = parseSelection(before)
+            let edit = MarkdownEditing.link(pasting: pasted, in: text, selection: selection)
+            expectEqual(edit.map { describe($0, in: text) }, after, message)
+        }
+        check("見て‹資料›ください", "見て[資料](\(url))|ください", "selected text becomes a link")
+        check("- [ ] ‹a b ›c", "- [ ] [a b](\(url))| c", "spaces stay outside", url: " \(url)\n")
+        check("‹a›", nil, "other text is pasted as it is", url: "text")
+        check("‹a›", nil, "several words are pasted as they are", url: "\(url) more")
+        for unsafe in ["file:///etc/hosts", "javascript:alert(1)", "example.com", "https://", ""] {
+            check("‹a›", nil, "not a web address: \(unsafe)", url: unsafe)
+        }
+        check("‹https://old.example.com›", nil, "a URL is replaced")
+        check("‹a\nb›", nil, "several lines are replaced")
+        check("‹  ›", nil, "spaces are replaced")
+        check("```\n‹a›\n```", nil, "not in a code block")
+        check("> ```\n> ‹a›", nil, "not in a quoted code block")
+        check("run `x ‹a› y`", nil, "not in code")
+        check("[‹a›](https://old.example.com)", nil, "not in another link")
+        check("‹[a](https://old.example.com)›", nil, "not around another link")
+        check("‹a]›", "[a\\]](\(url))|", "an unpaired bracket is escaped")
+        check("‹a[0]›", "[a[0]](\(url))|", "paired brackets are kept")
+        check("‹a›", "[a](https://ja.wikipedia.org/wiki/A_(B))|", "paired parentheses are kept", url: "https://ja.wikipedia.org/wiki/A_(B)")
+        check("‹a›", "[a](https://example.com/%29x)|", "an unpaired parenthesis is encoded", url: "https://example.com/)x")
+        check("‹a›", nil, "a URL too long to show as a link", url: "https://example.com/" + String(repeating: "x", count: 3_000))
     }
 
     private mutating func testMarkdownBlocks() {
