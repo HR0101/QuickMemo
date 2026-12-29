@@ -31,6 +31,7 @@ test:
 		Sources/Shared/ProcessRunner.swift \
 		Sources/Shared/PromptTemplates.swift \
 		Sources/Shared/GitReader.swift \
+		Sources/Shared/GitLocation.swift \
 		Sources/Shared/TemplateVariables.swift \
 		Sources/Shared/TerminalContext.swift \
 		Sources/Shared/WorkingFolder.swift \

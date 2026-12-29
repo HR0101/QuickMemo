@@ -101,8 +101,26 @@ public enum MomentDateFormat {
     }
 }
 
+/// 追記するノートの選び方．
+public enum NoteDestination: String, CaseIterable, Sendable {
+    /// 日付ごとのノート．
+    case daily
+    /// リポジトリごとのノート．
+    case repository
+    /// `git worktree` で増やした作業コピーごとのノート．
+    case worktree
+
+    public var displayName: String {
+        switch self {
+        case .daily: return L10n.tr(ja: "日付ごと", en: "One per Day")
+        case .repository: return L10n.tr(ja: "リポジトリごと", en: "One per Repository")
+        case .worktree: return L10n.tr(ja: "worktree ごと", en: "One per Worktree")
+        }
+    }
+}
+
 /// 終わったメモを Markdown のノートへ追記する．
-/// 追記先が Obsidian の Vault ならデイリーノート，それ以外なら日付ごとのファイルを使う．
+/// 日付ごとのノートでは，追記先が Obsidian の Vault ならデイリーノートを使う．
 public struct NoteArchive: Sendable {
     private struct DailyNoteSettings: Decodable {
         var folder: String?
@@ -114,50 +132,155 @@ public struct NoteArchive: Sendable {
     private static let timeFormat = "HH:mm"
     private static let settingsPath = ".obsidian/daily-notes.json"
     private static let noteMode: mode_t = 0o600
+    /// リポジトリごとのノートを置くフォルダ．
+    private static let projectFolder = "QuickMemo"
+    private static let tagName = "quickmemo"
+    private static let maxNameLength = 80
 
     public let folder: URL
+    private let destination: NoteDestination
+    private let addsMetadata: Bool
     private let timeZone: TimeZone
 
-    public init(folder: URL, timeZone: TimeZone = .current) {
+    /// - Parameter addsMetadata: リポジトリとブランチの名前，タグを書き加える．
+    public init(
+        folder: URL, destination: NoteDestination = .daily, addsMetadata: Bool = false, timeZone: TimeZone = .current
+    ) {
         self.folder = folder
+        self.destination = destination
+        self.addsMetadata = addsMetadata
         self.timeZone = timeZone
     }
 
     public var isObsidianVault: Bool {
-        Self.isDirectory(folder.appendingPathComponent(".obsidian"))
+        Self.isVault(folder)
+    }
+
+    /// 今，追記するとしたら使うノート．まだないこともある．
+    public func note(at location: GitLocation?, now: Date = Date()) throws -> URL {
+        if let name = projectNoteName(at: location) {
+            return try vaultFile([Self.projectFolder, name + ".md"])
+        }
+        return try dailyNoteURL(settings: dailyNoteSettings(), now: now)
+    }
+
+    /// ノートを開く URL．Vault の中なら Obsidian の，それ以外ならファイルの URL．
+    public static func link(to note: URL) -> URL {
+        var parent = note.deletingLastPathComponent().standardizedFileURL
+        while !isVault(parent) {
+            guard parent.path != "/" else { return note }
+            parent.deleteLastPathComponent()
+        }
+        // パスの区切りも含めて変換する決まりになっている．
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let path = note.path.addingPercentEncoding(withAllowedCharacters: unreserved)
+        return path.flatMap { URL(string: "obsidian://open?path=\($0)") } ?? note
     }
 
     /// 追記に成功した場合だけ戻る．失敗した場合，ノートは元のまま残る．
+    /// - Parameter location: メモのタブで作業しているリポジトリ．なければ，日付ごとのノートに追記する．
     @discardableResult
-    public func append(_ session: MemoSession, now: Date = Date()) throws -> URL {
+    public func append(_ session: MemoSession, at location: GitLocation? = nil, now: Date = Date()) throws -> URL {
         guard session.hasText else { throw NoteArchiveError.emptyMemo }
         // 外付けディスクの取り外しなどで消えたフォルダを，別の場所として作り直さない．
         guard Self.isDirectory(folder) else { throw NoteArchiveError.folderMissing(folder.path) }
 
-        let settings = isObsidianVault ? try dailyNoteSettings() : DailyNoteSettings()
-        let note = try noteURL(settings: settings, now: now)
-        let entry = try Self.entry(for: session, time: MomentDateFormat.string(
-            from: now, format: Self.timeFormat, timeZone: timeZone
-        ))
+        let note = try note(at: location, now: now)
+        let isProjectNote = projectNoteName(at: location) != nil
+        // 日付ごとのノートでは，日付は名前から分かる．
+        let format = isProjectNote ? "\(Self.defaultFormat) \(Self.timeFormat)" : Self.timeFormat
+        let entry = try Self.entry(
+            for: session,
+            time: MomentDateFormat.string(from: now, format: format, timeZone: timeZone),
+            metadata: addsMetadata ? Self.metadataLine(location) : nil
+        )
         let isNew = !FileManager.default.fileExists(atPath: note.path)
-        let initialText = isNew ? try templateText(settings: settings, note: note, now: now) : ""
+        var initialText = ""
+        if isNew {
+            initialText = isProjectNote
+                ? try frontmatter(location, now: now)
+                : try templateText(settings: dailyNoteSettings(), note: note, now: now)
+        }
         try FileManager.default.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Self.appendText(entry, initialText: initialText, isNew: isNew, to: note)
         return note
     }
 
-    static func entry(for session: MemoSession, time: String) -> String {
+    static func entry(for session: MemoSession, time: String, metadata: String? = nil) -> String {
         let label = session.displayName.split(whereSeparator: \.isNewline).joined(separator: " ")
         let pages = session.pages.enumerated().filter { !$0.element.text.allSatisfy(\.isWhitespace) }
         let body = pages.map { index, page in
             let text = page.text.trimmingCharacters(in: .newlines)
             return pages.count > 1 ? "### Page \(index + 1)\n\n\(text)" : text
         }
-        return "## QuickMemo: \(label) (\(time))\n\n" + body.joined(separator: "\n\n") + "\n"
+        let heading = "## QuickMemo: \(label) (\(time))"
+        return ([heading, metadata].compactMap { $0 } + body).joined(separator: "\n\n") + "\n"
     }
+
+    // MARK: - リポジトリごとのノート
+
+    /// 日付ごとのノートを使うときは nil．
+    private func projectNoteName(at location: GitLocation?) -> String? {
+        guard destination != .daily, let location else { return nil }
+        let names = [location.repositoryName, destination == .worktree ? location.worktreeName : nil]
+        return Self.fileName(names.compactMap { $0 }.joined(separator: " - "))
+    }
+
+    /// ファイル名と Obsidian のリンクの両方で使える文字だけにする．
+    private static func fileName(_ name: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|#^[]").union(.controlCharacters)
+        let safe = String(name.unicodeScalars.map { forbidden.contains($0) ? "-" : Character($0) })
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        return safe.isEmpty ? "repository" : String(safe.prefix(maxNameLength))
+    }
+
+    /// 新しいノートの先頭に置く，Obsidian のプロパティ．既存のノートは書き換えない．
+    private func frontmatter(_ location: GitLocation?, now: Date) throws -> String {
+        guard addsMetadata, let location else { return "" }
+        let created = try MomentDateFormat.string(from: now, format: Self.defaultFormat, timeZone: timeZone)
+        let worktree = destination == .worktree ? location.worktreeName : nil
+        let lines = [
+            "---",
+            "repository: \(Self.yamlString(location.repositoryName))",
+            worktree.map { "worktree: \(Self.yamlString($0))" },
+            "created: \(created)",
+            "tags:",
+            "  - \(Self.yamlString(Self.tag(location)))",
+            "---",
+        ]
+        return lines.compactMap { $0 }.joined(separator: "\n") + "\n"
+    }
+
+    /// 例: `#quickmemo/api · feat/login`（ブランチ名はコードとして書く）．
+    private static func metadataLine(_ location: GitLocation?) -> String {
+        let branch = location?.branch.map { "`\($0.replacingOccurrences(of: "`", with: "'"))`" }
+        return ["#" + tag(location), branch].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Obsidian のタグに使えない文字は `-` にする．
+    private static func tag(_ location: GitLocation?) -> String {
+        guard let name = location?.repositoryName else { return tagName }
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(.nonBaseCharacters).union(CharacterSet(charactersIn: "_-"))
+        return tagName + "/" + String(name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
+    }
+
+    /// 名前に記号が含まれていても，別の値として読まれないようにする．
+    private static func yamlString(_ text: String) -> String {
+        let escaped = text.unicodeScalars.map { scalar -> String in
+            switch scalar {
+            case "\\", "\"": return "\\\(scalar)"
+            case _ where CharacterSet.controlCharacters.contains(scalar): return " "
+            default: return String(scalar)
+            }
+        }
+        return "\"\(escaped.joined())\""
+    }
+
+    // MARK: - 日付ごとのノート
 
     /// 設定ファイルがなければ Obsidian の初期値を使う．読み取れない場合は，別のノートに書かないよう中止する．
     private func dailyNoteSettings() throws -> DailyNoteSettings {
+        guard isObsidianVault else { return DailyNoteSettings() }
         let url = folder.appendingPathComponent(Self.settingsPath)
         guard FileManager.default.fileExists(atPath: url.path) else { return DailyNoteSettings() }
         do {
@@ -167,7 +290,7 @@ public struct NoteArchive: Sendable {
         }
     }
 
-    private func noteURL(settings: DailyNoteSettings, now: Date) throws -> URL {
+    private func dailyNoteURL(settings: DailyNoteSettings, now: Date) throws -> URL {
         let format = settings.format.flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultFormat
         let name = try MomentDateFormat.string(from: now, format: format, timeZone: timeZone)
         return try vaultFile([settings.folder ?? "", name + ".md"])
@@ -273,6 +396,10 @@ public struct NoteArchive: Sendable {
         let newline = UInt8(ascii: "\n")
         if tail.isEmpty || tail == [newline, newline] { return "" }
         return tail.last == newline ? "\n" : "\n\n"
+    }
+
+    private static func isVault(_ url: URL) -> Bool {
+        isDirectory(url.appendingPathComponent(".obsidian"))
     }
 
     private static func isDirectory(_ url: URL) -> Bool {

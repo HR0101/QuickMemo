@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// メモに文字があるときだけ選べる項目．
     private var textMenuItems: [NSMenuItem] = []
     private var finishMenuItem: NSMenuItem?
+    private var openNoteMenuItem: NSMenuItem?
     private var exclusionMenuItem: NSMenuItem?
     private var sessionsSubmenuItem: NSMenuItem?
     private var sessionsSubmenu: NSMenu?
@@ -162,6 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.onFinishRequested = { [weak archiver] contextID in
             archiver?.archive(contextID) ?? .failure(NoteFolderNotSetError())
+        }
+        controller.onOpenNoteRequested = { [weak archiver] contextID in
+            archiver?.openNote(for: contextID) ?? .failure(NoteFolderNotSetError())
         }
         self.noteArchiver = archiver
         let showErrorChange: () -> Void = { [weak self] in
@@ -332,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let finishItem = addItem(to: menu, title: HeaderItem.finish.displayName, action: #selector(menuFinishMemo))
         finishMenuItem = finishItem
         textMenuItems.append(finishItem)
+        openNoteMenuItem = addItem(to: menu, title: MemoWindowController.openNoteTitle, action: #selector(menuOpenNote))
         if let templatesMenuController {
             menu.addItem(templatesMenuController.makeMenuItem())
         }
@@ -378,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinMenuItem?.state = windowController.isPinned ? .on : .off
         textMenuItems.forEach { $0.isEnabled = hasText }
         finishMenuItem?.isHidden = AppPreferences.shared.noteFolder == nil
+        openNoteMenuItem?.isHidden = AppPreferences.shared.noteFolder == nil
         exclusionMenuItem?.state = windowController.isActiveSessionExcludedFromSaving ? .on : .off
 
         let failure = memoSaver?.lastErrorMessage ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage
@@ -533,6 +539,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuFinishMemo() {
         windowController?.finishMemo()
+    }
+
+    @objc private func menuOpenNote() {
+        windowController?.openNote()
     }
 
     @objc private func menuToggleExclusion() {
