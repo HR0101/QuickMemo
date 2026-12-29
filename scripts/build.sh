@@ -35,6 +35,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/LockObserver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MemoTheme.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/CodeBlockHeader.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownPreview.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalClipboard.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"

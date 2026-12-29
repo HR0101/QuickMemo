@@ -235,9 +235,15 @@ struct QuickMemoTestsRunner {
         ], "blocks are parsed and checkboxes keep their source offset")
 
         expectEqual(MarkdownParser.blocks(in: "```swift\n# a\n- [ ] b\n\n```\n~~~\n```"), [
-            .code(lines: ["# a", "- [ ] b", ""]), .code(lines: ["```"]),
+            .code(language: "swift", lines: ["# a", "- [ ] b", ""]), .code(language: nil, lines: ["```"]),
         ], "nothing inside a fence is interpreted, and an unclosed fence runs to the end")
-        expectEqual(MarkdownParser.blocks(in: "  ```\n  a\n    b\nc\n  ```"), [.code(lines: ["a", "  b", "c"])], "the fence indent is removed")
+        expectEqual(MarkdownParser.blocks(in: "  ```\n  a\n    b\nc\n  ```"), [.code(language: nil, lines: ["a", "  b", "c"])], "the fence indent is removed")
+        for (fence, language) in [
+            ("```", nil), ("```  ", nil), ("``` bash", "bash"), ("~~~json title=\"a.json\"", "json"),
+            ("````c++", "c++"), ("  ```日本語", "日本語"),
+        ] as [(String, String?)] {
+            expectEqual(MarkdownParser.blocks(in: "\(fence)\na"), [.code(language: language, lines: ["a"])], "language of \(fence.debugDescription)")
+        }
 
         expectEqual(MarkdownParser.blocks(in: "表\n| a | b |\n|:-:|--:|\n| 1 \\| 2 | |\n| x | y | z |\n次"), [
             .paragraph(lines: ["表"]),

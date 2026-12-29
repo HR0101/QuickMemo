@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Copy button on code blocks** in view mode: one click copies the code without the fence lines or the last line break. The language written after the fence (such as `bash`) is shown next to the button.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added
