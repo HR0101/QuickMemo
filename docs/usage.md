@@ -244,3 +244,28 @@ Choose **Rename This Tab…** in the memo's **⋯** menu, or run `!m --name revi
 Save prompts you reuse, then insert them with `!m --template <name>` or from **This Memo > Templates** in the menu bar.
 
 Templates are Markdown files in `~/Library/Application Support/QuickMemo/Templates`. They are kept regardless of the saving setting, and you can edit or delete them in any editor.
+
+### Template variables
+
+These are replaced with current information when you insert the template.
+
+| Variable | Replaced with |
+| --- | --- |
+| `{{cwd}}` | The working folder |
+| `{{branch}}` | The Git branch |
+| `{{git_status}}` | The changed files (`git status --short`, up to 50) |
+| `{{git_diff_stat}}` | The amount of change since the last commit (`git diff --stat HEAD`, without new files you have not added yet) |
+| `{{clipboard}}` | The text on the clipboard, up to 20,000 characters |
+| `{{date}}` / `{{time}}` | The date (`2026-01-31`) / the time (`09:05`) |
+| `$CURSOR` (or `{{cursor}}`) | Where to put the cursor after inserting (the first one only) |
+
+```markdown
+Review the changes on {{branch}}. Look closely at: $CURSOR
+
+{{git_diff_stat}}
+```
+
+- **Working folder**: the folder where you ran the command for `!m --template`, or the [working folder](#adding-files-and-images) of the memo's tab when you use the menu.
+- **When there is nothing to show**, the reason is written instead, such as "(not a Git repository)", "(no changes)", or "(unknown folder)". It is never an error.
+- **Left as they are**: names not in the table, such as `{{name}}`, and any `{{…}}` in the clipboard or in text you add after the command.
+- QuickMemo only reads from Git. It never writes to your repository.

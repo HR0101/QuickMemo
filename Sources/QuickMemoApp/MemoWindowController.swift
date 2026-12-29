@@ -1183,6 +1183,52 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         presentPanel(focus: true, moveCursorToEnd: false)
     }
 
+    private func moveCursor(to location: Int) {
+        let range = NSRange(location: min(max(0, location), (textView.string as NSString).length), length: 0)
+        textView.setSelectedRange(range)
+        textView.scrollRangeToVisible(range)
+    }
+
+    /// テンプレートの変数を置き換えて，カーソルの位置に挿入する．
+    func insertTemplate(_ template: PromptTemplate) {
+        if !panel.isVisible {
+            reopenLastActiveOrDefault()
+        }
+        guard let contextID = loadedContextID, let pageID = loadedPageID else { return }
+        let variables = template.variables
+        let values = TemplateValues(
+            folder: onWorkingFolderRequested?(contextID),
+            clipboard: variables.contains(.clipboard) ? textView.pasteboard.string(forType: .string) : nil
+        )
+        guard variables.contains(where: \.usesGit) else {
+            insertExpanded(template.expanded(values.text(for:)))
+            return
+        }
+        let wasVisible = panel.isVisible
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let expanded = template.expanded(values.text(for:))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // 調べる間に表示が変わったときは，別のメモに書き込まない．
+                guard self.loadedContextID == contextID, self.loadedPageID == pageID, self.panel.isVisible == wasVisible,
+                      !self.textView.hasMarkedText()
+                else {
+                    self.showStatusToast(L10n.tr(ja: "挿入を中止しました", en: "Insertion canceled"))
+                    return
+                }
+                self.insertExpanded(expanded)
+            }
+        }
+    }
+
+    private func insertExpanded(_ template: ExpandedTemplate) {
+        let start = textView.selectedRange().location
+        insertAtCursor(template.text)
+        if let offset = template.cursorOffset {
+            moveCursor(to: start + offset)
+        }
+    }
+
     func sessionSummaries() -> [SessionSummary] {
         saveCurrentSessionUIState()
         return store.summaries()
@@ -1604,6 +1650,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pin: Bool? = nil,
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
+        cursorOffset: Int? = nil,
         focus: Bool = true
     ) {
         saveCurrentSessionUIState()
@@ -1624,6 +1671,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if let colorTag {
             session.colorTag = colorTag
         }
+        if cursorOffset != nil {
+            session.isViewMode = false
+        }
         session.updatedAt = Date()
         store.updateSession(session)
 
@@ -1638,6 +1688,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
 
         presentPanel(focus: focus, moveCursorToEnd: true)
+        if let text, let cursorOffset {
+            // 文章は，メモの末尾に加えられている．
+            let start = (textView.string as NSString).length - text.utf16.count
+            moveCursor(to: start + cursorOffset)
+        }
         onStateChanged?()
     }
 
@@ -1709,6 +1764,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pin: Bool? = nil,
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
+        cursorOffset: Int? = nil,
         focus: Bool = true
     ) {
         if contextID == store.activeContextID && panel.isVisible && (text?.isEmpty ?? true) {
@@ -1724,6 +1780,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 pin: pin,
                 pageIndexOneBased: pageIndexOneBased,
                 colorTag: colorTag,
+                cursorOffset: cursorOffset,
                 focus: focus
             )
         }
@@ -1836,6 +1893,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func reopenLastActiveOrDefault() {
         let targetID = store.activeContextID ?? "global"
         let existing = store.session(for: targetID)
+        // コマンドで開いた直後にも呼ばれるため，表示中ならカーソルを動かさない．
+        if panel.isVisible, loadedContextID == targetID, existing?.isCollapsed == false {
+            presentPanel(focus: true, moveCursorToEnd: false)
+            return
+        }
         openSession(
             contextID: targetID,
             label: existing?.label ?? "Quick Memo",

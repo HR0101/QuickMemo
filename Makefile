@@ -30,6 +30,8 @@ test:
 		Sources/Shared/ClosedTabDetector.swift \
 		Sources/Shared/ProcessRunner.swift \
 		Sources/Shared/PromptTemplates.swift \
+		Sources/Shared/GitReader.swift \
+		Sources/Shared/TemplateVariables.swift \
 		Sources/Shared/TerminalContext.swift \
 		Sources/Shared/WorkingFolder.swift \
 		Sources/Shared/FileReference.swift \

@@ -74,7 +74,7 @@ final class TemplatesMenuController: NSObject, NSMenuDelegate {
     @objc private func insertTemplate(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         do {
-            controller.insertAtCursor(try templates.text(named: name))
+            controller.insertTemplate(PromptTemplate(try templates.text(named: name)))
         } catch {
             showError(error)
         }
