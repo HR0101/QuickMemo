@@ -64,8 +64,10 @@ final class NoteArchiver {
         )
     }
 
+    /// 名前を使う設定のときだけ調べる．書類フォルダなどを読むと，macOS が許可を求めることがある．
     private func location(of contextID: String, isTabClosed: Bool) -> GitLocation? {
-        watcher?.workingFolder(for: contextID, isTabClosed: isTabClosed).flatMap(GitLocation.init(folder:))
+        guard AppPreferences.shared.noteDestination != .daily || AppPreferences.shared.addsNoteMetadata else { return nil }
+        return watcher?.workingFolder(for: contextID, isTabClosed: isTabClosed).flatMap(GitLocation.init(folder:))
     }
 
     /// 表示中のメモを追記するノートを開く．
