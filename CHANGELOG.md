@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Search memos and commands** with `⇧⌘P`: find any page in every open tab and in restored memos, or run a command such as pinning, view mode, an export, or a template by name. `⌘↩` pastes the page into the current terminal without opening it. Start with `>` to list only commands.
 - **Move, merge, and split pages** from the memo's **⋯** menu: move the selected text to a new page, append a page to the one before it, or move a page to another tab's memo. A page moved to another tab keeps its undo history, and a full memo takes the text on its last page.
 - **Name a tab** with **Rename This Tab…** in the memo's **⋯** menu or `!m --name <text>`. The name replaces the terminal's changing tab title in the memo, the memo list, search, exports, notes, and iCloud Drive. It stays after you clear the memo, and after a restart if saving is on.
 - **See what is on each page**: point at a page number to see its first line and number of lines. **Move Left** and **Move Right** in the **⋯** menu change the page order.

@@ -118,6 +118,16 @@ enum MainMenuBuilder {
         let memoMenuItem = NSMenuItem()
         let memoMenu = NSMenu(title: L10n.tr(ja: "メモ", en: "Memo"))
 
+        let paletteItem = NSMenuItem(
+            title: L10n.tr(ja: "メモと操作を検索…", en: "Search Memos and Commands…"),
+            action: #selector(MemoWindowController.showPalette),
+            keyEquivalent: "P"
+        )
+        paletteItem.keyEquivalentModifierMask = [.command, .shift]
+        paletteItem.target = controller
+        memoMenu.addItem(paletteItem)
+        memoMenu.addItem(.separator())
+
         let sendPasteItem = NSMenuItem(
             title: L10n.tr(ja: "ターミナルへ貼り付け (⌘↩)", en: "Paste to Terminal (⌘↩)"),
             action: #selector(MemoWindowController.sendToTerminalPasteOnly),
@@ -230,6 +240,23 @@ enum MainMenuBuilder {
         removePageItem.keyEquivalentModifierMask = [.command, .shift]
         removePageItem.target = controller
         memoMenu.addItem(removePageItem)
+
+        // ショートカットのない操作も加え，パレットから選べるようにする．
+        for (title, action) in [
+            (L10n.tr(ja: "ページを左へ移動", en: "Move Page Left"), #selector(MemoWindowController.movePageLeft)),
+            (L10n.tr(ja: "ページを右へ移動", en: "Move Page Right"), #selector(MemoWindowController.movePageRight)),
+            (
+                L10n.tr(ja: "前のページの末尾に結合", en: "Append to the Previous Page"),
+                #selector(MemoWindowController.mergePageIntoPrevious)
+            ),
+            (
+                L10n.tr(ja: "選択範囲を新しいページに移す", en: "Move Selection to New Page"),
+                #selector(MemoWindowController.extractSelectionToNewPage)
+            ),
+            (L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), #selector(MemoWindowController.renameTab)),
+        ] {
+            memoMenu.addItem(withTitle: title, action: action, keyEquivalent: "").target = controller
+        }
 
         let restoreItem = NSMenuItem(
             title: L10n.tr(ja: "消したメモを戻す", en: "Restore Deleted Memo"),

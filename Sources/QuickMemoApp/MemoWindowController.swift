@@ -281,6 +281,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     ) -> Void)?
     /// 元に戻しにくい操作を実行する前の確認．
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
+    /// パレットに加える，メニューバーだけにある操作．
+    var onPaletteCommandsRequested: (() -> [PaletteCommand])?
+    let palette = CommandPaletteController()
     var askTabName: (TabNamePrompt) -> String? = { $0.ask() }
     var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
 
@@ -297,7 +300,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 設定画面や保存先の選択画面など，メモ以外のウインドウを操作しているか．
     private var isOtherWindowKey: Bool {
-        NSApp.keyWindow.map { $0 !== panel } ?? false
+        palette.isShown || NSApp.keyWindow.map { $0 !== panel } ?? false
     }
 
     /// 利用者がメモを操作しているか．
@@ -673,6 +676,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             )
             pageItem.submenu = pageMenu
         }
+        let paletteItem = menu.addItem(
+            withTitle: L10n.tr(ja: "メモと操作を検索…", en: "Search Memos and Commands…"),
+            action: #selector(showPalette),
+            keyEquivalent: "p"
+        )
+        paletteItem.keyEquivalentModifierMask = [.command, .shift]
+        paletteItem.target = self
         let renameItem = menu.addItem(
             withTitle: L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), action: #selector(renameTab), keyEquivalent: ""
         )
@@ -859,6 +869,73 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return result
     }
 
+    /// 一覧から選んだメモを開く．復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
+    func openSessionFromList(_ contextID: String) {
+        if MemoArchiver.isDetached(contextID), let activeID = activeContextID, !MemoArchiver.isDetached(activeID) {
+            openDetachedSession(contextID, in: activeID)
+        } else {
+            activateSessionFromMenu(contextID: contextID)
+        }
+    }
+
+    // MARK: - パレット
+
+    @objc func showPalette() {
+        guard !palette.isShown, let menu = NSApp.mainMenu else { return }
+        saveCurrentSessionUIState()
+        palette.show(
+            over: panel,
+            pages: PageSearch(Array(store.sessions.values), shownPageID: loadedPageID),
+            commands: PaletteCommand.available(in: menu, target: self) + (onPaletteCommandsRequested?() ?? [])
+        )
+    }
+
+    /// ショートカットを押したときは理由を表示する操作も，今使えなければパレットには並べない．
+    func isAvailableInPalette(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(showPalette):
+            return false
+        case #selector(sendNextInstruction):
+            return !SendQueue.pending(in: textView.string).isEmpty
+        case #selector(moveCompletedItemsToEnd), #selector(removeCompletedItems):
+            return ChecklistTidy.hasCompleted(in: textView.string)
+        default:
+            return validateMenuItem(item)
+        }
+    }
+
+    private func configurePalette() {
+        palette.onOpenPage = { [weak self] page in
+            self?.openPage(page)
+        }
+        palette.onSendPage = { [weak self] page, submit in
+            self?.sendPage(page, submit: submit)
+        }
+    }
+
+    private func openPage(_ page: PageSearchResult) {
+        if page.contextID != loadedContextID || !panel.isVisible {
+            openSessionFromList(page.contextID)
+        }
+        // 復元したメモは，今のタブのメモに移っている．移さなかったときは，ページも切り替えない．
+        guard var session = loadedContextID.flatMap({ store.session(for: $0) }),
+              let index = session.pages.firstIndex(where: { $0.id == page.pageID }), index != session.activePageIndex
+        else { return }
+        saveCurrentSessionUIState()
+        session = store.ensureSession(contextID: session.contextID)
+        session.activePageIndex = index
+        showChangedPages(of: session)
+    }
+
+    /// 見つけたページを，開かずに今のタブへ送る．
+    private func sendPage(_ page: PageSearchResult, submit: Bool) {
+        guard let text = store.session(for: page.contextID)?.pages.first(where: { $0.id == page.pageID })?.text else { return }
+        let payload = OutgoingText(text)
+        send(payload, submit: submit) { [weak self] result, _ in
+            self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
+        }
+    }
+
     /// 復元したメモを指定したタブへ移して開く．入り切らないときは，どうするかを尋ねる．
     func openDetachedSession(_ detachedID: String, in contextID: String) {
         guard attachDetachedSession(detachedID, to: contextID, label: nil, focus: true) == .tooManyPages else { return }
@@ -981,6 +1058,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         configureWindow()
         configureUI()
+        configurePalette()
         applyTheme()
         applyOpacity(AppPreferences.shared.opacity, persist: false)
         applyCaptureExclusion()
@@ -1480,6 +1558,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func hideTemporarily() {
+        palette.close()
         saveCurrentSessionUIState()
         if panel.isVisible {
             panel.orderOut(nil)
@@ -1488,6 +1567,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func closeCurrentSession() {
+        palette.close()
         saveCurrentSessionUIState()
         if let activeID = store.activeContextID {
             store.setOpen(false, for: activeID)
@@ -2059,11 +2139,19 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         ))
     }
 
-    @objc private func movePageLeft() {
+    private var shownPageIndex: Int {
+        loadedContextID.flatMap { store.session(for: $0) }?.activePageIndex ?? 0
+    }
+
+    private var shownPageCount: Int {
+        loadedContextID.flatMap { store.session(for: $0) }?.pages.count ?? 0
+    }
+
+    @objc func movePageLeft() {
         moveCurrentPage(by: -1)
     }
 
-    @objc private func movePageRight() {
+    @objc func movePageRight() {
         moveCurrentPage(by: 1)
     }
 
@@ -2342,6 +2430,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
+        case #selector(renameTab):
+            return loadedContextID != nil
+        case #selector(movePageLeft), #selector(mergePageIntoPrevious):
+            return shownPageIndex > 0
+        case #selector(movePageRight):
+            return shownPageIndex < shownPageCount - 1
+        case #selector(extractSelectionToNewPage):
+            return canExtractSelection
         default:
             return true
         }

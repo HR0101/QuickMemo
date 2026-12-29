@@ -15,6 +15,7 @@ test:
 		Sources/Shared/DeletedMemos.swift \
 		Sources/Shared/PageMoves.swift \
 		Sources/Shared/PageTitles.swift \
+		Sources/Shared/PageSearch.swift \
 		Sources/Shared/GlobalHotkey.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \
