@@ -1270,6 +1270,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return store.summaries()
     }
 
+    func tabReports() -> [TabReport] {
+        saveCurrentSessionUIState()
+        return store.reports()
+    }
+
+    func tabReport(for contextID: String, includesText: Bool, pageNumber: Int?) -> TabReport? {
+        saveCurrentSessionUIState()
+        return store.report(for: contextID, includesText: includesText, pageNumber: pageNumber)
+    }
+
     init(onStateChanged: (() -> Void)? = nil) {
         self.onStateChanged = onStateChanged
 

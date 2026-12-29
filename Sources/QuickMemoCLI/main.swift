@@ -212,6 +212,63 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     return response.ok ? 0 : 1
 }
 
+/// 状態を読み取って表示する．ステータスバーなどが繰り返し呼んでも，終了した QuickMemo を起動し直さない．
+private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
+    let isRunning: Bool
+    let response: IPCResponse
+    do {
+        response = try IPCClient().send(request, timeoutMs: 2500)
+        isRunning = true
+    } catch IPCSocketError.connectFailed {
+        response = IPCResponse(ok: true, searchResults: [], tabs: [])
+        isRunning = false
+    } catch {
+        return reportFailure(error.localizedDescription, asJSON: format == .json, exitCode: 1)
+    }
+    guard response.ok else {
+        return reportFailure(response.message ?? "unknown error", asJSON: format == .json, exitCode: 1)
+    }
+    guard let tabs = response.tabs else {
+        let message = L10n.tr(
+            ja: "起動中の QuickMemo が古いため，状態を読み取れません．QuickMemo を起動し直してください",
+            en: "The running QuickMemo is too old for this command. Restart QuickMemo"
+        )
+        return reportFailure(message, asJSON: format == .json, exitCode: 1)
+    }
+
+    guard format == .json else {
+        if let line = tabs.first?.statusLine { print(line) }
+        return 0
+    }
+    return printJSON {
+        switch request.command {
+        case .list: return try MemoJSON.tabs(tabs, isRunning: isRunning)
+        case .search: return try MemoJSON.results(response.searchResults ?? [], isRunning: isRunning)
+        default: return try MemoJSON.tab(tabs.first, isRunning: isRunning)
+        }
+    }
+}
+
+private func printJSON(_ makeText: () throws -> String) -> Int32 {
+    do {
+        print(try makeText())
+        return 0
+    } catch {
+        fputs("Error: \(error.localizedDescription)\n", stderr)
+        return 1
+    }
+}
+
+/// JSON を求められたときは，エラーも JSON で標準出力に出す．
+private func reportFailure(_ message: String, asJSON: Bool, exitCode: Int32) -> Int32 {
+    if asJSON {
+        _ = printJSON { try MemoJSON.failure(message) }
+    } else {
+        fputs("Error: \(message)\n", stderr)
+    }
+    return exitCode
+}
+
 /// 起動していなくても，保存されたメモが対象になり得る操作か．
 private func needsSavedMemos(_ command: MemoCommand) -> Bool {
     switch command {
@@ -239,8 +296,7 @@ private func runCLI() -> Int32 {
             }
         )
     } catch {
-        fputs("Error: \(error.localizedDescription)\n", stderr)
-        return 2
+        return reportFailure(error.localizedDescription, asJSON: args.contains(CLIParser.jsonOption), exitCode: 2)
     }
 
     switch action {
@@ -250,9 +306,14 @@ private func runCLI() -> Int32 {
     case .version:
         print("quick-memo \(CLIParser.versionString)")
         return 0
-    case .listTemplates:
+    case .listTemplates(let asJSON):
+        if asJSON {
+            return printJSON { try MemoJSON.templates(templates.names()) }
+        }
         templates.names().forEach { print($0) }
         return 0
+    case .query(let request, let format):
+        return runQuery(request, format: format)
     case .saveTemplate(let name, let overwrite, let request):
         do {
             let client = IPCClient()
