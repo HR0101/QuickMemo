@@ -219,6 +219,15 @@ public enum PrivateFile {
         }
     }
 
+    /// Time Machine などのバックアップに，期限切れや削除済みの文章を残さない．
+    /// ファイルを置き換えると設定が消えるため，書き込むたびに行う．
+    public static func excludeFromBackup(_ url: URL) throws {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try target.setResourceValues(values)
+    }
+
     private static let temporaryPrefix = ".quickmemo."
     private static let temporarySuffix = ".tmp"
 
@@ -316,11 +325,7 @@ public struct MemoArchiveFile: Sendable {
         try PrivateFile.ensureDirectory(directory)
         try PrivateFile.write(data, to: url)
 
-        // Time Machine などのバックアップに，期限切れや削除済みのメモを残さない．
-        var target = url
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try target.setResourceValues(values)
+        try PrivateFile.excludeFromBackup(url)
     }
 
     /// 保存をやめたときに，退避したファイルも含めて消す．

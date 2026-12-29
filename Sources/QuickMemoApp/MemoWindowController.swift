@@ -259,10 +259,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var deletedMemos = DeletedMemoHistory()
     private var isApplyingProgrammaticState = false
     private var fontSize: CGFloat = 14.0
+    private static let newline = UInt16(UInt8(ascii: "\n"))
+
     private var style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
     private var appearanceObservation: NSKeyValueObservation?
     private var statusToastWorkItem: DispatchWorkItem?
     private var isSendingInstruction = false
+    private var isReadingTerminal = false
     /// 送り終えたが，日本語の変換中で完了の印を付けていない指示．
     private var unmarkedInstructions: [SentInstruction] = []
     private var loadedContextID: String?
@@ -283,6 +286,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
     /// パレットに加える，メニューバーだけにある操作．
     var onPaletteCommandsRequested: (() -> [PaletteCommand])?
+    /// 送信履歴を受け取る．保存がオフで，履歴を残していないときは nil．
+    var onSendHistoryRequested: (() -> SendHistory?)?
+    /// 送った文章のうち，履歴に残してよいものを知らせる．
+    var onTextSent: ((SentText) -> Void)?
+    var onTerminalReadRequested: ((
+        _ contextID: String, _ terminalHandle: String?, _ completion: @escaping @MainActor (TerminalReadResult) -> Void
+    ) -> Void)?
     let palette = CommandPaletteController()
     var askTabName: (TabNamePrompt) -> String? = { $0.ask() }
     var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
@@ -683,6 +693,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         )
         paletteItem.keyEquivalentModifierMask = [.command, .shift]
         paletteItem.target = self
+        let historyItem = menu.addItem(
+            withTitle: L10n.tr(ja: "送信履歴…", en: "Send History…"), action: #selector(showSendHistory), keyEquivalent: "y"
+        )
+        historyItem.target = self
+        let importItem = menu.addItem(
+            withTitle: L10n.tr(ja: "ターミナルの出力を取り込む", en: "Import Terminal Output"),
+            action: #selector(importTerminalOutput),
+            keyEquivalent: "i"
+        )
+        importItem.keyEquivalentModifierMask = [.command, .shift]
+        importItem.target = self
         let renameItem = menu.addItem(
             withTitle: L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), action: #selector(renameTab), keyEquivalent: ""
         )
@@ -883,11 +904,19 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     @objc func showPalette() {
         guard !palette.isShown, let menu = NSApp.mainMenu else { return }
         saveCurrentSessionUIState()
-        palette.show(
-            over: panel,
+        palette.show(over: panel, content: PaletteContent(
             pages: PageSearch(Array(store.sessions.values), shownPageID: loadedPageID),
-            commands: PaletteCommand.available(in: menu, target: self) + (onPaletteCommandsRequested?() ?? [])
-        )
+            commands: PaletteCommand.available(in: menu, target: self) + (onPaletteCommandsRequested?() ?? []),
+            history: onSendHistoryRequested?() ?? SendHistory()
+        ))
+    }
+
+    @objc func showSendHistory() {
+        guard !palette.isShown else { return }
+        let history = onSendHistoryRequested?()
+        palette.show(over: panel, content: PaletteContent(
+            history: history ?? SendHistory(), isHistoryOnly: true, isHistoryOff: history == nil
+        ))
     }
 
     /// ショートカットを押したときは理由を表示する操作も，今使えなければパレットには並べない．
@@ -911,6 +940,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         palette.onSendPage = { [weak self] page, submit in
             self?.sendPage(page, submit: submit)
         }
+        palette.onInsertSent = { [weak self] item in
+            self?.insertAtCursor(item.text)
+        }
+        palette.onResend = { [weak self] item, submit in
+            self?.send(text: item.text, from: item.contextID, submit: submit)
+        }
     }
 
     private func openPage(_ page: PageSearchResult) {
@@ -930,10 +965,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 見つけたページを，開かずに今のタブへ送る．
     private func sendPage(_ page: PageSearchResult, submit: Bool) {
         guard let text = store.session(for: page.contextID)?.pages.first(where: { $0.id == page.pageID })?.text else { return }
-        let payload = OutgoingText(text)
-        send(payload, submit: submit) { [weak self] result, _ in
-            self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
-        }
+        send(text: text, from: page.contextID, submit: submit)
     }
 
     /// 復元したメモを指定したタブへ移して開く．入り切らないときは，どうするかを尋ねる．
@@ -1862,22 +1894,29 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         saveCurrentSessionUIState()
         // 閲覧モードでは，隠れている編集画面の選択範囲を使わない．
         let selection = visibleSelection
-        let payload = OutgoingText(selection.isEmpty ? textView.string : selection)
+        send(text: selection.isEmpty ? textView.string : selection, from: loadedContextID, submit: submit)
+    }
+
+    private func send(text: String, from sourceID: String?, submit: Bool) {
+        let payload = OutgoingText(text)
         guard !payload.text.isEmpty else {
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
         }
-        send(payload, submit: submit) { [weak self] result, _ in
+        send(payload, from: sourceID, submit: submit) { [weak self] result, _ in
             self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
         }
     }
 
     /// 危険な操作を確かめてから送る．
-    /// - Parameter completion: 結果と，Enter まで送ったか．取りやめたときは呼ばない．
+    /// - Parameters:
+    ///   - sourceID: 文章があったメモ．表示中のメモとは限らない．
+    ///   - completion: 結果と，Enter まで送ったか．取りやめたときは呼ばない．
     /// - Returns: 取りやめたときは false．
     @discardableResult
     private func send(
         _ payload: OutgoingText,
+        from sourceID: String?,
         submit: Bool,
         staysInMemo: Bool = false,
         completion: @escaping @MainActor (_ result: TerminalSendResult, _ isSubmitted: Bool) -> Void
@@ -1904,8 +1943,86 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             // 貼り付けだけのときは，続きをターミナルで操作する．
             staysInMemo: staysInMemo && isSubmitted
         )
-        onSendToTerminalRequested?(request) { completion($0, isSubmitted) }
+        // 送り終える前にメモが変わることがあるため，履歴に残してよいかは先に決める．
+        let source = sourceID.flatMap { store.session(for: $0) }
+        let record = SentText.isRecordable(payload.text, source: source, target: target)
+            ? SentText(
+                sentAt: Date(), contextID: sourceID ?? targetID ?? TerminalContextID.global,
+                tabName: target?.displayName ?? "", text: payload.text
+            )
+            : nil
+        onSendToTerminalRequested?(request) { [weak self] result in
+            switch result {
+            case .sent, .copiedToClipboardFallback:
+                // 送っている間に「保存しない」に変えたときも残さない．
+                if let self, let record, !self.isExcludedFromSaving([source, target]) { self.onTextSent?(record) }
+            case .failed:
+                break
+            }
+            completion(result, isSubmitted)
+        }
         return true
+    }
+
+    /// どれかのメモが，今「保存しない」になっているか．
+    private func isExcludedFromSaving(_ sessions: [MemoSession?]) -> Bool {
+        sessions.contains { session in
+            session.flatMap { store.session(for: $0.contextID) }?.isExcludedFromSaving == true
+        }
+    }
+
+    // MARK: - ターミナルの出力の取り込み
+
+    /// ターミナルで選んでいる文字か，画面の最後の数十行を，コードブロックとしてカーソルの位置に加える．
+    @objc func importTerminalOutput() {
+        guard !isReadingTerminal, !textView.hasMarkedText(), let contextID = loadedContextID, let loadedPageID,
+              let onTerminalReadRequested
+        else { return }
+        isReadingTerminal = true
+        onTerminalReadRequested(contextID, store.session(for: contextID)?.terminalHandle) { [weak self] result in
+            guard let self else { return }
+            self.isReadingTerminal = false
+            switch result {
+            case .read(let output):
+                // 読み取る間に表示が変わったときは，別のメモに書き込まない．
+                let isUnchanged = self.loadedContextID == contextID && self.loadedPageID == loadedPageID
+                    && self.panel.isVisible && !self.textView.hasMarkedText()
+                self.finishImport(isUnchanged ? output : nil)
+            case .unsupported:
+                self.showStatusToast(L10n.tr(ja: "このターミナルは非対応です", en: "Not supported here"))
+            case .clipboardUnavailable:
+                self.showStatusToast(L10n.tr(ja: "コピー内容を残せないため中止", en: "Can't keep clipboard"))
+            case .failed:
+                self.showStatusToast(L10n.tr(ja: "取り込めませんでした", en: "Import failed"))
+            }
+        }
+    }
+
+    /// - Parameter output: 取り込むのをやめたときは nil．
+    private func finishImport(_ output: TerminalOutput?) {
+        let message: String
+        if let output, let block = output.codeBlock {
+            insertBlock(block)
+            message = output.isSelection
+                ? L10n.tr(ja: "選択範囲を取り込みました", en: "Selection imported")
+                : L10n.tr(ja: "出力を取り込みました", en: "Output imported")
+        } else {
+            message = output == nil
+                ? L10n.tr(ja: "取り込みを中止しました", en: "Import canceled")
+                : L10n.tr(ja: "取り込む文字がありません", en: "Nothing to import")
+        }
+        showStatusToast(message)
+    }
+
+    /// 前後の行とつながらないように，独立した行として挿入する．
+    private func insertBlock(_ block: String) {
+        let text = textView.string as NSString
+        let selection = textView.selectedRange()
+        let isAtLineStart = selection.location == 0 || text.character(at: selection.location - 1) == Self.newline
+        let end = NSMaxRange(selection)
+        let isAtLineEnd = end < text.length && text.character(at: end) == Self.newline
+        textView.breakUndoCoalescing()
+        insertAtCursor((isAtLineStart ? "" : "\n") + block + (isAtLineEnd ? "" : "\n"))
     }
 
     // MARK: - 次の指示
@@ -1931,7 +2048,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return
         }
         isSendingInstruction = true
-        let isStarted = send(payload, submit: true, staysInMemo: true) { [weak self] result, isSubmitted in
+        let isStarted = send(payload, from: loadedContextID, submit: true, staysInMemo: true) { [weak self] result, isSubmitted in
             guard let self else { return }
             self.isSendingInstruction = false
             guard case .sent = result, isSubmitted else {
@@ -2430,7 +2547,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
-        case #selector(renameTab):
+        case #selector(renameTab), #selector(importTerminalOutput):
             return loadedContextID != nil
         case #selector(movePageLeft), #selector(mergePageIntoPrevious):
             return shownPageIndex > 0

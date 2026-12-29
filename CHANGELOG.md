@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- **Send History** (`⌘Y` or the memo's **⋯** menu): find text you sent to a terminal, then insert it into the memo, paste it, or submit it again. It is kept only while saving memos is on, for the same period, in an unencrypted file on your Mac. Text from memos marked `--no-save` and text containing a secret is left out. Clearing a memo does not clear the history; use **Settings > Saving > Send History**.
+- **Import Terminal Output** (`⇧⌘I` or the memo's **⋯** menu): inserts the text shown in the memo's tab as a code block. In Ghostty, it takes the selection, or the last 50 lines if nothing is selected. WezTerm, Terminal.app, iTerm2, and Orca give the last lines shown. Ghostty can only hand over text through the clipboard, so its contents are put back afterwards.
 - **Search memos and commands** with `⇧⌘P`: find any page in every open tab and in restored memos, or run a command such as pinning, view mode, an export, or a template by name. `⌘↩` pastes the page into the current terminal without opening it. Start with `>` to list only commands.
 - **Move, merge, and split pages** from the memo's **⋯** menu: move the selected text to a new page, append a page to the one before it, or move a page to another tab's memo. A page moved to another tab keeps its undo history, and a full memo takes the text on its last page.
 - **Name a tab** with **Rename This Tab…** in the memo's **⋯** menu or `!m --name <text>`. The name replaces the terminal's changing tab title in the memo, the memo list, search, exports, notes, and iCloud Drive. It stays after you clear the memo, and after a restart if saving is on.

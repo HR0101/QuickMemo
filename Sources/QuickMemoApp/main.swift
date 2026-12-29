@@ -90,6 +90,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
 
+        controller.onTerminalReadRequested = { [weak contextWatcher] contextID, terminalHandle, completion in
+            guard let contextWatcher else {
+                completion(.failed)
+                return
+            }
+            contextWatcher.readText(contextID: contextID, explicitTerminalHandle: terminalHandle, completion: completion)
+        }
+
         contextWatcher.onObservation = { [weak self] observation in
             guard let self, let controller = self.windowController else { return }
             switch observation {
@@ -132,6 +140,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
         self.memoSaver = saver
+        controller.onTextSent = { [weak saver] item in
+            saver?.recordSent(item)
+        }
+        controller.onSendHistoryRequested = { [weak saver] in
+            saver.flatMap { $0.retention.isEnabled ? $0.history : nil }
+        }
         let templates = TemplatesMenuController(controller: controller)
         self.templatesMenuController = templates
         controller.onPaletteCommandsRequested = { [weak templates] in

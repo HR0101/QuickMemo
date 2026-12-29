@@ -52,6 +52,16 @@ public enum MemoSearch {
         text.range(of: term, options: [.caseInsensitive, .widthInsensitive]) != nil
     }
 
+    /// 大文字と小文字，全角と半角の形をそろえる．長い文章を何度も探すときは，先にそろえておくと速い．
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// 形をそろえた文章から，形をそろえた語を探す．
+    static func containsFolded(_ text: String, _ term: String) -> Bool {
+        text.range(of: term, options: .literal) != nil
+    }
+
     static func hasPrefix(_ text: String, _ term: String) -> Bool {
         text.range(of: term, options: [.caseInsensitive, .widthInsensitive, .anchored]) != nil
     }

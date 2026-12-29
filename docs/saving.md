@@ -32,7 +32,7 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 - **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running. They start hidden, so run `!m` in a tab to show its memo.
 - **After the terminal quits**: Even when saving is off, memos remain as long as QuickMemo keeps running. Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
-- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
+- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
 
 > **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
@@ -45,11 +45,22 @@ A tab holds up to 5 pages, not counting blank ones. When a memo doesn't fit, cho
 
 When you pick a memo from **Tab Memos**, QuickMemo asks which one you want. `!m --restore` on its own moves nothing and tells you the options.
 
+## Send history
+
+While saving memos is on, text you send to a terminal is kept for the same period. [Press `⌘Y` to find it and send it again](usage.md#sending-text-again).
+
+- **What is left out**: text sent from a memo marked **Don't Save This Memo** (`--no-save`), or to that memo's tab. Text containing a [secret](#when-a-secret-is-found) is left out even if you allowed its memo to be saved.
+- **If you mark a memo `--no-save` later**, the text sent from it is removed from the history too.
+- **Clearing a memo does not clear the history.** Use **Settings > Saving > Send History > Delete All…**. Choosing **Do Not Save** for memos deletes it too.
+- It is not copied to iCloud Drive, and `!m --find` does not search it.
+
+> **The history is not encrypted either.** It is stored in `~/Library/Application Support/QuickMemo/history.jsonl` (one JSON object per line), readable only by your macOS account and excluded from Time Machine.
+
 ## When a secret is found
 
 A memo that contains an API key or a private key is automatically kept from being saved. A shield appears at the top right of the memo; click it to see why.
 
-- **What stops**: saving on your Mac, copying to iCloud Drive, `!m --find`, and appending to notes. Copies already saved on your Mac or in iCloud Drive are removed. The memo stays on screen and is gone when QuickMemo quits.
+- **What stops**: saving on your Mac, copying to iCloud Drive, `!m --find`, appending to notes, and the [send history](#send-history). Copies already saved on your Mac or in iCloud Drive are removed. The memo stays on screen and is gone when QuickMemo quits.
 - **What is found**: keys in a known format, such as PEM private keys, JWTs, and keys for AWS, GitHub, GitLab, Slack, Google, Stripe, npm, Hugging Face, OpenAI, and Anthropic. The check runs only on your Mac, and nothing is sent anywhere.
 - **To save it anyway**: click the shield and choose **Save This Memo Anyway**, or run `!m --allow-save`. Clearing the memo withdraws the permission.
 - **Not affected**: memos that were saved before this feature was added stay saved. Files you export yourself with `⌘S` or `--export`, and templates, are not blocked.
