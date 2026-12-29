@@ -193,6 +193,15 @@ enum MainMenuBuilder {
         openNoteItem.target = controller
         memoMenu.addItem(openNoteItem)
 
+        for (title, action) in [
+            (MemoWindowController.recordDecisionsTitle, #selector(MemoWindowController.recordDecisions)),
+            (MemoWindowController.showDecisionsTitle, #selector(MemoWindowController.showDecisions)),
+        ] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = controller
+            memoMenu.addItem(item)
+        }
+
         let privacyItem = NSMenuItem(
             title: L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)"),
             action: #selector(MemoWindowController.turnOnPrivacyMode),

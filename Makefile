@@ -29,6 +29,7 @@ test:
 		Sources/Shared/MarkdownEditing.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
+		Sources/Shared/Decisions.swift \
 		Sources/Shared/NoteArchive.swift \
 		Sources/Shared/CloudMemoFolder.swift \
 		Sources/Shared/ClosedTabDetector.swift \

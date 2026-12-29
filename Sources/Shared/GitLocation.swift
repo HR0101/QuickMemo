@@ -39,6 +39,14 @@ public struct GitLocation: Sendable, Equatable {
         }
     }
 
+    /// 作業コピーを増やしても変わらない，Git のデータの場所．同じ名前のリポジトリを区別するために使う．
+    public var commonDirectory: String {
+        let gitDirectory = Self.gitDirectory(of: URL(fileURLWithPath: root, isDirectory: true))
+        let common = Self.firstLine(of: gitDirectory.appendingPathComponent("commondir"))
+            .map { Self.resolve($0, from: gitDirectory) }
+        return (common ?? gitDirectory).resolvingSymlinksInPath().path
+    }
+
     /// 増やした作業コピーとサブモジュールの `.git` は，本体の場所を書いたファイル．
     static func gitDirectory(of root: URL) -> URL {
         let url = root.appendingPathComponent(".git")

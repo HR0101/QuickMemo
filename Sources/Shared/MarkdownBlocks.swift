@@ -349,6 +349,8 @@ extension MarkdownParser {
         /// 字下げの幅．コードの中の行は，開始行の幅にそろえる．
         var indent: Int
         var role: Role
+        /// コードブロックの行か．開始と終了の行も含む．
+        var isCode = false
         /// 閉じられていないコードブロックの開始行か．後ろの行は，すべてコードになっている．
         var opensUnclosedCode = false
     }
@@ -361,8 +363,10 @@ extension MarkdownParser {
         let lines = lines(of: text)
         var result: [OutlineLine] = []
 
-        func append(_ range: Range<Int>, indent: Int) {
-            result += lines[range].map { OutlineLine(text: $0.text, offset: $0.offset, indent: indent, role: .other) }
+        func append(_ range: Range<Int>, indent: Int, isCode: Bool = false) {
+            result += lines[range].map {
+                OutlineLine(text: $0.text, offset: $0.offset, indent: indent, role: .other, isCode: isCode)
+            }
         }
 
         while result.count < lines.count {
@@ -372,7 +376,7 @@ extension MarkdownParser {
             if line.isBlank {
                 result.append(OutlineLine(text: line.text, offset: line.offset, indent: indent, role: .blank))
             } else if let fence = codeFence(at: index, in: lines) {
-                append(index..<fence.nextIndex, indent: indent)
+                append(index..<fence.nextIndex, indent: indent, isCode: true)
                 // 閉じる行があれば，コードの行数は開始行と終了行の分だけ少ない．
                 result[index].opensUnclosedCode = fence.lines.count == fence.nextIndex - index - 1
             } else if let table = table(at: index, in: lines) {

@@ -179,6 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             archiver?.openNote(for: contextID) ?? .failure(NoteFolderNotSetError())
         }
         self.noteArchiver = archiver
+        controller.decisionKeeper = DecisionKeeper { [weak contextWatcher] contextID in
+            contextWatcher?.workingFolder(for: contextID)
+        }
         let showErrorChange: () -> Void = { [weak self] in
             self?.refreshStatusMenuItems()
             self?.settingsWindowController?.refresh()

@@ -134,6 +134,8 @@ public struct NoteArchive: Sendable {
     private static let noteMode: mode_t = 0o600
     /// リポジトリごとのノートを置くフォルダ．
     private static let projectFolder = "QuickMemo"
+    /// 制約と却下案のノートの名前に付ける．
+    private static let decisionSuffix = " - Decisions"
     private static let tagName = "quickmemo"
     private static let maxNameLength = 80
 
@@ -204,6 +206,29 @@ public struct NoteArchive: Sendable {
         try FileManager.default.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Self.appendText(entry, initialText: initialText, isNew: isNew, to: note)
         return note
+    }
+
+    /// 制約と却下案を，メモとは別の，リポジトリごとのノートに書き加える．
+    /// - Returns: 書き加えた数．すでにノートに書かれているものは，重ねて書かない．
+    public func appendDecisions(_ decisions: [Decision], at location: GitLocation, now: Date = Date()) throws -> Int {
+        guard Self.isDirectory(folder) else { throw NoteArchiveError.folderMissing(folder.path) }
+        let note = try vaultFile([Self.projectFolder, Self.fileName(location.repositoryName) + Self.decisionSuffix + ".md"])
+        let isNew = !FileManager.default.fileExists(atPath: note.path)
+        let written = isNew ? [] : Set(try String(contentsOf: note, encoding: .utf8).components(separatedBy: .newlines))
+        let lines = try decisions.sorted { $0.createdAt < $1.createdAt }.map { decision in
+            let date = try MomentDateFormat.string(from: decision.createdAt, format: Self.defaultFormat, timeZone: timeZone)
+            return "- **\(decision.kind.tag)** (\(date)): \(decision.text)"
+        }.filter { !written.contains($0) }
+        guard !lines.isEmpty else { return 0 }
+        let time = try MomentDateFormat.string(
+            from: now, format: "\(Self.defaultFormat) \(Self.timeFormat)", timeZone: timeZone
+        )
+        try FileManager.default.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.appendText(
+            "## \(time)\n\n" + lines.joined(separator: "\n") + "\n",
+            initialText: isNew ? frontmatter(location, now: now) : "", isNew: isNew, to: note
+        )
+        return lines.count
     }
 
     static func entry(for session: MemoSession, time: String, metadata: String? = nil) -> String {

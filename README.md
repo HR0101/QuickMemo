@@ -108,6 +108,7 @@ A theme changes the lettering as well as the paper. Choose one under **Settingsâ
 - **[Up to 5 pages per tab](docs/usage.md#pages-colors-and-display)**: keep research and drafts apart. There are also six colors, a mini-bar, and adjustable opacity.
 - **[Prompt templates](docs/usage.md#templates)**: save the prompts you reuse and insert them when you need them.
 - **[Append to Obsidian or a folder](docs/saving.md#keeping-finished-memos-in-your-notes)**: move finished memos into today's note.
+- **[Constraints and dead-ends](docs/saving.md#keeping-constraints-and-dead-ends)**: keep your decisions for each repository and add them to your next instruction.
 - **[Privacy Mode](docs/saving.md#hiding-memos-while-screen-sharing)**: hide every memo at once before you share your screen.
 
 ## Basics

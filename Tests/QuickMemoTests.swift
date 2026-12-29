@@ -73,6 +73,10 @@ struct QuickMemoTestsRunner {
             testControllingTTY()
             testSendQueue()
             testTerminalSendRouter()
+            testDecisionParser()
+            testDecisionSummary()
+            try testDecisionVault()
+            try testDecisionNotes()
             testPromptProgress()
             try testAgentCommand()
             testTmuxPane()
@@ -939,6 +943,140 @@ struct QuickMemoTestsRunner {
                 "\(id ?? "nil") must not be sent to a guessed tab"
             )
         }
+    }
+
+    private mutating func testDecisionParser() {
+        func entries(_ text: String) -> [DecisionParser.Entry] { DecisionParser.entries(in: text) }
+        func constraint(_ text: String) -> [DecisionParser.Entry] { [.init(kind: .constraint, text: text)] }
+        func deadEnd(_ text: String) -> [DecisionParser.Entry] { [.init(kind: .deadEnd, text: text)] }
+
+        for line in [
+            "Constraint: 追加しない", "constraint：追加しない", "制約: 追加しない", "  制約 ： 追加しない  ", "- 制約: 追加しない",
+            "- [x] 制約: 追加しない", "3. 制約: 追加しない", "> 制約: 追加しない", "#制約: 追加しない", "**制約**: 追加しない",
+            "- **Constraint:** 追加しない",
+        ] {
+            expectEqual(entries(line), constraint("追加しない"), line)
+        }
+        for line in ["Dead-End: Redis", "dead end: Redis", "DEADEND: Redis", "却下案: Redis", "* **Dead-End**： Redis"] {
+            expectEqual(entries(line), deadEnd("Redis"), line)
+        }
+        expectEqual(entries("制約: **必ず** `a: b` を使う"), constraint("**必ず** `a: b` を使う"), "marks in the text are kept")
+        for line in ["制約:", "制約:   ", "制約を守る: はい", "この制約: x", "Constraints: x", "Dead-Ends: x", "制約 x", "| 制約: x |"] {
+            expectEqual(entries(line), [], "not a record: \(line)")
+        }
+        expectEqual(entries("```\n制約: コード\n```\n却下案: 本文\n~~~\n制約: 閉じていない"), deadEnd("本文"), "code is skipped")
+        expectEqual(entries("制約: 一\n文章\n  - 却下案: 二\r\n制約: 三").map(\.text), ["一", "二", "三"], "in the order of the memo")
+    }
+
+    private mutating func testDecisionSummary() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func decision(_ kind: Decision.Kind, _ text: String, _ day: Double) -> Decision {
+            Decision(kind: kind, text: text, createdAt: start.addingTimeInterval(day * 86_400))
+        }
+        let heading = L10n.tr(
+            ja: "このリポジトリで決まっていること（従ってください）:", en: "Already decided in this repository (please follow):"
+        )
+        expectEqual(DecisionSummary.text(for: []), nil, "nothing to add")
+        expectEqual(
+            DecisionSummary.text(for: [decision(.constraint, "A", 0), decision(.deadEnd, "X", 1), decision(.constraint, "B", 2)]),
+            heading + L10n.tr(
+                ja: "\n- 守る制約: B；A\n- 却下した案（再提案しない）: X",
+                en: "\n- Constraints: B; A\n- Rejected (do not suggest again): X"
+            ), "three lines, newest first"
+        )
+        expectEqual(
+            DecisionSummary.text(for: [decision(.deadEnd, "X", 0)])?.components(separatedBy: "\n").count, 2, "two lines for one kind"
+        )
+        let long = String(repeating: "あ", count: 300)
+        let many = (0..<50).map { decision(.constraint, "制約の文章その\($0)", Double($0)) } + [decision(.deadEnd, long, 0)]
+        let summary = DecisionSummary.text(for: many) ?? ""
+        let lines = summary.components(separatedBy: "\n")
+        expectEqual(lines.count, 3, "many records are still three lines")
+        expect(lines.allSatisfy { $0.count < 300 }, "and short: \(lines.map(\.count))")
+        expect(lines.count > 1 && lines[1].contains("制約の文章その49"), "the newest is kept")
+        expect(lines.count > 1 && lines[1].hasSuffix(L10n.tr(ja: "件）", en: " more)")), "and the number left out is shown")
+        expect(lines.count > 2 && lines[2].hasSuffix("あ…"), "a long record is cut")
+        expectEqual(DecisionParser.entries(in: summary), [], "a summary in a memo is not recorded again")
+        expectEqual(SendQueue.pending(in: summary).count, 0, "nor sent as an instruction")
+    }
+
+    private mutating func testDecisionVault() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("data/decisions.json")
+        let file = DecisionVaultFile(url: url)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let entries = [DecisionParser.Entry(kind: .constraint, text: "A"), .init(kind: .deadEnd, text: "A"), .init(kind: .constraint, text: "A")]
+
+        var vault = try file.load()
+        expectEqual(vault, DecisionVault(), "nothing is recorded at first")
+        try file.save(vault)
+        expect(!file.exists, "and no file is made")
+        expectEqual(vault.add(entries, directory: "/a/.git", name: "api", now: start), 2, "the same text is recorded once per kind")
+        expectEqual(vault.add(entries, directory: "/a/.git", name: "api", now: start), 0, "nor again later")
+        expectEqual(vault.add([], directory: "/c/.git", name: "c", now: start), 0, "nothing to add")
+        expectEqual(vault.add(entries, directory: "/b/.git", name: "api", now: start), 2, "a repository with the same name is separate")
+        _ = vault.add([.init(kind: .constraint, text: "B")], directory: "/a/.git", name: "api", now: start.addingTimeInterval(60))
+        expectEqual(vault.decisions(in: "/a/.git").map(\.title), [
+            "\(Decision.Kind.constraint.displayName): B", "\(Decision.Kind.constraint.displayName): A",
+            "\(Decision.Kind.deadEnd.displayName): A",
+        ], "newest first, then in the order of the memo")
+        expectEqual(vault.decisions(in: "/none"), [], "an unknown repository")
+
+        try file.save(vault)
+        expectEqual(permissions(of: url), 0o600, "only the user can read it")
+        expectEqual(permissions(of: url.deletingLastPathComponent()), 0o700, "in a private folder")
+        expectEqual(try file.load(), vault, "read back")
+        let ids = Set(vault.decisions(in: "/a/.git").map(\.id))
+        vault.remove(ids, directory: "/b/.git")
+        expectEqual(vault.decisions(in: "/b/.git").count, 2, "records of another repository are not removed")
+        vault.remove(ids, directory: "/a/.git")
+        expectEqual(vault.repositories.map(\.directory), ["/b/.git"], "an empty repository is dropped")
+        vault.remove(Set(vault.decisions(in: "/b/.git").map(\.id)), directory: "/b/.git")
+        try file.save(vault)
+        expect(!file.exists, "the file is removed with the last record")
+
+        for broken in ["", "{", #"{"version":2,"repositories":[]}"#] {
+            try Data(broken.utf8).write(to: url)
+            do {
+                _ = try file.load()
+                expect(false, "an unreadable file must fail: \(broken)")
+            } catch {
+                expectEqual(error as? UnreadableDecisionsError, UnreadableDecisionsError(path: url.path), "unreadable")
+            }
+            expectEqual(try String(contentsOf: url, encoding: .utf8), broken, "and is left as it is")
+        }
+    }
+
+    private mutating func testDecisionNotes() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = GitLocation(root: "/work/login", repositoryName: "a/pi", worktreeName: "login", branch: "x")
+        let note = root.appendingPathComponent("QuickMemo/a-pi - Decisions.md")
+        func read() throws -> String { try String(contentsOf: note, encoding: .utf8) }
+        let day = Self.noteDate.addingTimeInterval(-86_400)
+        let decisions = [
+            Decision(kind: .deadEnd, text: "X", createdAt: Self.noteDate), Decision(kind: .constraint, text: "A", createdAt: day),
+        ]
+        let archive = NoteArchive(folder: root, destination: .worktree, timeZone: Self.utc)
+        expectEqual(try archive.appendDecisions(decisions, at: location, now: Self.noteDate), 2, "written")
+        expectEqual(
+            try read(), "## 2027-01-03 08:05\n\n- **Constraint** (2027-01-02): A\n- **Dead-End** (2027-01-03): X\n", "oldest first"
+        )
+        expectEqual(try archive.appendDecisions(decisions, at: location, now: Self.noteDate), 0, "not twice")
+        let more = decisions + [Decision(kind: .constraint, text: "B", createdAt: Self.noteDate)]
+        expectEqual(try archive.appendDecisions(more, at: location, now: Self.noteDate), 1, "only the new one")
+        let extended = try read()
+        expect(extended.hasSuffix("X\n\n## 2027-01-03 08:05\n\n- **Constraint** (2027-01-03): B\n"), "is added at the end")
+        expectEqual(try archive.note(at: location).lastPathComponent, "a-pi - login.md", "memos go to another note")
+
+        try FileManager.default.removeItem(at: note)
+        let tagged = NoteArchive(folder: root, addsMetadata: true, timeZone: Self.utc)
+        _ = try tagged.appendDecisions(decisions, at: location, now: Self.noteDate)
+        let withProperties = try read()
+        expect(withProperties.hasPrefix("---\nrepository: \"a/pi\"\ncreated: 2027-01-03\ntags:\n"), "with properties")
+        let missing = NoteArchive(folder: root.appendingPathComponent("none"))
+        expect((try? missing.appendDecisions(decisions, at: location)) == nil, "a missing folder is not made")
     }
 
     private mutating func testPromptProgress() {
@@ -2255,6 +2393,7 @@ struct QuickMemoTestsRunner {
         try write("gitdir: ../../src/api/.git/modules/lib\n", "work/lib/.git")
         try write("ref: refs/heads/main\n", "src/api/.git/modules/lib/HEAD")
         expectEqual(location("work/lib"), expected("work/lib", "lib", branch: "main"), "a submodule is a repository of its own")
+        expect(location("work/lib")?.commonDirectory.hasSuffix("/src/api/.git/modules/lib") == true, "with its own data")
 
         // 実際の Git が作る内容でも確かめる．
         guard let git = GitReader.installedPath() else { return }
@@ -2273,6 +2412,13 @@ struct QuickMemoTestsRunner {
         expectEqual(
             location("real-login"), expected("real-login", "real", worktree: "real-login", branch: "feat/日本語"), "and its worktree"
         )
+        expectEqual(
+            location("real-login")?.commonDirectory, location("real")?.commonDirectory, "a worktree shares the data of the repository"
+        )
+        expect(location("real")?.commonDirectory != location("src/api")?.commonDirectory, "another repository does not")
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("real"))
+        expectEqual(location("link")?.commonDirectory, location("real")?.commonDirectory, "a link to the folder is the same one")
     }
 
     private mutating func testProjectNotes() throws {

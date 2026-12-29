@@ -436,6 +436,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         _ text: String, _ targets: [BroadcastTarget], _ submit: Bool,
         _ completion: @escaping @MainActor (_ sent: Set<String>) -> Void
     ) -> Void)?
+    /// リポジトリごとの制約と却下案．
+    var decisionKeeper: DecisionKeeper?
+    var chooseDecisions: (DecisionPrompt) -> DecisionPrompt.Choice = { $0.ask() }
+    var confirmDecisionDeletion: (Int) -> Bool = { DecisionPrompt.confirmDeletion(count: $0) }
     var chooseBroadcastTabs: (BroadcastPrompt) -> BroadcastPrompt.Choice = { $0.ask() }
     var reportBroadcastFailure: (BroadcastFailure) -> Void = { $0.makeAlert().runModal() }
     /// 元に戻しにくい操作を実行する前の確認．
@@ -876,6 +880,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if AppPreferences.shared.noteFolder != nil {
             menu.addItem(withTitle: Self.openNoteTitle, action: #selector(openNote), keyEquivalent: "").target = self
         }
+        if !DecisionParser.entries(in: textView.string).isEmpty {
+            menu.addItem(withTitle: Self.recordDecisionsTitle, action: #selector(recordDecisions), keyEquivalent: "").target = self
+        }
+        if decisionKeeper?.hasRecords == true {
+            menu.addItem(withTitle: Self.showDecisionsTitle, action: #selector(showDecisions), keyEquivalent: "").target = self
+        }
         if ChecklistTidy.hasCompleted(in: textView.string) {
             let completedItem = menu.addItem(
                 withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
@@ -1024,6 +1034,75 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         alert.runModal()
     }
 
+    // MARK: - 制約と却下案
+
+    static var recordDecisionsTitle: String {
+        L10n.tr(ja: "制約と却下案を記録", en: "Record Constraints and Dead-Ends")
+    }
+
+    static var showDecisionsTitle: String {
+        L10n.tr(ja: "記録した制約と却下案…", en: "Constraints and Dead-Ends…")
+    }
+
+    /// 選択範囲か表示中のページから，「制約: …」と「却下案: …」の行を記録する．
+    @objc func recordDecisions() {
+        guard let contextID = loadedContextID, let decisionKeeper, !textView.hasMarkedText() else { return }
+        let selection = visibleSelection
+        let entries = DecisionParser.entries(in: selection.isEmpty ? textView.string : selection)
+        guard !entries.isEmpty else {
+            showStatusToast(L10n.tr(ja: "「制約:」などの行がありません", en: "No “Constraint:” lines"))
+            return
+        }
+        do {
+            guard store.session(for: contextID)?.isExcludedFromSaving != true else { throw DecisionError.excludedMemo }
+            let count = try decisionKeeper.record(entries, for: contextID)
+            showStatusToast(count == 0
+                ? L10n.tr(ja: "記録済みです", en: "Already recorded")
+                : L10n.tr(ja: "\(count)件を記録しました", en: "Recorded \(count)"))
+        } catch {
+            showNoteProblem(L10n.tr(ja: "記録できませんでした", en: "Nothing was recorded"), detail: error.localizedDescription)
+        }
+    }
+
+    /// タブで作業しているリポジトリの記録を見て，メモに加えるか，書き出すか，削除する．
+    @objc func showDecisions() {
+        guard let contextID = loadedContextID, let pageID = loadedPageID, let decisionKeeper, !textView.hasMarkedText() else {
+            return
+        }
+        do {
+            let listing = try decisionKeeper.listing(for: contextID)
+            guard !listing.decisions.isEmpty else {
+                showStatusToast(L10n.tr(ja: "このリポジトリの記録はありません", en: "Nothing recorded here"))
+                return
+            }
+            let prompt = DecisionPrompt(repositoryName: listing.repositoryName, decisions: listing.decisions)
+            switch chooseDecisions(prompt) {
+            case .attach(let decisions):
+                // 選んでいる間に表示が変わったときは，別のメモに書き込まない．
+                guard loadedContextID == contextID, loadedPageID == pageID, let summary = DecisionSummary.text(for: decisions)
+                else { return }
+                insertBlock(summary)
+                showStatusToast(L10n.tr(ja: "メモに加えました", en: "Added to the memo"))
+            case .export(let decisions):
+                let count = try decisionKeeper.export(decisions, for: contextID)
+                showStatusToast(count == 0
+                    ? L10n.tr(ja: "書き出し済みです", en: "Already exported")
+                    : L10n.tr(ja: "\(count)件を書き出しました", en: "Exported \(count)"))
+            case .delete(let decisions):
+                guard !decisions.isEmpty, confirmDecisionDeletion(decisions.count) else { return }
+                try decisionKeeper.remove(decisions, for: contextID)
+                showStatusToast(L10n.tr(ja: "\(decisions.count)件を削除しました", en: "Deleted \(decisions.count)"))
+            case .cancel:
+                break
+            }
+        } catch {
+            showNoteProblem(
+                L10n.tr(ja: "制約と却下案を使えませんでした", en: "Constraints and dead-ends could not be used"),
+                detail: error.localizedDescription
+            )
+        }
+    }
+
     func addRestoredSessions(_ sessions: [MemoSession]) {
         for session in sessions where store.session(for: session.contextID) == nil {
             store.updateSession(session)
@@ -1122,6 +1201,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return false
         case #selector(sendNextInstruction):
             return !SendQueue.pending(in: textView.string).isEmpty
+        case #selector(recordDecisions):
+            return !DecisionParser.entries(in: textView.string).isEmpty
         case #selector(moveCompletedItemsToEnd), #selector(removeCompletedItems):
             return ChecklistTidy.hasCompleted(in: textView.string)
         default:
@@ -3031,7 +3112,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
-        case #selector(renameTab), #selector(importTerminalOutput), #selector(broadcastToTabs):
+        case #selector(renameTab), #selector(importTerminalOutput), #selector(broadcastToTabs), #selector(recordDecisions),
+             #selector(showDecisions):
             return loadedContextID != nil
         case #selector(openNote):
             return AppPreferences.shared.noteFolder != nil
