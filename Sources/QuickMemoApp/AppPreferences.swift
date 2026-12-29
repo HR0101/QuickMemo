@@ -74,6 +74,7 @@ final class AppPreferences {
         static let theme = "QuickMemo.theme"
         static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
         static let submitKey = "QuickMemo.submitKey"
+        static let showsSentState = "QuickMemo.showsSentState"
     }
 
     private let defaults = UserDefaults.standard
@@ -125,6 +126,12 @@ final class AppPreferences {
     var confirmsRiskySend: Bool {
         get { defaults.object(forKey: Keys.confirmsRiskySend) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.confirmsRiskySend) }
+    }
+
+    /// 送ったときの Git の状態を記録し，変わっていたらメモに表示する．
+    var showsSentState: Bool {
+        get { defaults.object(forKey: Keys.showsSentState) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.showsSentState) }
     }
 
     /// Claude Code で送信に使うキー．

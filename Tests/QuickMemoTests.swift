@@ -89,6 +89,10 @@ struct QuickMemoTestsRunner {
             try testGitLocation()
             try testProjectNotes()
             try testNoteLink()
+            testGitStateChanges()
+            testProtectedFolders()
+            try testGitStateReading()
+            testSentStateInMemo()
             testClosedTabDetector()
             testResetSession()
             testContextFallback()
@@ -2049,6 +2053,141 @@ struct QuickMemoTestsRunner {
         expect(link.absoluteString.hasSuffix("%2Fa%2F%E6%97%A5%20%26%20%231%3F.md"), "with every symbol encoded: \(link)")
         let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
         expectEqual(path, note.path, "and the same path when decoded")
+    }
+
+    private mutating func testGitStateChanges() {
+        let sent = GitState(root: "/src/api", branch: "feat/auth", commit: "a1b2c3d", changedFileCount: 2)
+        func changes(_ edit: (inout GitState) -> Void) -> String? {
+            var now = sent
+            edit(&now)
+            return now.changes(since: sent)
+        }
+        let prefix = "送信時: feat/auth @ a1b2c3d → 現在: "
+        expectEqual(changes { _ in }, nil, "nothing is shown without a change")
+        expectEqual(changes { $0.commit = "a1b2c3d4" }, nil, "a longer short ID is the same commit")
+        expectEqual(changes { $0.changedFileCount = 6 }, prefix + "変更 +4 件", "more changed files")
+        expectEqual(changes { $0.changedFileCount = 0 }, prefix + "変更 -2 件", "fewer changed files")
+        expectEqual(changes { $0.changedFileCount = nil }, nil, "an unknown count is not a change")
+        expectEqual(changes { $0.commit = "d4e5f6a"; $0.changedFileCount = 0 }, prefix + "d4e5f6a, 変更 -2 件", "committed")
+        expectEqual(changes { $0.branch = "main" }, prefix + "main @ a1b2c3d", "another branch at the same commit")
+        expectEqual(changes { $0.branch = nil; $0.commit = "d4e5f6a" }, prefix + "d4e5f6a", "a detached commit")
+        expectEqual(
+            changes { $0 = GitState(root: "/src/web", branch: "main", commit: "0000000", changedFileCount: 9) },
+            prefix + "web: main @ 0000000", "another repository, without comparing the counts"
+        )
+        let unborn = GitState(root: "/src/new", branch: "main", changedFileCount: 1)
+        var committed = unborn
+        committed.commit = "1111111"
+        committed.changedFileCount = 0
+        expectEqual(committed.changes(since: unborn), "送信時: main → 現在: 1111111, 変更 -1 件", "the first commit")
+    }
+
+    private mutating func testProtectedFolders() {
+        let folders = ProtectedFolders(home: "/Users/a")
+        for path in ["/Users/a/Documents", "/Users/a/documents/x", "/Users/a/Library/Mobile Documents/x", "/Volumes/usb/x"] {
+            expect(folders.contain(path), "\(path) may need permission")
+        }
+        for path in ["/Users/a", "/Users/a/Projects/Documents", "/Users/a/DocumentsOld", "/Users/b/x", "/"] {
+            expect(!folders.contain(path), "\(path) does not")
+        }
+        expect(folders.areInside("/Users/a") && folders.areInside("/"), "the home folder contains them")
+        expect(!folders.areInside("/Users/a/Projects"), "a project does not")
+    }
+
+    private mutating func testGitStateReading() throws {
+        guard let git = GitReader.installedPath() else { return }
+        let base = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        let config = base.appendingPathComponent("gitconfig")
+        try Data("[user]\n\tname = t\n\temail = t@example.com\n".utf8).write(to: config)
+        let environment = ["GIT_CONFIG_GLOBAL": config.path, "GIT_CONFIG_SYSTEM": "/dev/null"]
+        func run(_ arguments: String...) {
+            let output = ProcessRunner.run(
+                executablePath: git, arguments: ["-C", root.path] + arguments, extraEnvironment: environment, timeout: 10
+            )
+            expect(output?.succeeded == true, arguments.joined(separator: " "))
+        }
+        func write(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: root.appendingPathComponent(name)) }
+        let reader = GitReader(extraEnvironment: environment)
+        let none = ProtectedFolders(home: "/nonexistent")
+        func state(_ folder: URL? = nil, _ protected: ProtectedFolders? = nil) -> GitState? {
+            reader.state(in: (folder ?? root).path, protected: protected ?? none)
+        }
+
+        expectEqual(state(), nil, "outside Git")
+        run("init", "-q", "-b", "main")
+        try write("a.txt", "a")
+        expectEqual(state(), GitState(root: root.path, branch: "main", changedFileCount: 1), "before the first commit")
+        run("add", ".")
+        run("commit", "-q", "-m", "x")
+        try write("a.txt", "b")
+        try write("改行\nのある名前.txt", "b")
+        let changed = state(root.appendingPathComponent("sub"))
+        expectEqual(changed?.changedFileCount, 2, "every change is counted, from a subfolder too")
+        expect(changed?.branch == "main" && (changed?.commit?.count ?? 0) >= 7, "with the branch and commit")
+
+        // リポジトリの設定にあるフィルターは，利用者が操作していないのに動かさない．
+        let marker = base.appendingPathComponent("ran")
+        try write(".gitattributes", "*.txt filter=probe\n")
+        run("config", "filter.probe.clean", "touch '\(marker.path)'; cat")
+        let filtered = state()
+        expect(filtered?.branch == "main" && filtered?.changedFileCount == nil, "the count is skipped with a repository filter")
+        expect(!FileManager.default.fileExists(atPath: marker.path), "and the filter does not run")
+        run("config", "--unset", "filter.probe.clean")
+        run("config", "extensions.worktreeConfig", "true")
+        run("config", "--worktree", "filter.probe.process", "touch '\(marker.path)'")
+        expectEqual(state()?.changedFileCount, nil, "nor one for a single worktree")
+        run("config", "--worktree", "--unset", "filter.probe.process")
+        let included = base.appendingPathComponent("included")
+        try Data("[filter \"probe\"]\n\tclean = touch '\(marker.path)'; cat\n".utf8).write(to: included)
+        run("config", "include.path", included.path)
+        expectEqual(state()?.changedFileCount, nil, "nor one in an included file")
+        expect(!FileManager.default.fileExists(atPath: marker.path), "none of them ran")
+        run("config", "--unset", "include.path")
+        run("config", "--global", "filter.probe.clean", "cat")
+        expectEqual(state()?.changedFileCount, 3, "a filter in the user's own settings is allowed")
+
+        // macOS の許可が必要になりうるフォルダ
+        let home = base.appendingPathComponent("home")
+        let documents = home.appendingPathComponent("Documents")
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        let protected = ProtectedFolders(home: home.path)
+        run("worktree", "add", "-q", "-b", "w", documents.appendingPathComponent("w").path)
+        expectEqual(state(documents.appendingPathComponent("w"), protected), nil, "a protected folder is not read")
+        run("init", "-q", "-b", "main", documents.appendingPathComponent("main").path)
+        try FileManager.default.createDirectory(at: base.appendingPathComponent("linked"), withIntermediateDirectories: true)
+        try Data("gitdir: \(documents.path)/main/.git\n".utf8).write(to: base.appendingPathComponent("linked/.git"))
+        expectEqual(state(base.appendingPathComponent("linked"), protected), nil, "nor when only the Git data is there")
+        run("init", "-q", "-b", "main", home.path)
+        expectEqual(state(home, protected), GitState(root: home.path, branch: "main"), "a home folder under Git is not searched")
+    }
+
+    private mutating func testSentStateInMemo() {
+        let state = GitState(root: "/src/api", branch: "main", commit: "a1b2c3d", changedFileCount: 1)
+        let updatedAt = Date(timeIntervalSince1970: 1)
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(contextID: "ghostty:a", pages: [MemoPage(text: "x")], updatedAt: updatedAt))
+        store.setSentState(state, for: "ghostty:a")
+        store.setSentState(state, for: "ghostty:none")
+        expect(store.session(for: "ghostty:a")?.sentState == state, "kept with the memo of the tab")
+        expectEqual(store.session(for: "ghostty:a")?.updatedAt, updatedAt, "without changing its date")
+        expect(store.session(for: "ghostty:none") == nil, "no memo is created")
+
+        if let session = store.session(for: "ghostty:a") {
+            let saved = SavedMemo(session: session, terminal: nil)
+            expect(saved.makeSession(contextID: "ghostty:a").sentState == state, "saved with the memo")
+            expect(saved.makeSession(contextID: "saved:1").sentState == nil, "but not for a memo without a tab")
+        }
+        var copy = store
+        copy.resetSession("ghostty:a")
+        expect(copy.session(for: "ghostty:a")?.sentState == nil, "a finished memo starts over")
+        copy = store
+        copy.removeSentStates()
+        expect(copy.session(for: "ghostty:a")?.sentState == nil, "removed when turned off")
+        let detached = store.detachSession("ghostty:a")
+        expect(detached.flatMap { store.session(for: $0) }?.sentState == nil, "dropped when the tab closes")
     }
 
     private mutating func testAttachDetachedSession() {

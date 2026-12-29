@@ -98,6 +98,8 @@ public struct SavedMemo: Codable, Sendable, Equatable {
     public var cloudDigest: String?
     /// 利用者がタブに付けた名前．
     public var customName: String?
+    /// 最後にターミナルへ送ったときの，Git の状態．
+    public var sentState: GitState?
 
     public init(session: MemoSession, terminal: TerminalOwner?) {
         contextID = session.contextID
@@ -112,6 +114,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
         cloudFileName = session.cloudFileName
         cloudDigest = session.cloudDigest
         customName = session.customName
+        sentState = session.sentState
     }
 
     func makeSession(contextID: String) -> MemoSession {
@@ -126,7 +129,9 @@ public struct SavedMemo: Codable, Sendable, Equatable {
             isViewMode: isViewMode ?? false,
             cloudFileName: cloudFileName,
             cloudDigest: cloudDigest,
-            customName: customName.flatMap(MemoSession.normalizedName)
+            customName: customName.flatMap(MemoSession.normalizedName),
+            // タブから切り離したメモでは，どのタブの状態か分からない．
+            sentState: MemoArchiver.isTabIndependent(contextID) ? nil : sentState
         )
         // 止めたメモは書き出さないため，保存されていた秘密の情報は，利用者が許可したものか，
         // 検出を始める前のもの．更新や検出の追加で，保存済みのメモが消えないようにする．
