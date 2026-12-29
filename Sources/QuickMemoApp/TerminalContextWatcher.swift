@@ -66,6 +66,8 @@ private enum AppleScriptRunner {
 }
 
 private final class GhosttyScriptWorker: @unchecked Sendable {
+    private static let processQueryTimeout: TimeInterval = 1.0
+
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.ghostty-ax", qos: .userInteractive)
     private var compiledScript: NSAppleScript?
 
@@ -95,11 +97,36 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
         }
     }
 
-    func sendText(_ text: String, tabID: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    func sendText(
+        _ text: String,
+        tabID: String,
+        submitKey: SubmitKey?,
+        activates: Bool,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
         queue.async {
-            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submit: submit)
+            // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
+            let key = submitKey.map { Self.resolve($0, tabID: tabID) }
+            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submitKey: key, activates: activates)
             completion(AppleScriptRunner.runReturningBool(source))
         }
+    }
+
+    private static func resolve(_ key: SubmitKey, tabID: String) -> SubmitKey {
+        key == .enter ? key : key.resolved(forCommand: foregroundCommand(tabID: tabID))
+    }
+
+    /// タブで動いているプログラムの名前．調べられなければ nil．
+    private static func foregroundCommand(tabID: String) -> String? {
+        let script = TerminalScripts.ghosttyForegroundProcess(tabID: tabID)
+        guard case .success(let descriptor) = AppleScriptRunner.run(script), descriptor.int32Value > 0 else { return nil }
+        let output = ProcessRunner.run(
+            executablePath: "/bin/ps",
+            arguments: ["-o", "comm=", "-p", String(descriptor.int32Value)],
+            timeout: processQueryTimeout
+        )
+        guard let output, output.succeeded else { return nil }
+        return String(data: output.standardOutput, encoding: .utf8)
     }
 
     private func activeTab() -> TabQueryResult {
@@ -446,11 +473,13 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// - Parameter staysInMemo: 送れた後も，続けて操作できるようにメモを前面に残すか．
     func sendTextToTerminal(
         contextID: String?,
         explicitTerminalHandle: String?,
         text: String,
         submit: Bool,
+        staysInMemo: Bool = false,
         completion: @escaping @MainActor (TerminalSendResult) -> Void
     ) {
         let route = TerminalSendRouter.route(
@@ -467,7 +496,10 @@ final class TerminalContextWatcher {
                         let result: TerminalSendResult = ok
                             ? .sent
                             : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
-                        Self.activate(bundleID: bundleID)
+                        // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
+                        if !ok || !staysInMemo {
+                            Self.activate(bundleID: bundleID)
+                        }
                         completion(result)
                     }
                 }
@@ -477,7 +509,8 @@ final class TerminalContextWatcher {
         switch route {
         case .ghostty(let tabID):
             ghosttyWorker.sendText(
-                text, tabID: tabID, submit: submit, completion: finish(bundleID: TerminalBundleID.ghostty)
+                text, tabID: tabID, submitKey: submit ? AppPreferences.shared.submitKey : nil, activates: !staysInMemo,
+                completion: finish(bundleID: TerminalBundleID.ghostty)
             )
 
         case .orca(let handle):

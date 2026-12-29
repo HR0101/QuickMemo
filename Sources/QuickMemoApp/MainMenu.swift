@@ -49,6 +49,24 @@ enum MainMenuBuilder {
         checklistItem.target = controller
         editMenu.addItem(checklistItem)
 
+        let moveCompletedItem = NSMenuItem(
+            title: L10n.tr(ja: "完了した項目を末尾へ移動", en: "Move Completed Items to End"),
+            action: #selector(MemoWindowController.moveCompletedItemsToEnd),
+            keyEquivalent: "L"
+        )
+        moveCompletedItem.keyEquivalentModifierMask = [.command, .shift]
+        moveCompletedItem.target = controller
+        editMenu.addItem(moveCompletedItem)
+
+        // 誤って消さないよう，ショートカットは付けない．
+        let removeCompletedItem = NSMenuItem(
+            title: L10n.tr(ja: "完了した項目を削除", en: "Delete Completed Items"),
+            action: #selector(MemoWindowController.removeCompletedItems),
+            keyEquivalent: ""
+        )
+        removeCompletedItem.target = controller
+        editMenu.addItem(removeCompletedItem)
+
         let viewModeItem = NSMenuItem(
             title: L10n.tr(ja: "閲覧モード（Markdown を整形表示）", en: "View Mode (Formatted Markdown)"),
             action: #selector(MemoWindowController.toggleViewMode),
@@ -97,6 +115,14 @@ enum MainMenuBuilder {
         )
         sendSubmitItem.target = controller
         memoMenu.addItem(sendSubmitItem)
+
+        let sendNextItem = NSMenuItem(
+            title: L10n.tr(ja: "次の指示を送信して実行 (⌥⌘↩)", en: "Send & Submit Next Item (⌥⌘↩)"),
+            action: #selector(MemoWindowController.sendNextInstruction),
+            keyEquivalent: ""
+        )
+        sendNextItem.target = controller
+        memoMenu.addItem(sendNextItem)
 
         memoMenu.addItem(.separator())
 

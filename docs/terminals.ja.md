@@ -23,6 +23,7 @@
 
 - **`⌘↩`**: 元のタブの入力欄に貼り付けます。送る前に `@file` を加えるなどの調整ができます。
 - **`⇧⌘↩`**: 貼り付けて Enter を押します。AI CLI の設定で Enter を改行に割り当てている場合は送信されないため、ご自身の送信キーを押してください。
+- **Claude Code の送信キー**: Ghostty では、設定の「一般」で `⌃Enter` に変えられます。Claude Code の `keybindings.json` で `ctrl+enter` を `chat:submit` に割り当てているときに選んでください。`⇧⌘↩` と `⌥⌘↩` に使います。シェルなど Claude Code 以外が動いているタブと、tmux や SSH の中では、選んでいても Enter を押します。
 - **実行前の確認**: `⇧⌘↩` で `rm -rf`、`sudo`、`| sh`、`git push --force` などを送るときと、root・SSH・本番環境につながっていそうなタブへ送るときは、先に確認します。貼り付けだけに変えることもできます。よくあるコマンドを探す目安なので、すべての危険な操作を見つけるものではありません。設定の「一般」でオフにできます。
 - **見えない文字**: ESC などの制御文字、文字の並びを逆にする文字、幅のない空白などは、送る前に取り除きます。取り除いた数はメモの右上に表示し、メモの文章は変えません。
 - **複数行**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send`、iTerm2 の `write text`（bracketed paste 付き）で、まとめて貼り付けます。Orca と iTerm2 では、macOS 標準の bash 3.2 のように bracketed paste に対応しないシェルへ送ると、改行のたびにその行が実行され、`00~` などの余分な文字も入ります。

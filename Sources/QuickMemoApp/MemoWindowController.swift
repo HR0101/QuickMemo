@@ -126,6 +126,7 @@ final class MemoTextView: NSTextView {
 final class MemoPanel: NSPanel {
     var onZoomInShortcut: (() -> Void)?
     var onSendToTerminalShortcut: ((Bool) -> Void)?
+    var onSendNextShortcut: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -146,9 +147,26 @@ final class MemoPanel: NSPanel {
                 onSendToTerminalShortcut?(true)
                 return true
             }
+            if flags == [.command, .option] {
+                // 押し続けても，次の指示まで送らない．
+                if !event.isARepeat {
+                    onSendNextShortcut?()
+                }
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
+}
+
+/// メモからターミナルへの送信．
+struct TerminalSendRequest {
+    var contextID: String?
+    var terminalHandle: String?
+    var text: OutgoingText
+    var submit: Bool
+    /// 送れた後も，続けて操作できるようにメモを前面に残すか．
+    var staysInMemo: Bool
 }
 
 @MainActor
@@ -193,6 +211,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
     private var appearanceObservation: NSKeyValueObservation?
     private var statusToastWorkItem: DispatchWorkItem?
+    private var isSendingInstruction = false
+    /// 送り終えたが，日本語の変換中で完了の印を付けていない指示．
+    private var unmarkedInstructions: [SentInstruction] = []
     private var loadedContextID: String?
     private var loadedPageID: UUID?
     /// 幅が足りないときは，文字数を出さない．
@@ -204,7 +225,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var onReturnFocusToTerminal: (() -> Void)?
     /// 指定したメモをノートへ追記してクリアする．
     var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
-    var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: OutgoingText, _ submit: Bool) -> Void)?
+    var onSendToTerminalRequested: ((
+        _ request: TerminalSendRequest, _ completion: @escaping @MainActor (TerminalSendResult) -> Void
+    ) -> Void)?
     /// 元に戻しにくい操作を実行する前の確認．
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
 
@@ -566,6 +589,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 右上に出していない項目と，出す項目を選ぶ設定への入口を並べる．
     func makeMoreMenu() -> NSMenu {
         let menu = NSMenu()
+        if !SendQueue.pending(in: textView.string).isEmpty {
+            let sendNextItem = menu.addItem(
+                withTitle: L10n.tr(ja: "次の指示を送信して実行", en: "Send & Submit Next Item"),
+                action: #selector(sendNextInstruction),
+                keyEquivalent: "\r"
+            )
+            sendNextItem.keyEquivalentModifierMask = [.command, .option]
+            sendNextItem.target = self
+            menu.addItem(.separator())
+        }
         for item in HeaderItem.allCases where isAvailable(item) {
             guard let command = menuCommand(for: item) else { continue }
             let isInHeader = headerButton(for: item).map { !$0.isHidden } ?? isShownInHeader(item)
@@ -577,6 +610,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             menuItem.keyEquivalentModifierMask = command.modifiers
             menuItem.target = self
         }
+        if ChecklistTidy.hasCompleted(in: textView.string) {
+            let completedItem = menu.addItem(
+                withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
+            )
+            completedItem.submenu = makeCompletedItemsMenu()
+        }
         if !deletedMemos.items.isEmpty {
             let restoreItem = menu.addItem(
                 withTitle: L10n.tr(ja: "消したメモを戻す", en: "Restore Deleted Memo"),
@@ -586,7 +625,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             restoreItem.keyEquivalentModifierMask = [.command, .shift]
             restoreItem.target = self
         }
-        if menu.numberOfItems > 0 {
+        if let last = menu.items.last, !last.isSeparatorItem {
             menu.addItem(.separator())
         }
         let settingsItem = menu.addItem(
@@ -595,6 +634,22 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             keyEquivalent: ""
         )
         settingsItem.target = self
+        return menu
+    }
+
+    private func makeCompletedItemsMenu() -> NSMenu {
+        let menu = NSMenu()
+        let moveItem = menu.addItem(
+            withTitle: L10n.tr(ja: "末尾へ移動", en: "Move to End"),
+            action: #selector(moveCompletedItemsToEnd),
+            keyEquivalent: "l"
+        )
+        moveItem.keyEquivalentModifierMask = [.command, .shift]
+        moveItem.target = self
+        let removeItem = menu.addItem(
+            withTitle: L10n.tr(ja: "削除", en: "Delete"), action: #selector(removeCompletedItems), keyEquivalent: ""
+        )
+        removeItem.target = self
         return menu
     }
 
@@ -785,6 +840,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         panel.onSendToTerminalShortcut = { [weak self] submit in
             self?.sendToTerminal(submit: submit)
+        }
+        panel.onSendNextShortcut = { [weak self] in
+            self?.sendNextInstruction()
         }
     }
 
@@ -1554,6 +1612,21 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
         }
+        send(payload, submit: submit) { [weak self] result, _ in
+            self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
+        }
+    }
+
+    /// 危険な操作を確かめてから送る．
+    /// - Parameter completion: 結果と，Enter まで送ったか．取りやめたときは呼ばない．
+    /// - Returns: 取りやめたときは false．
+    @discardableResult
+    private func send(
+        _ payload: OutgoingText,
+        submit: Bool,
+        staysInMemo: Bool = false,
+        completion: @escaping @MainActor (_ result: TerminalSendResult, _ isSubmitted: Bool) -> Void
+    ) -> Bool {
         // 確認している間にタブが切り替わっても，最初に選んだ相手と文章を使う．
         let targetID = loadedContextID ?? store.activeContextID
         let target = targetID.flatMap { store.session(for: $0) }
@@ -1564,10 +1637,104 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             switch confirmRiskySend(warning) {
             case .submit: break
             case .paste: submit = false
-            case .cancel: return
+            case .cancel: return false
             }
         }
-        onSendToTerminalRequested?(targetID, target?.terminalHandle, payload, submit)
+        let isSubmitted = submit
+        let request = TerminalSendRequest(
+            contextID: targetID,
+            terminalHandle: target?.terminalHandle,
+            text: payload,
+            submit: isSubmitted,
+            // 貼り付けだけのときは，続きをターミナルで操作する．
+            staysInMemo: staysInMemo && isSubmitted
+        )
+        onSendToTerminalRequested?(request) { completion($0, isSubmitted) }
+        return true
+    }
+
+    // MARK: - 次の指示
+
+    private struct SentInstruction {
+        var pageID: UUID
+        var instruction: QueuedInstruction
+    }
+
+    /// 表示中のページで，最初の未完了のチェック項目を送って実行する．送れたら完了の印を付ける．
+    @objc func sendNextInstruction() {
+        // 結果が返る前に，同じ項目をもう一度送らないようにする．
+        guard !isSendingInstruction, !textView.hasMarkedText(), let loadedPageID else { return }
+        markSentInstructions()
+        saveCurrentSessionUIState()
+        guard let instruction = SendQueue.pending(in: textView.string).first else {
+            showStatusToast(L10n.tr(ja: "未完了の項目がありません", en: "No unfinished items"))
+            return
+        }
+        let payload = OutgoingText(instruction.text)
+        guard !payload.text.isEmpty else {
+            showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
+            return
+        }
+        isSendingInstruction = true
+        let isStarted = send(payload, submit: true, staysInMemo: true) { [weak self] result, isSubmitted in
+            guard let self else { return }
+            self.isSendingInstruction = false
+            guard case .sent = result, isSubmitted else {
+                self.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
+                return
+            }
+            self.unmarkedInstructions.append(SentInstruction(pageID: loadedPageID, instruction: instruction))
+            self.markSentInstructions()
+            self.notifyInstructionSent(from: loadedPageID, removedCount: payload.removedCount)
+        }
+        if !isStarted {
+            isSendingInstruction = false
+        }
+    }
+
+    /// 送り終えた項目に，完了の印を付ける．変換中の文字を壊さないよう，変換中は後に回す．
+    private func markSentInstructions() {
+        let instructions = unmarkedInstructions
+        unmarkedInstructions = []
+        for sent in instructions {
+            if sent.pageID == loadedPageID {
+                if textView.hasMarkedText() {
+                    unmarkedInstructions.append(sent)
+                } else if let offset = SendQueue.boxOffset(of: sent.instruction, in: textView.string) {
+                    toggleCheckbox(at: offset)
+                }
+            } else {
+                markInBackground(sent)
+            }
+        }
+    }
+
+    /// 送っている間にタブやページを切り替えたときは，表示していないメモに印を付ける．
+    private func markInBackground(_ sent: SentInstruction) {
+        for var session in store.sessions.values {
+            guard let index = session.pages.firstIndex(where: { $0.id == sent.pageID }) else { continue }
+            let text = session.pages[index].text
+            guard let offset = SendQueue.boxOffset(of: sent.instruction, in: text),
+                  let toggle = MarkdownParser.checkboxToggle(at: offset, in: text)
+            else { return }
+            session.pages[index].text = (text as NSString).replacingCharacters(in: toggle.range, with: toggle.replacement)
+            session.updatedAt = Date()
+            store.updateSession(session)
+            onStateChanged?()
+            return
+        }
+    }
+
+    private func notifyInstructionSent(from pageID: UUID, removedCount: Int) {
+        guard pageID == loadedPageID else {
+            notifyTerminalSendCompleted(.sent, removedCount: removedCount)
+            return
+        }
+        let count = SendQueue.pending(in: textView.string).count
+        let message = count == 0
+            ? L10n.tr(ja: "すべて送信しました", en: "All sent")
+            : L10n.tr(ja: "送信しました（残り\(count)件）", en: "Sent (\(count) left)")
+        showStatusToast(message + removalNote(removedCount))
     }
 
     /// 見えている画面で選択中の文字．
@@ -1599,9 +1766,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// - Parameter removedCount: 送る前に取り除いた，見えない文字の数．
     func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0) {
-        let removal = removedCount == 0
-            ? ""
-            : L10n.tr(ja: "（見えない\(removedCount)文字を除去）", en: " (removed \(removedCount) hidden)")
+        let removal = removalNote(removedCount)
         switch result {
         case .sent:
             showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
@@ -1614,6 +1779,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case .failed(let msg):
             showStatusToast(msg)
         }
+    }
+
+    private func removalNote(_ removedCount: Int) -> String {
+        removedCount == 0
+            ? ""
+            : L10n.tr(ja: "（見えない\(removedCount)文字を除去）", en: " (removed \(removedCount) hidden)")
     }
 
     @objc func toggleCollapse() {
@@ -1631,6 +1802,33 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         guard !textView.hasMarkedText(), !isViewMode else { return }
         let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
+    }
+
+    @objc func moveCompletedItemsToEnd() {
+        tidyChecklist(ChecklistTidy.movingCompletedToEnd) { count in
+            L10n.tr(ja: "\(count)件を末尾へ移動しました", en: "Moved \(count) to the end")
+        }
+    }
+
+    @objc func removeCompletedItems() {
+        tidyChecklist(ChecklistTidy.removingCompleted) { count in
+            L10n.tr(ja: "\(count)件を削除しました（⌘Zで戻せます）", en: "Deleted \(count) (⌘Z to undo)")
+        }
+    }
+
+    /// 編集画面を通して 1 回で書き換え，どちらのモードでも ⌘Z で戻せるようにする．
+    private func tidyChecklist(
+        _ tidy: (_ text: String, _ selection: NSRange) -> ChecklistTidy.Result?,
+        message: (_ count: Int) -> String
+    ) {
+        guard !textView.hasMarkedText() else { return }
+        guard let result = tidy(textView.string, textView.selectedRange()) else {
+            showStatusToast(L10n.tr(ja: "整理する項目はありません", en: "Nothing to tidy"))
+            return
+        }
+        textView.breakUndoCoalescing()
+        textView.replaceFullTextUndoably(result.text, newSelection: result.selection)
+        showStatusToast(message(result.count))
     }
 
     @objc func addSubPage() {
@@ -2364,5 +2562,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func textDidChange(_ notification: Notification) {
         guard !isApplyingProgrammaticState else { return }
         handleEditorDidChange()
+        if !unmarkedInstructions.isEmpty, !textView.hasMarkedText() {
+            // 変換を確定する処理が終わってから書き換える．
+            DispatchQueue.main.async { [weak self] in
+                self?.markSentInstructions()
+            }
+        }
     }
 }

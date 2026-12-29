@@ -331,6 +331,63 @@ public enum MarkdownParser {
     }
 }
 
+// MARK: - 行ごとの役割
+
+extension MarkdownParser {
+    /// 元の文章の 1 行と，リストの中での役割．行を並べ替えたり取り出したりする処理で使う．
+    struct OutlineLine {
+        enum Role {
+            case blank
+            case item(marker: MarkdownListMarker, text: String)
+            /// 項目ではない行．コードの中の `- [ ]` も含む．
+            case other
+        }
+
+        var text: String
+        /// 元の文章での行頭の位置（UTF-16 単位）．
+        var offset: Int
+        /// 字下げの幅．コードの中の行は，開始行の幅にそろえる．
+        var indent: Int
+        var role: Role
+        /// 閉じられていないコードブロックの開始行か．後ろの行は，すべてコードになっている．
+        var opensUnclosedCode = false
+    }
+
+    /// 親の項目からこの幅以上字下げされていれば，子の項目とみなす．
+    static var childIndent: Int { nestedIndent }
+
+    /// 閲覧モードと同じ規則で，各行の役割を調べる．引用の中のリストは項目とみなさない．
+    static func outline(of text: String) -> [OutlineLine] {
+        let lines = lines(of: text)
+        var result: [OutlineLine] = []
+
+        func append(_ range: Range<Int>, indent: Int) {
+            result += lines[range].map { OutlineLine(text: $0.text, offset: $0.offset, indent: indent, role: .other) }
+        }
+
+        while result.count < lines.count {
+            let index = result.count
+            let line = lines[index]
+            let indent = indentWidth(of: line.text)
+            if line.isBlank {
+                result.append(OutlineLine(text: line.text, offset: line.offset, indent: indent, role: .blank))
+            } else if let fence = codeFence(at: index, in: lines) {
+                append(index..<fence.nextIndex, indent: indent)
+                // 閉じる行があれば，コードの行数は開始行と終了行の分だけ少ない．
+                result[index].opensUnclosedCode = fence.lines.count == fence.nextIndex - index - 1
+            } else if let table = table(at: index, in: lines) {
+                append(index..<table.nextIndex, indent: indent)
+            } else if match(ruleRegex, line.text) == nil, let item = listLine(line) {
+                let role = OutlineLine.Role.item(marker: item.marker, text: item.text)
+                result.append(OutlineLine(text: line.text, offset: line.offset, indent: item.indent, role: role))
+            } else {
+                append(index..<(index + 1), indent: indent)
+            }
+        }
+        return result
+    }
+}
+
 // MARK: - 行内の装飾の解析
 
 extension MarkdownParser {
