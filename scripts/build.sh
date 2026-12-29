@@ -28,6 +28,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/DeletedMemos.swift"
   "$ROOT_DIR/Sources/Shared/MarkdownBlocks.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
+  "$ROOT_DIR/Sources/Shared/SendQueue.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistTidy.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"

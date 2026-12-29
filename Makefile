@@ -15,6 +15,7 @@ test:
 		Sources/Shared/DeletedMemos.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \
+		Sources/Shared/SendQueue.swift \
 		Sources/Shared/ChecklistTidy.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
