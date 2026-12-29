@@ -99,6 +99,20 @@ final class MemoSaver {
         let sessions = restored.map(\.session)
         cloud.adopt(sessions)
         controller?.addRestoredSessions(sessions)
+        encryptPlainFiles()
+    }
+
+    /// 設定だけを別の Mac から移したときや，書き直しの途中で終わったときに，読める形のファイルを残さない．
+    private func encryptPlainFiles() {
+        let hasPlainFile = [file.url, historyFile.url, file.corruptURL].contains {
+            FileManager.default.fileExists(atPath: $0.path) && !MemoCipher.isSealedFile(at: $0)
+        }
+        guard let cipher, hasPlainFile else { return }
+        do {
+            try rewriteFiles(from: nil, to: cipher)
+        } catch {
+            encryptionErrorMessage = error.localizedDescription
+        }
     }
 
     func scheduleSave() {
