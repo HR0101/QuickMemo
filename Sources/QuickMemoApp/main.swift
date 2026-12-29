@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitMenuItem: NSMenuItem?
     private var templatesMenuController: TemplatesMenuController?
     private var noteArchiver: NoteArchiver?
+    private var lockObserver: LockObserver?
     private var settingsWindowController: SettingsWindowController?
     /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
     private var isHotkeyPending = false
@@ -82,10 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             contextWatcher?.sendTextToTerminal(
                 contextID: contextID,
                 explicitTerminalHandle: explicitHandle,
-                text: text,
+                text: text.text,
                 submit: submit
             ) { result in
-                controller?.notifyTerminalSendCompleted(result)
+                controller?.notifyTerminalSendCompleted(result, removedCount: text.removedCount)
             }
         }
 
@@ -146,6 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         saver.onErrorChanged = showErrorChange
         archiver.onErrorChanged = showErrorChange
         archiver.updateTimer()
+
+        lockObserver = LockObserver { [weak controller] in
+            controller?.hideOnLock()
+        }
 
         setupStatusItem()
         saver.restore()
@@ -218,6 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         memoSaver?.saveBeforeQuit()
         hotkeyManager?.unregisterAll()
+        lockObserver?.stop()
         watcher?.stop()
         ipcServer?.stop()
     }
@@ -394,11 +400,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     action: #selector(menuClearAllMemos)
                 )
             }
+            addDeletedMemos(windowController.recentlyDeletedMemos, to: sessionsMenu)
             sessionsSubmenuItem?.title = L10n.tr(
                 ja: "タブ別メモ一覧 (\(summaries.count))",
                 en: "Tab Memos (\(summaries.count))"
             )
         }
+    }
+
+    private func addDeletedMemos(_ memos: [DeletedMemo], to menu: NSMenu) {
+        guard !memos.isEmpty else { return }
+        let submenu = NSMenu()
+        let timeFormatter = DateFormatter()
+        timeFormatter.dateStyle = .none
+        timeFormatter.timeStyle = .short
+        for memo in memos {
+            let time = timeFormatter.string(from: memo.deletedAt)
+            let count = L10n.charCount(memo.session.totalCharCount)
+            let item = addItem(
+                to: submenu, title: "\(time)  \(memo.session.label) (\(count))", action: #selector(menuRestoreDeletedMemo(_:))
+            )
+            item.representedObject = memo.id
+        }
+        menu.addItem(.separator())
+        addSubmenu(submenu, to: menu, title: L10n.tr(ja: "消したメモを現在のタブに戻す", en: "Restore Deleted Memo to Current Tab"))
     }
 
     /// メモが出ない理由に気付けるよう，プライバシーモード中はアイコンを変える．
@@ -501,6 +526,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuClearAllMemos() {
         windowController?.clearAllSessions()
         memoSaver?.saveNow()
+    }
+
+    @objc private func menuRestoreDeletedMemo(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        withCurrentTab { [weak self] in
+            self?.windowController?.restoreDeletedMemoToCurrentTab(id)
+        }
     }
 
     @objc private func menuSelectSession(_ sender: NSMenuItem) {
@@ -781,6 +813,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     controller: windowController
                 ))
 
+            case .undelete:
+                let result = windowController.restoreDeletedMemo(
+                    to: contextID, label: label, terminalWindowFrame: termFrame, focus: request.focus
+                )
+                reply(Self.restoreResponse(
+                    result,
+                    notFound: L10n.tr(ja: "戻せるメモはありません", en: "No deleted memos to restore"),
+                    contextID: contextID,
+                    label: label,
+                    controller: windowController
+                ))
+
             case .ping, .list, .search, .quit:
                 break
             }
@@ -808,15 +852,30 @@ extension AppDelegate {
         guard let sourceID = requestedID ?? controller.detachedSessions.first?.contextID else {
             return IPCResponse(ok: false, message: L10n.tr(ja: "復元できるメモはありません", en: "No memos to restore"))
         }
-        switch controller.attachDetachedSession(
+        let result = controller.attachDetachedSession(
             sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus
-        ) {
+        )
+        return restoreResponse(
+            result,
+            notFound: L10n.tr(ja: "メモが見つかりません: \(sourceID)", en: "Memo not found: \(sourceID)"),
+            contextID: contextID,
+            label: label,
+            controller: controller
+        )
+    }
+
+    private static func restoreResponse(
+        _ result: MemoSessionStore.AttachResult,
+        notFound: String,
+        contextID: String,
+        label: String,
+        controller: MemoWindowController
+    ) -> IPCResponse {
+        switch result {
         case .attached:
             return IPCResponse(ok: true, visible: controller.isWindowVisible, contextID: contextID, label: label)
         case .notFound:
-            return IPCResponse(
-                ok: false, message: L10n.tr(ja: "メモが見つかりません: \(sourceID)", en: "Memo not found: \(sourceID)")
-            )
+            return IPCResponse(ok: false, message: notFound)
         case .tooManyPages:
             return IPCResponse(ok: false, message: L10n.tr(
                 ja: "このタブのメモと合わせて\(MemoSession.maxPages)ページを超えるため復元できません",

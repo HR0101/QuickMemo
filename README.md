@@ -121,6 +121,7 @@ A theme changes the lettering as well as the paper. Choose one under **Settings�
 | Add a page | `⌘T` |
 | Close the memo (keeps the text) | `Esc` |
 | Clear the page (`⌘Z` undoes it) | `⌘K` |
+| Restore a deleted memo or page | `⇧⌘T` |
 
 > **While the AI is working, use `⌃⌥M`.** Claude Code queues an `!m` typed during a task and runs it only when the task ends. `⌃⌥M` doesn't go through the input box, so the memo opens right away. QuickMemo must already be running: turn on **Open at Login** under **Settings…** in the menu bar, or run `!m` once first.
 

@@ -76,6 +76,7 @@ final class AppPreferences {
         static let quickExportDirectory = "QuickMemo.quickExportDirectory"
         static let memoRetentionDays = "QuickMemo.memoRetentionDays"
         static let privacyMode = "QuickMemo.privacyMode"
+        static let hidesOnLock = "QuickMemo.hidesOnLock"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
         static let noteFolder = "QuickMemo.noteFolder"
         /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
@@ -85,6 +86,7 @@ final class AppPreferences {
         static let headerItems = "QuickMemo.headerItems"
         static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
         static let theme = "QuickMemo.theme"
+        static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
     }
 
     private let defaults = UserDefaults.standard
@@ -120,10 +122,22 @@ final class AppPreferences {
         set { defaults.set(newValue, forKey: Keys.privacyMode) }
     }
 
+    /// 画面のロックやスリープのときに，プライバシーモードをオンにする．
+    var hidesOnLock: Bool {
+        get { defaults.bool(forKey: Keys.hidesOnLock) }
+        set { defaults.set(newValue, forKey: Keys.hidesOnLock) }
+    }
+
     /// 自分の画面には表示したまま，画面共有や録画には映さない．
     var isExcludedFromCapture: Bool {
         get { defaults.bool(forKey: Keys.excludeFromCapture) }
         set { defaults.set(newValue, forKey: Keys.excludeFromCapture) }
+    }
+
+    /// 元に戻しにくい操作をターミナルで実行する前に，確認を出す．
+    var confirmsRiskySend: Bool {
+        get { defaults.object(forKey: Keys.confirmsRiskySend) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.confirmsRiskySend) }
     }
 
     /// 終わったメモの追記先．Obsidian の Vault または任意のフォルダ．

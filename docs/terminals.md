@@ -23,12 +23,14 @@
 
 - **`⌘↩`** pastes into the input box of the original tab, so you can adjust it, for example by adding an `@file`, before you submit.
 - **`⇧⌘↩`** pastes and presses Enter. If you have remapped Enter to insert a newline in your AI CLI, the text is not submitted; press your own submit key.
+- **Confirmation**: `⇧⌘↩` asks first when the text contains a command such as `rm -rf`, `sudo`, `| sh`, or `git push --force`, or when the tab looks like a root, SSH, or production session. You can choose to paste without running. It looks for common patterns and does not catch every dangerous command. Turn it off under **Settings > General**.
+- **Invisible characters**: control characters such as ESC, bidirectional overrides, and zero-width spaces are removed before sending. The number removed is shown at the top right of the memo, and the memo itself is not changed.
 - **Multiple lines**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.
 
 ## Permissions
 
 - **Automation** is needed for Ghostty, iTerm2, and Terminal.app. The first time, macOS shows a message such as *"QuickMemo" wants access to control "Ghostty"*. Choose **Allow**. If you denied it, turn it on under **System Settings → Privacy & Security → Automation → QuickMemo**.
-- **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`).
+- **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`). Both ends refuse a connection from another macOS user.
 
 ## Troubleshooting
 

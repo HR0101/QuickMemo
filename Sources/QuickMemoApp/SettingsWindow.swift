@@ -145,9 +145,19 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    var hidesOnLock: Bool {
+        get { AppPreferences.shared.hidesOnLock }
+        set { update { AppPreferences.shared.hidesOnLock = newValue } }
+    }
+
     var isExcludedFromCapture: Bool {
         get { AppPreferences.shared.isExcludedFromCapture }
         set { update { controller.setExcludedFromCapture(newValue) } }
+    }
+
+    var confirmsRiskySend: Bool {
+        get { AppPreferences.shared.confirmsRiskySend }
+        set { update { AppPreferences.shared.confirmsRiskySend = newValue } }
     }
 
     // MARK: - 表示
@@ -369,6 +379,26 @@ private struct GeneralSettingsView: View {
                 }
             }
             Section {
+                Toggle(isOn: $model.confirmsRiskySend) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands"),
+                        note: L10n.tr(
+                            ja: "⇧⌘↩ で rm -rf や sudo などを送るときと，root や本番環境のタブへ送るときに確認します．",
+                            en: "Asks when ⇧⌘↩ would run commands such as rm -rf or sudo, or send to a root or production tab."
+                        )
+                    )
+                }
+            }
+            Section {
+                Toggle(isOn: $model.hidesOnLock) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "画面のロックやスリープのときにメモを隠す", en: "Hide Memos When the Screen Locks or the Mac Sleeps"),
+                        note: L10n.tr(
+                            ja: "プライバシーモードをオンにします．戻った後は，メニューバーの「プライバシーモード」を選ぶと表示します．",
+                            en: "Turns on Privacy Mode. When you are back, choose Privacy Mode in the menu bar to show them again."
+                        )
+                    )
+                }
                 Toggle(isOn: $model.isExcludedFromCapture) {
                     SettingLabel(
                         title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),

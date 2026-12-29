@@ -126,6 +126,7 @@ public enum MemoCommand: String, Codable, Sendable {
     case archive
     case search
     case restore
+    case undelete
     case quit
     case ping
 }
@@ -370,6 +371,12 @@ public struct MemoSession: Sendable, Equatable {
         !isExcludedFromSaving && !isBlockedBySecret && hasText
     }
 
+    /// 別のメモのページを加える前に呼ぶ．片方だけが保存を許可されていたときは，合わせたメモを保存しない．
+    public mutating func combineSecretPermission(with other: MemoSession) {
+        let holders = [self, other].filter { $0.detectedSecret != nil }
+        allowsSecrets = !holders.isEmpty && holders.allSatisfy(\.allowsSecrets)
+    }
+
     /// 文章を消した後に呼ぶ．前に許可した情報がなくなれば，次に書く情報は改めて止める．
     public mutating func resetSecretPermission() {
         if detectedSecret == nil {
@@ -478,9 +485,7 @@ public struct MemoSessionStore: Sendable {
         guard detachedID != contextID else { return .attached }
 
         var target = ensureSession(contextID: contextID)
-        // 片方だけが保存を許可されていたときは，合わせたメモを保存しない．
-        let holders = [target, source].filter { $0.detectedSecret != nil }
-        target.allowsSecrets = !holders.isEmpty && holders.allSatisfy(\.allowsSecrets)
+        target.combineSecretPermission(with: source)
         if target.hasText {
             guard target.pages.count + source.pages.count <= MemoSession.maxPages else { return .tooManyPages }
             let firstAdded = target.pages.count
@@ -800,6 +805,7 @@ public enum CLIParser {
         var updatedSince: Date? = nil
         var shouldRestore = false
         var restoreID: String? = nil
+        var shouldUndelete = false
         var excludeFromSaving: Bool? = nil
         var templateName: String? = nil
         var saveTemplateName: String? = nil
@@ -879,6 +885,8 @@ public enum CLIParser {
                     index += 1
                     restoreID = arguments[index]
                 }
+            case "--undelete":
+                shouldUndelete = true
             case "--no-save":
                 excludeFromSaving = true
             case "--allow-save":
@@ -980,6 +988,12 @@ public enum CLIParser {
         }
         if shouldRestore {
             return .request(IPCRequest(command: .restore, text: restoreID, focus: focus, context: context))
+        }
+        if shouldUndelete {
+            guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
+                throw CLIParseError("--undelete brings back the last deleted memo. It takes no text, page, or template.")
+            }
+            return .request(IPCRequest(command: .undelete, focus: focus, context: context))
         }
         if shouldArchive {
             guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
@@ -1125,6 +1139,7 @@ public enum CLIParser {
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
               --restore [id]     Move a restored memo into the current tab (default: most recent)
+              --undelete         Bring back the last cleared or deleted memo, until QuickMemo quits
               --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
               --template <name>  Insert a prompt template into the current page
               --templates        List prompt templates

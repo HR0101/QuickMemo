@@ -10,6 +10,7 @@ public enum IPCSocketError: Error, LocalizedError {
     case connectFailed(Int32)
     case ioFailed(String)
     case invalidResponse
+    case untrustedPeer
 
     public var errorDescription: String? {
         switch self {
@@ -29,6 +30,8 @@ public enum IPCSocketError: Error, LocalizedError {
             return "Socket I/O error: \(detail)"
         case .invalidResponse:
             return "Invalid IPC response"
+        case .untrustedPeer:
+            return "The other end of the socket belongs to another user"
         }
     }
 }
@@ -71,6 +74,13 @@ private func setSocketTimeouts(_ fd: Int32, milliseconds: Int) {
     _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 }
 
+/// 接続の相手が，指定したユーザのプロセスか．
+private func isPeer(_ fd: Int32, ownedBy uid: uid_t) -> Bool {
+    var peerUID = uid_t()
+    var peerGID = gid_t()
+    return getpeereid(fd, &peerUID, &peerGID) == 0 && peerUID == uid
+}
+
 public func ensureSecureSocketDirectory(_ dirPath: String) throws {
     let fm = FileManager.default
     var st = stat()
@@ -94,9 +104,11 @@ public func ensureSecureSocketDirectory(_ dirPath: String) throws {
 
 public final class IPCClient: Sendable {
     public let socketPath: String
+    private let trustedUID: uid_t
 
-    public init(socketPath: String = QuickMemoPaths.socketPath()) {
+    public init(socketPath: String = QuickMemoPaths.socketPath(), trustedUID: uid_t = getuid()) {
         self.socketPath = socketPath
+        self.trustedUID = trustedUID
     }
 
     public func send(_ request: IPCRequest, timeoutMs: Int = 1500) throws -> IPCResponse {
@@ -118,6 +130,10 @@ public final class IPCClient: Sendable {
         }
         guard connectResult == 0 else {
             throw IPCSocketError.connectFailed(errno)
+        }
+        // 別のユーザが用意した通信先に，メモの内容を渡さない．
+        guard isPeer(fd, ownedBy: trustedUID) else {
+            throw IPCSocketError.untrustedPeer
         }
 
         let encoder = JSONEncoder()
@@ -178,10 +194,16 @@ public final class IPCServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.ipc", qos: .userInitiated)
     private var serverFD: Int32 = -1
     private var readSource: DispatchSourceRead?
+    private let trustedUID: uid_t
     private let handler: RequestHandler
 
-    public init(socketPath: String = QuickMemoPaths.socketPath(), handler: @escaping RequestHandler) {
+    public init(
+        socketPath: String = QuickMemoPaths.socketPath(),
+        trustedUID: uid_t = getuid(),
+        handler: @escaping RequestHandler
+    ) {
         self.socketPath = socketPath
+        self.trustedUID = trustedUID
         self.handler = handler
     }
 
@@ -290,6 +312,10 @@ public final class IPCServer: @unchecked Sendable {
     }
 
     private func handleClient(_ clientFD: Int32) {
+        guard isPeer(clientFD, ownedBy: trustedUID) else {
+            Darwin.close(clientFD)
+            return
+        }
         setNoSigPipe(clientFD)
         setCloseOnExec(clientFD)
         // Ensure accepted socket is blocking (on macOS accept may inherit or not, explicitly clear O_NONBLOCK)
