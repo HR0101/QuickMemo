@@ -95,6 +95,12 @@ xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-m
 
 `⌘↩` で、メモを開いた**元のタブ**の入力欄に貼り付けます。文字を選んでいればその部分だけ、選んでいなければページ全体を送ります。`⇧⌘↩` なら Enter まで押します。元のタブが見つからないときは、別のタブへは送らず、クリップボードにコピーします。
 
+### 見た目を、好みの紙に変える
+
+<img src="docs/images/themes-ja.png" alt="標準、付箋、ホワイトボード、黒板、ドット方眼、情報カード、設計図、ターミナル風の 8 つのテーマ" width="100%" />
+
+紙や板の色だけでなく、文字の書体もテーマに合わせて変わります。メニューバーの「設定…」→「表示」で選べます。
+
 ### ほかにも
 
 - **[1 タブに 5 ページまで](docs/usage.ja.md#ページ色表示)**: 調査メモと下書きを分けられます。6 色の色分け、折りたたみ、半透明にも対応します。
@@ -143,3 +149,5 @@ xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-m
 Issue と Pull Request を歓迎します。手順は [CONTRIBUTING.md](CONTRIBUTING.md)、更新履歴は [CHANGELOG.md](CHANGELOG.md) をご覧ください。
 
 Copyright (C) 2026 HR0101. [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）で公開しています。0.6.0 までの版は MIT License です。
+
+同梱の書体（[Klee One](https://github.com/fontworks-fonts/Klee)、[Yusei Magic](https://github.com/tanukifont/YuseiMagic)、[Yomogi](https://github.com/satsuyako/YomogiFont)）は、[SIL Open Font License 1.1](Resources/Fonts) で提供されています。

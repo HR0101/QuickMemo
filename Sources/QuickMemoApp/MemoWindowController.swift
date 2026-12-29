@@ -13,10 +13,12 @@ final class MemoTextView: NSTextView {
         didSet { needsDisplay = true }
     }
 
+    var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
-            drawPlaceholder(placeholderText, font: font ?? NSFont.systemFont(ofSize: 14))
+            drawPlaceholder(placeholderText, attributes: placeholderAttributes)
         }
     }
 
@@ -164,6 +166,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let textView: MemoTextView
     private let scrollView: NSScrollView
     private let preview = MarkdownPreview()
+    private let paper: MemoPaperView
     private let separator: NSBox
     private let accentStrip: NSView
     private let colorButton: NSButton
@@ -185,6 +188,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var undoManagers: [UUID: UndoManager] = [:]
     private var isApplyingProgrammaticState = false
     private var fontSize: CGFloat = 14.0
+    private var style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
+    private var appearanceObservation: NSKeyValueObservation?
     private var statusToastWorkItem: DispatchWorkItem?
     private var loadedContextID: String?
     private var loadedPageID: UUID?
@@ -598,6 +603,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         )
         self.textView = MemoTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 284))
         self.scrollView = NSScrollView()
+        self.paper = MemoPaperView(
+            headerHeight: Self.headerHeight, editor: textView, preview: preview.textView, style: style
+        )
         self.separator = NSBox()
         self.accentStrip = NSView()
         self.colorButton = NSButton()
@@ -616,8 +624,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         configureWindow()
         configureUI()
+        applyTheme()
         applyOpacity(AppPreferences.shared.opacity, persist: false)
         applyCaptureExclusion()
+        // 常に暗いテーマではウインドウの外観を固定するため，アプリ全体の外観を見る．
+        appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.applyTheme() }
+        }
     }
 
     @available(*, unavailable)
@@ -677,7 +690,6 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         ])
 
         titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        titleLabel.textColor = .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -689,7 +701,6 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pagesStack.translatesAutoresizingMaskIntoConstraints = false
 
         countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        countLabel.textColor = .tertiaryLabelColor
         // 幅が足りないときは，タイトル，文字数の順に縮める．
         countLabel.lineBreakMode = .byTruncatingTail
         countLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
@@ -793,15 +804,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.textContainer?.containerSize = NSSize(width: 440, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 14, height: 12)
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .controlAccentColor
         textView.onEscapePressed = { [weak self] in
             self?.closeCurrentSession()
         }
         textView.onTextMutated = { [weak self] in
             self?.handleEditorDidChange()
         }
-        applyEditorBaseFormatting()
 
         scrollView.documentView = textView
 
@@ -821,6 +829,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             NSWorkspace.shared.open(url)
         }
 
+        paper.translatesAutoresizingMaskIntoConstraints = false
+        paper.follow(scrollView)
+        paper.follow(preview)
+
+        rootView.addSubview(paper)
         rootView.addSubview(headerView)
         rootView.addSubview(accentStrip)
         rootView.addSubview(separator)
@@ -828,6 +841,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         rootView.addSubview(preview)
 
         NSLayoutConstraint.activate([
+            paper.topAnchor.constraint(equalTo: rootView.topAnchor),
+            paper.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            paper.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            paper.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+
             accentStrip.topAnchor.constraint(equalTo: rootView.topAnchor),
             accentStrip.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             accentStrip.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
@@ -883,7 +901,6 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         button.imagePosition = .imageOnly
         button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip)
         button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
-        button.contentTintColor = .secondaryLabelColor
         button.toolTip = toolTip
         button.target = self
         button.action = action
@@ -895,19 +912,66 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func applyEditorBaseFormatting() {
-        let font = NSFont.systemFont(ofSize: fontSize)
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = 4
+        let font = style.typeface.font(size: fontSize)
+        let paragraphStyle = style.paragraphStyle(fontSize: fontSize)
 
         textView.font = font
+        textView.textColor = style.ink
+        textView.insertionPointColor = style.accent
         textView.defaultParagraphStyle = paragraphStyle
         textView.typingAttributes = [
             .font: font,
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: style.ink,
             .paragraphStyle: paragraphStyle,
         ]
-        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        textView.placeholderAttributes = style.placeholderAttributes(fontSize: fontSize)
+        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
         textView.needsDisplay = true
+        paper.update(style: style, fontSize: fontSize)
+    }
+
+    // MARK: - Theme
+
+    /// テーマか外観が変わったときに呼ぶ．
+    func applyTheme() {
+        let session = loadedContextID.flatMap { store.session(for: $0) }
+        resolveStyle(for: session?.colorTag ?? .none)
+        applyEditorBaseFormatting()
+        refreshPreview()
+        applyHeaderColors(for: session)
+    }
+
+    /// 文字の色も変わるため，メモを表示し直す前に呼ぶ．
+    private func resolveStyle(for colorTag: MemoColorTag) {
+        style = MemoStyle(
+            theme: AppPreferences.shared.theme, colorTag: colorTag, isDark: NSApp.effectiveAppearance.isDark
+        )
+        panel.appearance = style.appearance
+    }
+
+    private func applyHeaderColors(for session: MemoSession?) {
+        titleLabel.textColor = style.secondaryInk
+        for button in [sendButton, finishButton, privacyButton, copyButton, clearButton, moreButton] {
+            button.contentTintColor = style.secondaryInk
+        }
+        addPageButton.contentTintColor = style.faintInk
+        updateSelectionStatus(text: textView.string)
+        updateLabelColors()
+        if let session {
+            updateHeaderLines(isCollapsed: session.isCollapsed)
+            updateViewModeButton(isViewMode: session.isViewMode)
+            updatePinAppearance(isPinned: session.isPinnedOnTop)
+            updateCollapseAppearance(isCollapsed: session.isCollapsed)
+            rebuildPagePills(for: session)
+        }
+    }
+
+    private func updateHeaderLines(isCollapsed: Bool) {
+        // テーマの紙では，上部のボタンの部分も同じ紙でつなげる．
+        separator.isHidden = isCollapsed || style.paper != nil
+        // 見出しの下の線でラベルを表すテーマでは，その線が見えないときだけ上端に線を出す．
+        let isLabelShownElsewhere = !style.showsLabelStrip || (style.headerLine != nil && !isCollapsed)
+        accentStrip.isHidden = style.label == nil || isLabelShownElsewhere
     }
 
     // MARK: - Session Management
@@ -1203,7 +1267,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         store.updateSession(session)
 
         if targetID == store.activeContextID {
-            updateColorAppearance(color)
+            applyTheme()
         }
         onStateChanged?()
     }
@@ -1357,7 +1421,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func updateSelectionStatus(text: String) {
         let selection = visibleSelection
         let hasSelection = !selection.isEmpty
-        sendButton.contentTintColor = hasSelection ? .controlAccentColor : .secondaryLabelColor
+        sendButton.contentTintColor = hasSelection ? style.accent : style.secondaryInk
         sendButton.toolTip = hasSelection
             ? L10n.tr(ja: "選択範囲をターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste Selection to Terminal (⌘↩) / Submit (⇧⌘↩)")
             : L10n.tr(ja: "ターミナルへ貼付 (⌘↩) / Enter送信 (⇧⌘↩)", en: "Paste to Terminal (⌘↩) / Submit (⇧⌘↩)")
@@ -1368,7 +1432,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         } else {
             countLabel.stringValue = isShownInHeader(.charCount) ? L10n.charCount(text.count) : ""
         }
-        countLabel.textColor = hasSelection ? .controlAccentColor : .tertiaryLabelColor
+        countLabel.textColor = hasSelection ? style.accent : style.faintInk
         updateCountVisibility()
         updateHeaderVisibility(animated: false)
     }
@@ -1556,7 +1620,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func showContent(for session: MemoSession) {
         let wasEditorHidden = scrollView.isHidden
         let wasPreviewHidden = preview.isHidden
-        separator.isHidden = session.isCollapsed
+        updateHeaderLines(isCollapsed: session.isCollapsed)
         scrollView.isHidden = session.isCollapsed || session.isViewMode
         preview.isHidden = session.isCollapsed || !session.isViewMode
         refreshPreview()
@@ -1577,12 +1641,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 元の文章が変わったときに，閲覧画面を作り直す．スクロール位置は保つ．
     private func refreshPreview() {
+        // 罫線の位置は，表示しているモードと文章によって変わる．
+        paper.needsDisplay = true
         guard isViewMode else {
             preview.clear()
             return
         }
         let scrollY = preview.scrollY
-        preview.render(textView.string, fontSize: fontSize)
+        preview.render(textView.string, style: style, fontSize: fontSize)
         preview.scrollY = scrollY
     }
 
@@ -1603,7 +1669,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             systemSymbolName: isViewMode ? "pencil" : "book", accessibilityDescription: toolTip
         )
         viewModeButton.toolTip = toolTip
-        viewModeButton.contentTintColor = isViewMode ? .controlAccentColor : .secondaryLabelColor
+        viewModeButton.contentTintColor = isViewMode ? style.accent : style.secondaryInk
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -1674,6 +1740,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         loadedContextID = session.contextID
         loadedPageID = session.currentPage.id
         textView.string = session.currentPage.text
+        resolveStyle(for: session.colorTag)
         applyEditorBaseFormatting()
 
         let baseFrame: NSRect
@@ -1715,10 +1782,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         panel.level = session.isPinnedOnTop ? .floating : .normal
         updateHeader(for: session)
-        updatePinAppearance(isPinned: session.isPinnedOnTop)
-        updateColorAppearance(session.colorTag)
-        updateCollapseAppearance(isCollapsed: session.isCollapsed)
-        rebuildPagePills(for: session)
+        applyHeaderColors(for: session)
 
         let len = (textView.string as NSString).length
         if moveCursorToEnd {
@@ -1814,7 +1878,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isApplyingProgrammaticState = true
         textView.replaceFullTextUndoably(buf.text)
         isApplyingProgrammaticState = false
-        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
         refreshPreview()
         // 追記した文章が見えるようにする．
         preview.scrollY = replace ? 0 : .greatestFiniteMagnitude
@@ -1837,7 +1901,6 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         addPageButton.imagePosition = .imageOnly
         addPageButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add sub-page")
         addPageButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-        addPageButton.contentTintColor = .tertiaryLabelColor
         addPageButton.toolTip = L10n.tr(ja: "このタブにサブページを追加 (⌘T)", en: "Add Sub-Page (⌘T)")
         addPageButton.target = self
         addPageButton.action = #selector(addSubPage)
@@ -1863,11 +1926,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 btn.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: idx == session.activePageIndex ? .bold : .regular)
                 btn.layer?.cornerRadius = 4
                 if idx == session.activePageIndex {
-                    btn.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
-                    btn.contentTintColor = .controlAccentColor
+                    btn.layer?.backgroundColor = layerColor(style.accent.withAlphaComponent(0.22))
+                    btn.contentTintColor = style.accent
                 } else {
-                    btn.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.14).cgColor
-                    btn.contentTintColor = .secondaryLabelColor
+                    btn.layer?.backgroundColor = layerColor(style.pillBackground)
+                    btn.contentTintColor = style.secondaryInk
                 }
                 btn.toolTip = L10n.tr(ja: "ページ \(idx + 1) (⌘⇧[ / ⌘⇧])", en: "Page \(idx + 1) (⌘⇧[ / ⌘⇧])")
                 btn.translatesAutoresizingMaskIntoConstraints = false
@@ -1888,10 +1951,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func updatePinAppearance(isPinned: Bool) {
         if isPinned {
             pinButton.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
-            pinButton.contentTintColor = .controlAccentColor
+            pinButton.contentTintColor = style.accent
         } else {
             pinButton.image = NSImage(systemSymbolName: "pin", accessibilityDescription: "Unpinned")
-            pinButton.contentTintColor = .secondaryLabelColor
+            pinButton.contentTintColor = style.secondaryInk
         }
     }
 
@@ -1900,42 +1963,38 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             systemSymbolName: isCollapsed ? "chevron.down" : "chevron.up",
             accessibilityDescription: isCollapsed ? "Expand" : "Collapse"
         )
-        collapseButton.contentTintColor = isCollapsed ? .controlAccentColor : .secondaryLabelColor
+        collapseButton.contentTintColor = isCollapsed ? style.accent : style.secondaryInk
         updateHeaderFit()
         updateHeaderVisibility(animated: false)
     }
 
-    private func updateColorAppearance(_ colorTag: MemoColorTag) {
-        if let nsColor = nsColor(for: colorTag) {
-            accentStrip.layer?.backgroundColor = nsColor.cgColor
-            accentStrip.isHidden = false
-            colorButton.layer?.backgroundColor = nsColor.cgColor
+    private func updateLabelColors() {
+        if let label = style.label {
+            accentStrip.layer?.backgroundColor = layerColor(label)
+            colorButton.layer?.backgroundColor = layerColor(label)
             colorButton.layer?.borderWidth = 0
         } else {
-            accentStrip.isHidden = true
             colorButton.layer?.backgroundColor = NSColor.clear.cgColor
             colorButton.layer?.borderWidth = 1.2
-            colorButton.layer?.borderColor = NSColor.tertiaryLabelColor.cgColor
+            colorButton.layer?.borderColor = layerColor(style.faintInk)
         }
     }
 
-    private func nsColor(for tag: MemoColorTag) -> NSColor? {
-        switch tag {
-        case .none: return nil
-        case .blue: return .systemBlue
-        case .green: return .systemGreen
-        case .amber: return .systemOrange
-        case .red: return .systemRed
-        case .purple: return .systemPurple
+    /// CALayer の色は外観に追従しないため，メモの外観での色に決める．
+    private func layerColor(_ color: NSColor) -> CGColor {
+        var resolved = color.cgColor
+        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = color.cgColor
         }
+        return resolved
     }
 
     private func showCopyFeedback() {
         copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
-        copyButton.contentTintColor = .systemGreen
+        copyButton.contentTintColor = style.done
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
-            self?.copyButton.contentTintColor = .secondaryLabelColor
+            self?.copyButton.contentTintColor = self?.style.secondaryInk
         }
         showStatusToast(L10n.tr(ja: "コピー済", en: "Copied"))
     }
@@ -1943,7 +2002,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func showStatusToast(_ message: String) {
         statusToastWorkItem?.cancel()
         countLabel.stringValue = message
-        countLabel.textColor = .systemGreen
+        countLabel.textColor = style.done
         updateCountVisibility()
 
         let item = DispatchWorkItem { [weak self] in
@@ -2046,7 +2105,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             store.updateSession(session)
             updateSelectionStatus(text: session.currentPage.text)
         }
-        MarkdownHighlighter.apply(to: textView, baseFontSize: fontSize)
+        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
         textView.needsDisplay = true
         refreshPreview()
         onStateChanged?()

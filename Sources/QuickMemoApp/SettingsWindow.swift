@@ -152,6 +152,16 @@ final class SettingsModel: ObservableObject {
 
     // MARK: - 表示
 
+    var theme: MemoTheme {
+        get { AppPreferences.shared.theme }
+        set {
+            update {
+                AppPreferences.shared.theme = newValue
+                controller.applyTheme()
+            }
+        }
+    }
+
     var opacity: Double {
         get { AppPreferences.shared.opacity }
         set { update { controller.applyOpacity(newValue) } }
@@ -375,6 +385,60 @@ private struct GeneralSettingsView: View {
     }
 }
 
+/// テーマを，紙と書体の見本から選ぶ．
+private struct ThemePicker: View {
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+    private static let rowSpacing: CGFloat = 10
+    private static let sampleHeight: CGFloat = 52
+    private static let cornerRadius: CGFloat = 6
+    private static let selectionWidth: CGFloat = 2.5
+
+    @Binding var selection: MemoTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        LazyVGrid(columns: Self.columns, spacing: Self.rowSpacing) {
+            ForEach(MemoTheme.allCases, id: \.self) { theme in
+                Button { selection = theme } label: { label(theme) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(theme.displayName)
+                    .accessibilityAddTraits(theme == selection ? .isSelected : [])
+            }
+        }
+    }
+
+    private func label(_ theme: MemoTheme) -> some View {
+        let isSelected = theme == selection
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius)
+        return VStack(spacing: 5) {
+            ThemeSample(theme: theme, isDark: colorScheme == .dark)
+                .frame(height: Self.sampleHeight)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.18),
+                    lineWidth: isSelected ? Self.selectionWidth : 1
+                ))
+            Text(theme.displayName)
+                .font(.callout)
+                .fontWeight(isSelected ? .semibold : .regular)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// メモと同じ描き方の，小さな見本．
+private struct ThemeSample: NSViewRepresentable {
+    let theme: MemoTheme
+    let isDark: Bool
+
+    func makeNSView(context: Context) -> ThemeSampleView { ThemeSampleView() }
+
+    func updateNSView(_ view: ThemeSampleView, context: Context) {
+        view.style = MemoStyle(theme: theme, colorTag: .none, isDark: isDark)
+    }
+}
+
 private struct DisplaySettingsView: View {
     private static let columns = [
         GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading),
@@ -386,6 +450,17 @@ private struct DisplaySettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                ThemePicker(selection: $model.theme)
+            } header: {
+                SettingLabel(
+                    title: L10n.tr(ja: "テーマ", en: "Theme"),
+                    note: L10n.tr(
+                        ja: "すべてのメモに使います．ホワイトボードは，ダークモードでは黒板になります．",
+                        en: "Used for every memo. Whiteboard turns into Blackboard in Dark Mode."
+                    )
+                )
+            }
             Section {
                 LabeledContent(L10n.tr(ja: "ウインドウの不透明度", en: "Window Opacity")) {
                     HStack {

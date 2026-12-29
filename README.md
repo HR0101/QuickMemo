@@ -95,6 +95,12 @@ Press `⌘L` to make a checklist item and click it when it's done. Press `⌘E` 
 
 `⌘↩` pastes into the input box of the **tab the memo belongs to**. It sends the selected text, or the whole page if nothing is selected. `⇧⌘↩` also presses Enter. If that tab can't be found, the text is copied to the clipboard and never sent to another tab.
 
+### Pick the paper you like
+
+<img src="docs/images/themes-en.png" alt="Eight themes: Standard, Sticky Note, Whiteboard, Blackboard, Dot Grid, Index Card, Blueprint, and Terminal" width="100%" />
+
+A theme changes the lettering as well as the paper. Choose one under **Settings… > Display** in the menu bar.
+
 ### And more
 
 - **[Up to 5 pages per tab](docs/usage.md#pages-colors-and-display)**: keep research and drafts apart. There are also six colors, a mini-bar, and adjustable opacity.
@@ -143,3 +149,5 @@ See [Usage](docs/usage.md) for every command and shortcut.
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 Copyright (C) 2026 HR0101. Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). Versions up to 0.6.0 were released under the MIT License.
+
+The bundled fonts ([Klee One](https://github.com/fontworks-fonts/Klee), [Yusei Magic](https://github.com/tanukifont/YuseiMagic), and [Yomogi](https://github.com/satsuyako/YomogiFont)) are provided under the [SIL Open Font License 1.1](Resources/Fonts).

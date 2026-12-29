@@ -62,9 +62,9 @@ final class MarkdownPreview: NSScrollView {
         max(0, textView.frame.height - contentView.bounds.height)
     }
 
-    func render(_ markdown: String, fontSize: CGFloat) {
-        let rendered = MarkdownRenderer(fontSize: fontSize).render(MarkdownParser.blocks(in: markdown))
-        textView.placeholderFont = NSFont.systemFont(ofSize: fontSize)
+    func render(_ markdown: String, style: MemoStyle, fontSize: CGFloat) {
+        let rendered = MarkdownRenderer(style: style, fontSize: fontSize).render(MarkdownParser.blocks(in: markdown))
+        textView.placeholderAttributes = style.placeholderAttributes(fontSize: fontSize)
         textView.textStorage?.setAttributedString(rendered)
         textView.needsDisplay = true
     }
@@ -82,7 +82,7 @@ final class MarkdownPreviewTextView: NSTextView {
     var onCheckboxClicked: ((_ offset: Int) -> Void)?
     var onLinkClicked: ((URL) -> Void)?
     var undoManagerProvider: (() -> UndoManager?)?
-    var placeholderFont = NSFont.systemFont(ofSize: 14)
+    var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
 
     private static let escapeKeyCode: UInt16 = 53
 
@@ -94,7 +94,7 @@ final class MarkdownPreviewTextView: NSTextView {
         if string.isEmpty {
             drawPlaceholder(
                 L10n.tr(ja: "空のページです  (⌘E で編集)", en: "This page is empty  (⌘E to edit)"),
-                font: placeholderFont
+                attributes: placeholderAttributes
             )
         }
     }
@@ -167,7 +167,7 @@ final class MarkdownPreviewTextView: NSTextView {
 }
 
 extension NSTextView {
-    func drawPlaceholder(_ text: String, font: NSFont) {
+    func drawPlaceholder(_ text: String, attributes: [NSAttributedString.Key: Any]) {
         let inset = textContainerInset
         let linePadding = textContainer?.lineFragmentPadding ?? 5
         let rect = NSRect(
@@ -176,10 +176,7 @@ extension NSTextView {
             width: max(0, bounds.width - (inset.width + linePadding) * 2),
             height: max(0, bounds.height - inset.height * 2)
         )
-        (text as NSString).draw(in: rect, withAttributes: [
-            .font: font,
-            .foregroundColor: NSColor.placeholderTextColor,
-        ])
+        (text as NSString).draw(in: rect, withAttributes: attributes)
     }
 }
 
@@ -187,23 +184,21 @@ extension NSTextView {
 @MainActor
 private struct MarkdownRenderer {
     private static let headingScales: [CGFloat] = [1.5, 1.3, 1.15, 1.05, 1, 1]
-    private static let lineSpacing: CGFloat = 4
-    private static let blockSpacing: CGFloat = 8
+    private static let gapHeight: CGFloat = 8
     private static let listSpacing: CGFloat = 2
     private static let bullets = ["•", "◦", "▪"]
 
+    let style: MemoStyle
     let fontSize: CGFloat
 
-    /// 表示中に外観が切り替わっても追従する色．
-    private let codeBackground = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor.white.withAlphaComponent(0.13)
-            : NSColor.black.withAlphaComponent(0.06)
-    }
+    /// 段落の後の余白．罫線のあるテーマでは，1行空けて行の位置をそろえる．
+    private var blockSpacing: CGFloat { style.pitch(fontSize: fontSize) ?? Self.gapHeight }
+    private var listSpacing: CGFloat { style.isPitchFixed ? 0 : Self.listSpacing }
+    private var headingSpacing: CGFloat { style.isPitchFixed ? 0 : Self.gapHeight }
 
     func render(_ blocks: [MarkdownBlock]) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        append(blocks, to: output, containers: [], color: .labelColor)
+        append(blocks, to: output, containers: [], color: style.ink)
         return output
     }
 
@@ -218,13 +213,15 @@ private struct MarkdownRenderer {
             switch block {
             case .heading(let level, let text):
                 let size = fontSize * Self.headingScales[min(level, Self.headingScales.count) - 1]
-                let style = paragraphStyle(containers, spacing: Self.blockSpacing)
-                style.paragraphSpacingBefore = output.length == 0 ? 0 : Self.blockSpacing
-                appendLine(inline(text, size: size, weight: .bold, color: color), style, to: output)
+                let paragraph = paragraphStyle(containers, spacing: headingSpacing)
+                paragraph.paragraphSpacingBefore = output.length == 0 ? 0 : headingSpacing
+                // 引用の中では，引用の文字の色に合わせる．
+                let headingColor = containers.isEmpty ? style.heading : color
+                appendLine(inline(text, size: size, isBold: true, color: headingColor), paragraph, to: output)
 
             case .paragraph(let lines):
                 for (lineIndex, line) in lines.enumerated() {
-                    let spacing = lineIndex == lines.count - 1 ? Self.blockSpacing : 0
+                    let spacing = lineIndex == lines.count - 1 ? blockSpacing : 0
                     appendLine(inline(line, color: color), paragraphStyle(containers, spacing: spacing), to: output)
                 }
 
@@ -241,21 +238,21 @@ private struct MarkdownRenderer {
                 bar.setContentWidth(100, type: .percentageValueType)
                 bar.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
                 bar.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
-                bar.setBorderColor(.tertiaryLabelColor)
-                append(inner, to: output, containers: containers + [bar], color: .secondaryLabelColor)
+                bar.setBorderColor(style.faintInk)
+                append(inner, to: output, containers: containers + [bar], color: style.secondaryInk)
                 if !isLast { appendGap(to: output, containers: containers) }
 
             case .code(let lines):
                 let box = NSTextBlock()
                 box.setContentWidth(100, type: .percentageValueType)
                 box.setWidth(8, type: .absoluteValueType, for: .padding)
-                box.backgroundColor = codeBackground
-                let style = paragraphStyle(containers + [box], spacing: 0)
+                box.backgroundColor = style.codeBackground
+                let paragraph = freeParagraphStyle(containers + [box])
                 for line in lines.isEmpty ? [""] : lines {
                     let text = NSMutableAttributedString(string: line, attributes: [
-                        .font: codeFont(fontSize), .foregroundColor: color,
+                        .font: style.codeFont(size: fontSize), .foregroundColor: color,
                     ])
-                    appendLine(text, style, to: output)
+                    appendLine(text, paragraph, to: output)
                 }
                 if !isLast { appendGap(to: output, containers: containers) }
 
@@ -267,13 +264,10 @@ private struct MarkdownRenderer {
                 let line = NSTextBlock()
                 line.setContentWidth(100, type: .percentageValueType)
                 line.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
-                line.setWidth(Self.blockSpacing, type: .absoluteValueType, for: .margin, edge: .minY)
-                line.setBorderColor(.separatorColor)
-                let style = paragraphStyle(containers + [line], spacing: 0)
+                line.setWidth(Self.gapHeight, type: .absoluteValueType, for: .margin, edge: .minY)
+                line.setBorderColor(style.border)
                 // 線だけを残し，空行の高さを取らない．
-                style.lineSpacing = 0
-                style.maximumLineHeight = Self.blockSpacing
-                appendLine(NSMutableAttributedString(), style, to: output)
+                appendLine(NSMutableAttributedString(), gapStyle(containers + [line]), to: output)
             }
         }
     }
@@ -294,19 +288,19 @@ private struct MarkdownRenderer {
         case .bullet:
             markerText = NSMutableAttributedString(
                 string: Self.bullets[depth % Self.bullets.count],
-                attributes: [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.secondaryLabelColor]
+                attributes: [.font: style.typeface.font(size: fontSize), .foregroundColor: style.secondaryInk]
             )
         case .number(let number):
             markerText = NSMutableAttributedString(string: number, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .regular),
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .font: style.numberFont(size: fontSize),
+                .foregroundColor: style.secondaryInk,
             ])
         case .checkbox(let isChecked, let offset):
             isDone = isChecked
-            if isChecked { textColor = .secondaryLabelColor }
+            if isChecked { textColor = style.secondaryInk }
             markerText = NSMutableAttributedString(string: isChecked ? "☑" : "☐", attributes: [
                 .font: NSFont.systemFont(ofSize: fontSize * 1.15),
-                .foregroundColor: isChecked ? NSColor.systemGreen : NSColor.controlAccentColor,
+                .foregroundColor: isChecked ? style.done : style.accent,
                 .checkboxOffset: offset,
                 .cursor: NSCursor.pointingHand,
             ])
@@ -318,12 +312,12 @@ private struct MarkdownRenderer {
         let textStart = start + max(step, markerText.size().width + fontSize * 0.5)
         for (index, line) in lines.enumerated() {
             let isLastLine = index == lines.count - 1
-            let style = paragraphStyle(
-                containers, spacing: isLastLine ? (isLast ? Self.blockSpacing : Self.listSpacing) : 0
+            let paragraph = paragraphStyle(
+                containers, spacing: isLastLine ? (isLast ? blockSpacing : listSpacing) : 0
             )
-            style.firstLineHeadIndent = index == 0 ? start : textStart
-            style.headIndent = textStart
-            style.tabStops = [NSTextTab(textAlignment: .left, location: textStart)]
+            paragraph.firstLineHeadIndent = index == 0 ? start : textStart
+            paragraph.headIndent = textStart
+            paragraph.tabStops = [NSTextTab(textAlignment: .left, location: textStart)]
 
             let text = inline(line, color: textColor)
             if isDone {
@@ -336,7 +330,7 @@ private struct MarkdownRenderer {
                 text.insert(NSAttributedString(string: "\t", attributes: [.layoutTab: true]), at: 0)
                 text.insert(markerText, at: 0)
             }
-            appendLine(text, style, to: output)
+            appendLine(text, paragraph, to: output)
         }
     }
 
@@ -358,15 +352,15 @@ private struct MarkdownRenderer {
                 )
                 cell.setWidth(1, type: .absoluteValueType, for: .border)
                 cell.setWidth(5, type: .absoluteValueType, for: .padding)
-                cell.setBorderColor(.separatorColor)
-                if isHeader { cell.backgroundColor = codeBackground }
-                let style = paragraphStyle(containers + [cell], spacing: 0)
+                cell.setBorderColor(style.border)
+                if isHeader { cell.backgroundColor = style.codeBackground }
+                let paragraph = freeParagraphStyle(containers + [cell])
                 switch table.alignments[column] {
-                case .left: style.alignment = .left
-                case .center: style.alignment = .center
-                case .right: style.alignment = .right
+                case .left: paragraph.alignment = .left
+                case .center: paragraph.alignment = .center
+                case .right: paragraph.alignment = .right
                 }
-                appendLine(inline(text, weight: isHeader ? .bold : .regular, color: color), style, to: output)
+                appendLine(inline(text, isBold: isHeader, color: color), paragraph, to: output)
             }
         }
     }
@@ -375,38 +369,46 @@ private struct MarkdownRenderer {
 
     /// 枠や表の直後に置く余白．枠の margin は，続く枠との間では効かないため使わない．
     private func appendGap(to output: NSMutableAttributedString, containers: [NSTextBlock]) {
-        let style = paragraphStyle(containers, spacing: 0)
-        style.lineSpacing = 0
-        style.maximumLineHeight = Self.blockSpacing
-        appendLine(NSMutableAttributedString(), style, to: output)
+        appendLine(NSMutableAttributedString(), gapStyle(containers), to: output)
     }
 
     private func appendLine(
         _ text: NSMutableAttributedString,
-        _ style: NSParagraphStyle,
+        _ paragraph: NSParagraphStyle,
         to output: NSMutableAttributedString
     ) {
-        text.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: fontSize)]))
-        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        text.append(NSAttributedString(string: "\n", attributes: [.font: style.typeface.font(size: fontSize)]))
+        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
         output.append(text)
     }
 
     private func paragraphStyle(_ containers: [NSTextBlock], spacing: CGFloat) -> NSMutableParagraphStyle {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = Self.lineSpacing
-        style.paragraphSpacing = spacing
-        style.textBlocks = containers
-        return style
+        let paragraph = style.paragraphStyle(fontSize: fontSize)
+        paragraph.paragraphSpacing = spacing
+        paragraph.textBlocks = containers
+        return paragraph
     }
 
-    private func codeFont(_ size: CGFloat) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: max(10, size - 0.5), weight: .regular)
+    /// コードと表の段落．罫線のあるテーマでも，行の高さを固定しない．
+    private func freeParagraphStyle(_ containers: [NSTextBlock]) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = style.freeLineSpacing
+        paragraph.textBlocks = containers
+        return paragraph
+    }
+
+    /// 文字のない，余白だけの段落．
+    private func gapStyle(_ containers: [NSTextBlock]) -> NSParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.maximumLineHeight = Self.gapHeight
+        paragraph.textBlocks = containers
+        return paragraph
     }
 
     private func inline(
         _ line: String,
         size: CGFloat? = nil,
-        weight: NSFont.Weight = .regular,
+        isBold: Bool = false,
         color: NSColor
     ) -> NSMutableAttributedString {
         let size = size ?? fontSize
@@ -414,12 +416,11 @@ private struct MarkdownRenderer {
         for run in MarkdownParser.runs(in: line) {
             var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
             if run.style.contains(.code) {
-                attributes[.font] = codeFont(size)
-                attributes[.backgroundColor] = codeBackground
+                attributes[.font] = style.codeFont(size: size)
+                attributes[.backgroundColor] = style.codeBackground
             } else {
-                // semibold では，日本語の文字が標準とほとんど同じ太さになる．
-                let isBold = run.style.contains(.bold)
-                attributes[.font] = NSFont.systemFont(ofSize: size, weight: isBold ? .bold : weight)
+                let textAttributes = style.textAttributes(size: size, isBold: isBold || run.style.contains(.bold))
+                attributes.merge(textAttributes) { $1 }
             }
             if run.style.contains(.italic) {
                 // 日本語には斜体の書体がないため，文字を傾けて表す．
@@ -431,7 +432,7 @@ private struct MarkdownRenderer {
             if let url = run.url {
                 attributes[.link] = url
                 attributes[.toolTip] = url.absoluteString
-                attributes[.foregroundColor] = NSColor.linkColor
+                attributes[.foregroundColor] = style.link
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
             output.append(NSAttributedString(string: run.text, attributes: attributes))
