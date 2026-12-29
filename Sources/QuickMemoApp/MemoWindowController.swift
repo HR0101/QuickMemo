@@ -2060,12 +2060,40 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    /// メモのあるすべてのタブを，1 つずつファイルに書き出す．既存のファイルは上書きしない．
+    /// - Parameter folderPath: 書き出し先のフォルダ．なければ作る．
+    /// - Returns: 書き出せたファイルと，失敗したときの理由．
+    func exportAllSessions(to folderPath: String?) -> (files: [URL], error: Error?) {
+        saveCurrentSessionUIState()
+        let folder = folderPath.flatMap { $0.isEmpty ? nil : $0 }.map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true)
+        } ?? AppPreferences.shared.quickExportDirectory
+        var files: [URL] = []
+        var failure: Error?
+        for summary in store.summaries() {
+            guard let session = store.session(for: summary.contextID), session.hasText else { continue }
+            let base = (defaultExportFilename(for: session) as NSString).deletingPathExtension
+            let file = PrivateFile.unusedURL(in: folder, base: base)
+            do {
+                try PrivateFile.export(exportText(of: session), to: file)
+                files.append(file)
+            } catch {
+                failure = error
+            }
+        }
+        return (files, failure)
+    }
+
+    private func exportText(of session: MemoSession) -> String {
+        let markdown = session.markdownDocument()
+        return markdown.isEmpty || markdown.hasSuffix("\n") ? markdown : markdown + "\n"
+    }
+
     func exportSessionToPath(contextID: String? = nil, explicitPath: String? = nil) -> Result<URL, Error> {
         saveCurrentSessionUIState()
         let targetID = contextID ?? store.activeContextID ?? "global"
         let session = store.ensureSession(contextID: targetID)
-        let rawMarkdown = session.markdownDocument()
-        let markdown = (rawMarkdown.isEmpty || rawMarkdown.hasSuffix("\n")) ? rawMarkdown : rawMarkdown + "\n"
+        let markdown = exportText(of: session)
 
         let destinationURL: URL
         if let explicitPath, !explicitPath.isEmpty {

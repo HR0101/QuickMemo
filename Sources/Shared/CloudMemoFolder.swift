@@ -153,7 +153,8 @@ public struct CloudMemoFolder: Sendable {
         let file = url.appendingPathComponent(name)
         if let current = try currentText(of: file), current != text, Self.digest(of: current) != written[name] {
             // 別の機器で編集された内容を，上書きで失わせない．
-            try FileManager.default.moveItem(at: file, to: unusedEditedURL(for: name))
+            let base = (name as NSString).deletingPathExtension + Self.editedSuffix
+            try FileManager.default.moveItem(at: file, to: PrivateFile.unusedURL(in: url, base: base))
         }
         try PrivateFile.write(Data(text.utf8), to: file)
         written[name] = Self.digest(of: text)
@@ -178,16 +179,5 @@ public struct CloudMemoFolder: Sendable {
         }
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         return String(decoding: try Data(contentsOf: file), as: UTF8.self)
-    }
-
-    private func unusedEditedURL(for name: String) -> URL {
-        let base = (name as NSString).deletingPathExtension + Self.editedSuffix
-        var candidate = url.appendingPathComponent("\(base).md")
-        var number = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = url.appendingPathComponent("\(base) \(number).md")
-            number += 1
-        }
-        return candidate
     }
 }

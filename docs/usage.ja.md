@@ -40,6 +40,8 @@ AI CLI の中では先頭に `!` を付けます。普通のシェルでは `!` 
 | `--color <name>` | タブのカラーラベルを設定（`none`, `blue`, `green`, `amber`, `red`, `purple`） |
 | `--name <text>` | [タブに名前を付ける](#タブに名前を付ける)（`""` でターミナルが付けた名前に戻す） |
 | `--export [path]` | 現在のタブのメモを Markdown ファイルとして書き出す |
+| `--export --all [folder]` | メモのあるすべてのタブを、1 つずつファイルに保存（フォルダは、なければ作る。同じ名前のファイルは上書きしない） |
+| `--completions <shell>` | [補完](#コマンドを補完する)のスクリプトを出力（`zsh`、`bash`、`fish`） |
 | `--done` | メモ全体を[追記先のノート](saving.ja.md#終わったメモをノートに残す)に追記してクリア |
 | `-c, --clear` | 現在のタブのメモをクリア（`-a/--all` や `-o/--open` と併用可） |
 | `-t, --toggle` | 現在のタブのメモ表示を切り替え |
@@ -65,6 +67,16 @@ AI CLI の中では先頭に `!` を付けます。普通のシェルでは `!` 
 | `--templates` | テンプレートの一覧を表示 |
 | `--save-template <name>` | 現在のページをテンプレートとして保存（上書きは `-r`） |
 | `--delete-template <name>` | テンプレートを削除 |
+
+### コマンドを補完する
+
+`m --co` まで打って Tab を押すと、オプション、色、テンプレートの名前などを補えます。Homebrew で入れた場合は、シェルの補完を有効にしていれば設定は要りません。
+
+| シェル | ほかの入れ方での設定 |
+| --- | --- |
+| zsh | `~/.zshrc` の `compinit` より後に `eval "$(quick-memo --completions zsh)"` |
+| bash | `~/.bash_profile` に `eval "$(quick-memo --completions bash)"` |
+| fish | `~/.config/fish/config.fish` に `quick-memo --completions fish \| source` |
 
 ## AI の作業中にメモを開く
 

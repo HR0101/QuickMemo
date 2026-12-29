@@ -40,6 +40,8 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
 | `--name <text>` | [Name the tab](#naming-a-tab) (`""` goes back to the terminal's name) |
 | `--export [path]` | Export current tab's memo to a Markdown file |
+| `--export --all [folder]` | Save every tab's memo to its own file (creates the folder if needed and never overwrites a file) |
+| `--completions <shell>` | Print a [completion](#completing-commands) script (`zsh`, `bash`, or `fish`) |
 | `--done` | Append the whole memo to the [note folder](saving.md#keeping-finished-memos-in-your-notes), then clear it |
 | `-c, --clear` | Clear current tab's memo (combine with `-a/--all` or `-o/--open`) |
 | `-t, --toggle` | Toggle current tab's memo window visibility |
@@ -65,6 +67,16 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--templates` | List prompt templates |
 | `--save-template <name>` | Save the current page as a template (`-r` to overwrite) |
 | `--delete-template <name>` | Delete a template |
+
+### Completing commands
+
+Type `m --co` and press Tab to complete options, colors, template names, and more. With Homebrew, this works without any setup if completion is on in your shell.
+
+| Shell | Setup with the other install methods |
+| --- | --- |
+| zsh | `eval "$(quick-memo --completions zsh)"` in `~/.zshrc`, after `compinit` |
+| bash | `eval "$(quick-memo --completions bash)"` in `~/.bash_profile` |
+| fish | `quick-memo --completions fish \| source` in `~/.config/fish/config.fish` |
 
 ## Opening a memo while the AI is working
 

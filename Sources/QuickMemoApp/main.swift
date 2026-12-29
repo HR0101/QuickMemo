@@ -657,6 +657,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reply(IPCResponse(ok: true, searchResults: results, tabs: request.isQuery == true ? [] : nil))
             return
 
+        case .export where request.all == true:
+            let (files, error) = windowController.exportAllSessions(to: request.exportPath)
+            let message = files.isEmpty && error == nil
+                ? L10n.tr(ja: "書き出すメモはありません", en: "There are no memos to export")
+                : error?.localizedDescription
+            reply(IPCResponse(ok: error == nil, message: message, exportPaths: files.map(\.path)))
+            return
+
         case .clear where request.all == true:
             windowController.clearAllSessions()
             memoSaver?.saveNow()

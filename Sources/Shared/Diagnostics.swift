@@ -63,6 +63,26 @@ public struct DiagnosticFacts: Sendable {
         case homebrew
         case source
         case archive
+
+        var updateAdvice: String {
+            switch self {
+            case .homebrew:
+                return L10n.tr(
+                    ja: "更新するには，brew upgrade --cask quickmemo を実行してください．",
+                    en: "To update, run: brew upgrade --cask quickmemo"
+                )
+            case .source:
+                return L10n.tr(
+                    ja: "更新するには，ソースのフォルダで git pull と make install を実行してください．",
+                    en: "To update, run git pull and make install in the source folder."
+                )
+            case .archive:
+                return L10n.tr(
+                    ja: "更新するには，GitHub の Releases から新しい版を入手して，install.sh を実行してください．",
+                    en: "To update, get the new version from GitHub Releases and run install.sh."
+                )
+            }
+        }
     }
 
     public enum Signature: Sendable, Equatable {
@@ -120,6 +140,8 @@ public struct DiagnosticFacts: Sendable {
     public var cliVersion = CLIParser.versionString
     public var systemVersion = ""
     public var installation = Installation.archive
+    /// PATH にある，実行中のものとは別の quick-memo．
+    public var otherCommands: [String] = []
     public var app: App?
     public var connection = Connection.notRunning
     public var privateItems: [PrivateItem] = []
@@ -189,7 +211,19 @@ public struct DiagnosticReport: Sendable {
         case .source: installation = L10n.tr(ja: "ソースからビルド", en: "built from source")
         case .archive: installation = L10n.tr(ja: "配布ファイル", en: "release archive")
         }
-        return [Item(status: .ok, text: "quick-memo \(facts.cliVersion) (\(installation)), macOS \(facts.systemVersion)")]
+        var items = [Item(status: .ok, text: "quick-memo \(facts.cliVersion) (\(installation)), macOS \(facts.systemVersion)")]
+        if !facts.otherCommands.isEmpty {
+            items.append(Item(
+                status: .problem,
+                text: L10n.tr(ja: "別の quick-memo も PATH にあります", en: "Another quick-memo is also in your PATH"),
+                privateDetail: facts.otherCommands.joined(separator: ", "),
+                advice: L10n.tr(
+                    ja: "古い版が動くことがあります．使わないほうを，入れたときと同じ方法で削除してください．",
+                    en: "An old version may run instead. Remove the one you do not use, in the same way you installed it."
+                )
+            ))
+        }
+        return items
     }
 
     private static func appItems(_ facts: DiagnosticFacts) -> [Item] {
@@ -209,7 +243,7 @@ public struct DiagnosticReport: Sendable {
                     ja: "QuickMemo.app \(version) と quick-memo の版が違います", en: "QuickMemo.app \(version) does not match quick-memo"
                 ),
                 privateDetail: app.path,
-                advice: L10n.tr(ja: "両方を同じ版にインストールし直してください．", en: "Install the same version of both.")
+                advice: facts.installation.updateAdvice
             ))
 
         switch app.signature {

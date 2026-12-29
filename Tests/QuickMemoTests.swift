@@ -97,6 +97,8 @@ struct QuickMemoTestsRunner {
             try testMemoReport()
             try testDoctorOptions()
             testDiagnosticReport()
+            try testCompletions()
+            try testExportOptions()
             testClosedTabDetector()
             testResetSession()
             testContextFallback()
@@ -2340,6 +2342,7 @@ struct QuickMemoTestsRunner {
         expect(hasProblem { $0.app?.version = "0.0.1" }, "so is an app of another version")
         expect(hasProblem { $0.app?.signature = .invalid }, "and a broken signature")
         expect(hasProblem { $0.connection = .outdated }, "and an old app that is still running")
+        expect(hasProblem { $0.otherCommands = [home + "/bin/quick-memo"] }, "and a second quick-memo in PATH")
         expect(hasProblem { $0.connection = .failed("x") }, "and a failed connection")
         expect(!hasProblem { $0.connection = .notRunning }, "not running is not a problem")
         expect(!hasProblem { $0.app?.isQuarantined = true }, "quarantine does not matter once the app runs")
@@ -2353,6 +2356,56 @@ struct QuickMemoTestsRunner {
         expect(lines(facts).contains("-1743") && lines(facts).contains(AutomationPermission.resetCommand), "with the way to fix it")
         facts.connection = .failed("open /Users/hanako/x failed")
         expect(!lines(facts, isAnonymous: true).contains("hanako"), "a user name in an error is hidden too")
+    }
+
+    /// ヘルプ，補完，実際に受け付けるオプションが，同じ一覧になっていることを確かめる．
+    private mutating func testCompletions() throws {
+        let options = CLICompletions.options(in: CLIParser.helpText())
+        let documented = Set(options.flatMap(\.names))
+        expectEqual(documented.count, options.flatMap(\.names).count, "no option is listed twice")
+
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Shared/IPCProtocol.swift")
+        let parser = try String(contentsOf: source, encoding: .utf8)
+        let cases = parser.components(separatedBy: "\n").filter { $0.contains("case \"-") }
+        let accepted = Set(cases.flatMap { $0.components(separatedBy: "\"").filter { $0.hasPrefix("-") && $0 != "--" } } + ["--json"])
+        expectEqual(documented.subtracting(accepted), [], "every documented option is accepted")
+        expectEqual(accepted.subtracting(documented), [], "every accepted option is documented")
+
+        let page = options.first { $0.names == ["--page"] }
+        expectEqual(page?.candidates, .words(["1", "2", "3", "4", "5"]), "page numbers")
+        expectEqual(options.first { $0.names.contains("--export") }?.isValueOptional, true, "--export works without a path")
+        expectEqual(options.first { $0.names.contains("--stdin") }?.names, ["-", "--stdin"], "a single hyphen is a name")
+        for shell in CompletionShell.allCases {
+            let script = CLICompletions.script(for: shell)
+            for name in documented where name.hasPrefix("--") {
+                expect(script.contains(shell == .fish ? "-l \(name.dropFirst(2))" : name), "\(name) is in the \(shell.rawValue) script")
+            }
+            expectEqual(try CLIParser.parse(arguments: ["--completions", shell.rawValue]), .completions(shell), "--completions")
+        }
+        expect((try? CLIParser.parse(arguments: ["--completions", "tcsh"])) == nil, "an unknown shell is refused")
+    }
+
+    private mutating func testExportOptions() throws {
+        let context = TerminalContextHint(terminalKind: .other, workingDirectory: "/work/api")
+        func request(_ arguments: String...) throws -> IPCRequest? {
+            guard case .request(let request) = try CLIParser.parse(arguments: arguments, context: context) else { return nil }
+            return request
+        }
+        expectEqual(try request("--export", "--all")?.all, true, "every tab")
+        expectEqual(try request("--export")?.all, nil, "only the current tab")
+        expectEqual(try request("--export", "notes/a.md")?.exportPath, "/work/api/notes/a.md", "relative to the shell's folder")
+        expectEqual(try request("--export=../out", "-a")?.exportPath, "/work/out", "also with ..")
+        expectEqual(try request("--export", "~/a.md")?.exportPath, "~/a.md", "the home folder is expanded by the app")
+        expectEqual(try request("--export", "/tmp/a.md")?.exportPath, "/tmp/a.md", "an absolute path is unchanged")
+
+        let folder = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for expected in ["api.md", "api 2.md", "api 3.md"] {
+            let url = PrivateFile.unusedURL(in: folder, base: "api")
+            expectEqual(url.lastPathComponent, expected, "an existing file is not reused")
+            try PrivateFile.export("x", to: url)
+        }
     }
 
     private mutating func testAttachDetachedSession() {
