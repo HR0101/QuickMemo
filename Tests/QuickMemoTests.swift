@@ -56,6 +56,7 @@ struct QuickMemoTestsRunner {
             testMemoBuffer()
             testMemoSessionStoreAndSubPages()
             testEditorHelpers()
+            testGlobalHotkey()
             testMarkdownBlocks()
             testMovingCompletedItems()
             testRemovingCompletedItems()
@@ -364,6 +365,50 @@ struct QuickMemoTestsRunner {
         check("‹a›", "[a](https://ja.wikipedia.org/wiki/A_(B))|", "paired parentheses are kept", url: "https://ja.wikipedia.org/wiki/A_(B)")
         check("‹a›", "[a](https://example.com/%29x)|", "an unpaired parenthesis is encoded", url: "https://example.com/)x")
         check("‹a›", nil, "a URL too long to show as a link", url: "https://example.com/" + String(repeating: "x", count: 3_000))
+    }
+
+    private mutating func testGlobalHotkey() {
+        let letter: UInt16 = 40, space: UInt16 = 49, function5: UInt16 = 96, leftArrow: UInt16 = 123, returnKey: UInt16 = 36
+
+        // 保存と読み込み．
+        for hotkey in [
+            GlobalHotkey(keyCode: letter, modifiers: [.control, .option, .shift, .command]),
+            GlobalHotkey(keyCode: 0, modifiers: .option), GlobalHotkey(keyCode: function5, modifiers: []), nil,
+        ] {
+            let stored = GlobalHotkey.storedValue(for: hotkey)
+            expectEqual(GlobalHotkey.load(stored: stored, legacyPreset: "opt_space"), hotkey, "the saved shortcut is read back: \(stored)")
+        }
+        for broken in ["", "46", "a:3", "46:", "-1:3", "99999:3", "46:0", "46:8", "46:3:1"] {
+            expectEqual(GlobalHotkey.load(stored: broken, legacyPreset: nil), .standard, "a broken value uses the default: \(broken)")
+        }
+
+        // 以前の選択肢からの引き継ぎ．
+        let presets: [(String?, GlobalHotkey?)] = [
+            (nil, .standard), ("ctrl_opt_m", .standard), ("unknown", .standard), ("disabled", nil),
+            ("opt_space", GlobalHotkey(keyCode: space, modifiers: .option)),
+            ("ctrl_space", GlobalHotkey(keyCode: space, modifiers: .control)),
+            ("cmd_shift_m", GlobalHotkey(keyCode: 46, modifiers: [.command, .shift])),
+        ]
+        for (preset, expected) in presets {
+            expectEqual(GlobalHotkey.load(stored: nil, legacyPreset: preset), expected, "the old choice is kept: \(preset ?? "none")")
+            expect(expected?.problem == nil, "the old choice can still be used: \(preset ?? "none")")
+        }
+
+        // 使えない組み合わせ．
+        let problems: [(UInt16, GlobalHotkey.Modifiers, GlobalHotkey.Problem?)] = [
+            (letter, [], .needsModifier), (letter, .shift, .needsModifier), (space, .shift, .needsModifier),
+            (letter, .command, .commandOnly), (letter, [.command, .shift], nil), (letter, .control, nil), (letter, .option, nil),
+            (function5, [], nil), (function5, .shift, nil), (function5, .command, nil),
+            (leftArrow, .option, .textEditing), (leftArrow, [.option, .shift], .textEditing), (leftArrow, [.control, .option], nil),
+            (leftArrow, [.command, .shift], .textEditing), (leftArrow, [.command, .option], nil),
+            (returnKey, [.command, .shift], .sending), (returnKey, [.command, .option], .sending), (returnKey, .control, nil),
+        ]
+        for (keyCode, modifiers, expected) in problems {
+            let hotkey = GlobalHotkey(keyCode: keyCode, modifiers: modifiers)
+            expectEqual(hotkey.problem, expected, "key \(keyCode) with modifiers \(modifiers.rawValue)")
+        }
+        expectEqual(GlobalHotkey(keyCode: function5, modifiers: []).functionKeyNumber, 5, "F5")
+        expectEqual(GlobalHotkey(keyCode: letter, modifiers: []).functionKeyNumber, nil, "a letter is not a function key")
     }
 
     private mutating func testMarkdownBlocks() {

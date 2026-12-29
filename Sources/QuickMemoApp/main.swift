@@ -125,7 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hkManager.onHotKeyPressed = { [weak self] in
             self?.handleHotkey()
         }
-        hkManager.register(preset: AppPreferences.shared.hotkeyPreset)
+        if !hkManager.register(AppPreferences.shared.hotkey) {
+            fputs("QuickMemo failed to register the global shortcut\n", stderr)
+        }
         self.hotkeyManager = hkManager
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
@@ -473,11 +475,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showSettings(_ tab: SettingsTab?) {
-        if settingsWindowController == nil, let windowController, let memoSaver, let noteArchiver {
-            let model = SettingsModel(controller: windowController, saver: memoSaver, archiver: noteArchiver) {
-                [weak self] preset in
-                self?.hotkeyManager?.register(preset: preset)
-            }
+        if settingsWindowController == nil, let windowController, let memoSaver, let noteArchiver, let hotkeyManager {
+            let model = SettingsModel(
+                controller: windowController, saver: memoSaver, archiver: noteArchiver, hotkeys: hotkeyManager
+            )
             settingsWindowController = SettingsWindowController(model: model)
         }
         settingsWindowController?.show(tab)

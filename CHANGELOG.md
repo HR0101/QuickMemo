@@ -11,6 +11,9 @@
 - **Move and duplicate lines**: `⌥↑` / `⌥↓` move the current or selected lines, and `⇧⌥↑` / `⇧⌥↓` duplicate them.
 - **Paste a URL onto selected text** to turn the text into a link (`[text](URL)`). Text in code, existing links, and selected URLs are replaced as before.
 
+### Changed
+- **Any key combination as the global shortcut**: click **Change…** under **Settings > General > Global Shortcut** and press the keys. Combinations that would block typing, common app shortcuts, or QuickMemo's own shortcuts are rejected with a reason. Your current choice is kept.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added
