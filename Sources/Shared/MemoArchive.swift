@@ -112,7 +112,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
     }
 
     func makeSession(contextID: String) -> MemoSession {
-        MemoSession(
+        var session = MemoSession(
             contextID: contextID,
             label: label,
             pages: pages.prefix(MemoSession.maxPages).map { MemoPage(text: $0) },
@@ -124,6 +124,10 @@ public struct SavedMemo: Codable, Sendable, Equatable {
             cloudFileName: cloudFileName,
             cloudDigest: cloudDigest
         )
+        // 止めたメモは書き出さないため，保存されていた秘密の情報は，利用者が許可したものか，
+        // 検出を始める前のもの．更新や検出の追加で，保存済みのメモが消えないようにする．
+        session.allowsSecrets = session.detectedSecret != nil
+        return session
     }
 }
 

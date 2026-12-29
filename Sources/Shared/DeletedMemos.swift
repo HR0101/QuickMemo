@@ -49,6 +49,7 @@ extension MemoSessionStore {
         // 取り消しの履歴が，消す前のページと混ざらないようにする．
         let pages = memo.session.pages.map { MemoPage(text: $0.text) }
         var target = ensureSession(contextID: contextID)
+        target.combineSecretPermission(with: memo.session)
         if !target.hasText {
             target.pages = pages
             target.activePageIndex = 0

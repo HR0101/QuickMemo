@@ -220,13 +220,21 @@ final class SettingsModel: ObservableObject {
         get { saver.retention }
         set {
             guard newValue != saver.retention else { return }
-            update { saver.setRetention(newValue) }
+            update {
+                saver.setRetention(newValue)
+                controller.applyHeaderPreferences()
+            }
         }
     }
 
     var copiesToCloud: Bool {
         get { saver.cloud.isEnabled }
-        set { update { saver.cloud.setEnabled(newValue) } }
+        set {
+            update {
+                saver.cloud.setEnabled(newValue)
+                controller.applyHeaderPreferences()
+            }
+        }
     }
 
     var tabCloseAction: TabCloseAction {
@@ -371,15 +379,6 @@ private struct GeneralSettingsView: View {
                 }
             }
             Section {
-                Toggle(isOn: $model.hidesOnLock) {
-                    SettingLabel(
-                        title: L10n.tr(ja: "画面のロックやスリープのときにメモを隠す", en: "Hide Memos When the Screen Locks or the Mac Sleeps"),
-                        note: L10n.tr(
-                            ja: "プライバシーモードをオンにします．戻った後は，メニューバーの「プライバシーモード」を選ぶと表示します．",
-                            en: "Turns on Privacy Mode. When you are back, choose Privacy Mode in the menu bar to show them again."
-                        )
-                    )
-                }
                 Toggle(isOn: $model.confirmsRiskySend) {
                     SettingLabel(
                         title: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands"),
@@ -391,6 +390,15 @@ private struct GeneralSettingsView: View {
                 }
             }
             Section {
+                Toggle(isOn: $model.hidesOnLock) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "画面のロックやスリープのときにメモを隠す", en: "Hide Memos When the Screen Locks or the Mac Sleeps"),
+                        note: L10n.tr(
+                            ja: "プライバシーモードをオンにします．戻った後は，メニューバーの「プライバシーモード」を選ぶと表示します．",
+                            en: "Turns on Privacy Mode. When you are back, choose Privacy Mode in the menu bar to show them again."
+                        )
+                    )
+                }
                 Toggle(isOn: $model.isExcludedFromCapture) {
                     SettingLabel(
                         title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),

@@ -182,6 +182,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let copyButton: NSButton
     private let clearButton: NSButton
     private let moreButton = NSButton()
+    private let secretButton = NSButton()
     private let addPageButton = NSButton()
 
     private var store = MemoSessionStore()
@@ -394,8 +395,64 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     // MARK: - Header Items
 
-    /// 右上に出す項目の設定を変えた後に呼ぶ．
+    // MARK: - 秘密の情報
+
+    /// 秘密の情報を見つけたために保存を止めている，表示中のメモ．保存先がなければ，知らせる必要もない．
+    private var blockedSession: MemoSession? {
+        let preferences = AppPreferences.shared
+        let hasDestination = preferences.memoRetention.isEnabled || preferences.copiesToCloud || preferences.noteFolder != nil
+        guard hasDestination, let session = loadedContextID.flatMap({ store.session(for: $0) }),
+              session.isBlockedBySecret, !session.isExcludedFromSaving
+        else { return nil }
+        return session
+    }
+
+    /// 保存を止めている間は，右上に印を出し続ける．
+    private func updateSecretWarning() {
+        let secret = blockedSession?.detectedSecret
+        guard secretButton.isHidden != (secret == nil) else { return }
+        secretButton.isHidden = secret == nil
+        updateHeaderFit()
+        updateHeaderVisibility(animated: false)
+        if secret != nil {
+            showStatusToast(L10n.tr(ja: "秘密の情報のため保存しません", en: "Secret found: not saved"), color: style.warning)
+        }
+    }
+
+    @objc private func showSecretMenu() {
+        let position = NSPoint(x: 0, y: secretButton.isFlipped ? secretButton.bounds.maxY + 4 : -4)
+        makeSecretMenu()?.popUp(positioning: nil, at: position, in: secretButton)
+    }
+
+    func makeSecretMenu() -> NSMenu? {
+        guard let secret = blockedSession?.detectedSecret else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let lines = [
+            L10n.tr(ja: "\(secret.displayName)を見つけたため，このメモを保存していません", en: "Not saved: found a \(secret.displayName)"),
+            L10n.tr(ja: "QuickMemo を終了すると消えます", en: "It is gone when QuickMemo quits"),
+        ]
+        for line in lines {
+            menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        menu.addItem(.separator())
+        let allowItem = menu.addItem(
+            withTitle: L10n.tr(ja: "このメモを保存する（暗号化されません）", en: "Save This Memo Anyway (Not Encrypted)"),
+            action: #selector(allowSavingSecrets),
+            keyEquivalent: ""
+        )
+        allowItem.target = self
+        return menu
+    }
+
+    @objc private func allowSavingSecrets() {
+        guard let contextID = loadedContextID else { return }
+        setExcludedFromSaving(false, for: contextID)
+    }
+
+    /// 右上に出す項目の設定や，保存先を変えた後に呼ぶ．
     func applyHeaderPreferences() {
+        updateSecretWarning()
         if let session = loadedContextID.flatMap({ store.session(for: $0) }) {
             rebuildPagePills(for: session)
         }
@@ -445,8 +502,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func updateHeaderFit() {
         let itemWidth = Self.headerButtonSize + Self.headerButtonSpacing
         let available = panel.frame.width - Self.headerFixedWidth - pagesStack.fittingSize.width
-        // 「⋯」は必ず出す．
-        var used = itemWidth
+        // 「⋯」と，保存を止めている印は必ず出す．
+        var used = secretButton.isHidden ? itemWidth : itemWidth * 2
         for item in HeaderItem.displayPriority {
             let isWanted = isShownInHeader(item) && isAvailable(item)
             if isWanted {
@@ -628,16 +685,21 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return result
     }
 
+    /// 利用者の指定か，秘密の情報を見つけたために，保存していないか．
     var isActiveSessionExcludedFromSaving: Bool {
-        store.activeContextID.flatMap { store.session(for: $0) }?.isExcludedFromSaving ?? false
+        guard let session = store.activeContextID.flatMap({ store.session(for: $0) }) else { return false }
+        return session.isExcludedFromSaving || session.isBlockedBySecret
     }
 
-    func setExcludedFromSaving(_ excluded: Bool, for contextID: String? = nil) {
+    /// - Parameter allowsFutureSecrets: 保存を許可するとき，これから書く秘密の情報も許可するか．
+    func setExcludedFromSaving(_ excluded: Bool, for contextID: String? = nil, allowsFutureSecrets: Bool = false) {
         let targetID = contextID ?? store.activeContextID ?? "global"
         saveCurrentSessionUIState()
         var session = store.ensureSession(contextID: targetID)
         session.isExcludedFromSaving = excluded
+        session.allowsSecrets = !excluded && (allowsFutureSecrets || session.detectedSecret != nil)
         store.updateSession(session)
+        updateSecretWarning()
         onStateChanged?()
     }
 
@@ -825,10 +887,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             toolTip: L10n.tr(ja: "その他の操作", en: "More"),
             action: #selector(showMoreMenu)
         )
+        configureHeaderButton(
+            secretButton,
+            symbolName: "exclamationmark.shield",
+            toolTip: L10n.tr(ja: "秘密の情報を見つけたため，保存していません", en: "Not saved because a secret was found"),
+            action: #selector(showSecretMenu)
+        )
+        secretButton.isHidden = true
         configureAddPageButton()
 
         let buttonStack = NSStackView(views: [
-            countLabel, viewModeButton, finishButton, privacyButton, collapseButton, pinButton, clearButton, copyButton, sendButton,
+            countLabel, secretButton, viewModeButton, finishButton, privacyButton, collapseButton, pinButton, clearButton, copyButton, sendButton,
             moreButton,
         ])
         buttonStack.orientation = .horizontal
@@ -1019,6 +1088,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         for button in [sendButton, finishButton, privacyButton, copyButton, clearButton, moreButton] {
             button.contentTintColor = style.secondaryInk
         }
+        secretButton.contentTintColor = style.warning
         addPageButton.contentTintColor = style.faintInk
         updateSelectionStatus(text: textView.string)
         updateLabelColors()
@@ -1224,6 +1294,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 session.pages[idx].text = ""
                 session.pages[idx].selectedLocation = 0
                 session.pages[idx].selectedLength = 0
+                session.resetSecretPermission()
                 if idx == session.activePageIndex { session.isViewMode = false }
                 session.updatedAt = Date()
                 store.updateSession(session)
@@ -1445,6 +1516,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         session.currentPage.text = ""
         session.currentPage.selectedLocation = 0
         session.currentPage.selectedLength = 0
+        session.resetSecretPermission()
         // 空のページにはすぐ書き込めるよう，編集モードに戻す．
         session.isViewMode = false
         session.updatedAt = Date()
@@ -1533,8 +1605,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         switch result {
         case .sent:
             showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
-        case .copiedToClipboardFallback:
-            showStatusToast(L10n.tr(ja: "クリップボードへ", en: "Copied") + removal)
+        case .copiedToClipboardFallback(let isTemporary):
+            let seconds = Int(TerminalClipboard.secretLifetime)
+            let copied = isTemporary
+                ? L10n.tr(ja: "クリップボードへ（\(seconds)秒で消去）", en: "Copied for \(seconds)s")
+                : L10n.tr(ja: "クリップボードへ", en: "Copied")
+            showStatusToast(copied + removal)
         case .failed(let msg):
             showStatusToast(msg)
         }
@@ -1989,6 +2065,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         titleLabel.toolTip = L10n.tr(ja: "タブ識別: \(session.contextID)", en: "Tab ID: \(session.contextID)")
         updateSelectionStatus(text: session.currentPage.text)
+        updateSecretWarning()
     }
 
     private func configureAddPageButton() {
@@ -2095,10 +2172,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         showStatusToast(L10n.tr(ja: "コピー済", en: "Copied"))
     }
 
-    private func showStatusToast(_ message: String) {
+    private func showStatusToast(_ message: String, color: NSColor? = nil) {
         statusToastWorkItem?.cancel()
         countLabel.stringValue = message
-        countLabel.textColor = style.done
+        countLabel.textColor = color ?? style.done
         updateCountVisibility()
 
         let item = DispatchWorkItem { [weak self] in
@@ -2200,6 +2277,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             session.updatedAt = Date()
             store.updateSession(session)
             updateSelectionStatus(text: session.currentPage.text)
+            updateSecretWarning()
         }
         MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
         textView.needsDisplay = true

@@ -636,7 +636,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let explicitHandle = request.context?.terminalHandle
         watcher.resolveCLIContext(request.context) { [weak self] contextID, label, _, termFrame in
             if let excluded = request.excludeFromSaving {
-                windowController.setExcludedFromSaving(excluded, for: contextID)
+                // この後に加える文章に含まれる場合も，許可されたものとして扱う．
+                windowController.setExcludedFromSaving(excluded, for: contextID, allowsFutureSecrets: true)
                 self?.memoSaver?.saveNow()
             }
             let effectiveHandle = explicitHandle ?? watcher.terminalHandle(for: contextID)

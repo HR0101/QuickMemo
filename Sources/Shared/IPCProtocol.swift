@@ -253,7 +253,16 @@ public struct MemoBuffer: Sendable, Equatable {
 
 public struct MemoPage: Sendable, Equatable {
     public let id: UUID
-    public var text: String
+    public var text: String {
+        didSet {
+            // 入力や保存のたびに読まれるため，文章が変わったときだけ調べる．
+            if text != oldValue {
+                secret = SecretDetector.find(in: text)
+            }
+        }
+    }
+    /// 文章の中で見つかった，保存すると危険な情報．
+    public private(set) var secret: SecretKind?
     public var selectedLocation: Int
     public var selectedLength: Int
     public var scrollX: Double
@@ -271,6 +280,7 @@ public struct MemoPage: Sendable, Equatable {
     ) {
         self.id = id
         self.text = text
+        secret = SecretDetector.find(in: text)
         self.selectedLocation = selectedLocation
         self.selectedLength = selectedLength
         self.scrollX = scrollX
@@ -295,6 +305,8 @@ public struct MemoSession: Sendable, Equatable {
     public var updatedAt: Date
     /// 機密情報を含むメモなど，保存が有効でもディスクに残さない．
     public var isExcludedFromSaving: Bool
+    /// 秘密の情報を含んでいても保存してよいと，利用者が選んだか．
+    public var allowsSecrets: Bool
     /// Markdown を整形して表示する閲覧モードか．
     public var isViewMode: Bool
     /// iCloud Drive に書き出したファイルの名前．タブとの結び付きが変わっても引き継ぐ．
@@ -316,6 +328,7 @@ public struct MemoSession: Sendable, Equatable {
         expandedHeight: Double? = nil,
         updatedAt: Date = Date(),
         isExcludedFromSaving: Bool = false,
+        allowsSecrets: Bool = false,
         isViewMode: Bool = false,
         cloudFileName: String? = nil,
         cloudDigest: String? = nil
@@ -333,6 +346,7 @@ public struct MemoSession: Sendable, Equatable {
         self.expandedHeight = expandedHeight
         self.updatedAt = updatedAt
         self.isExcludedFromSaving = isExcludedFromSaving
+        self.allowsSecrets = allowsSecrets
         self.isViewMode = isViewMode
         self.cloudFileName = cloudFileName
         self.cloudDigest = cloudDigest
@@ -342,9 +356,32 @@ public struct MemoSession: Sendable, Equatable {
         pages.contains { !$0.text.allSatisfy(\.isWhitespace) }
     }
 
+    /// 最初に見つかった，保存すると危険な情報．
+    public var detectedSecret: SecretKind? {
+        pages.lazy.compactMap(\.secret).first
+    }
+
+    /// 秘密の情報を見つけたため，保存を止めているか．
+    public var isBlockedBySecret: Bool {
+        !allowsSecrets && detectedSecret != nil
+    }
+
     /// 保存と検索の対象になるか．
     public var isSavable: Bool {
-        !isExcludedFromSaving && hasText
+        !isExcludedFromSaving && !isBlockedBySecret && hasText
+    }
+
+    /// 別のメモのページを加える前に呼ぶ．片方だけが保存を許可されていたときは，合わせたメモを保存しない．
+    public mutating func combineSecretPermission(with other: MemoSession) {
+        let holders = [self, other].filter { $0.detectedSecret != nil }
+        allowsSecrets = !holders.isEmpty && holders.allSatisfy(\.allowsSecrets)
+    }
+
+    /// 文章を消した後に呼ぶ．前に許可した情報がなくなれば，次に書く情報は改めて止める．
+    public mutating func resetSecretPermission() {
+        if detectedSecret == nil {
+            allowsSecrets = false
+        }
     }
 
     public var currentPage: MemoPage {
@@ -448,6 +485,7 @@ public struct MemoSessionStore: Sendable {
         guard detachedID != contextID else { return .attached }
 
         var target = ensureSession(contextID: contextID)
+        target.combineSecretPermission(with: source)
         if target.hasText {
             guard target.pages.count + source.pages.count <= MemoSession.maxPages else { return .tooManyPages }
             let firstAdded = target.pages.count
@@ -491,6 +529,7 @@ public struct MemoSessionStore: Sendable {
             expandedHeight: source.expandedHeight,
             updatedAt: source.updatedAt,
             isExcludedFromSaving: source.isExcludedFromSaving,
+            allowsSecrets: source.allowsSecrets,
             isViewMode: source.isViewMode,
             cloudFileName: source.cloudFileName,
             cloudDigest: source.cloudDigest
@@ -515,6 +554,7 @@ public struct MemoSessionStore: Sendable {
         guard var existing = sessions[contextID] else { return }
         existing.pages = [MemoPage()]
         existing.activePageIndex = 0
+        existing.allowsSecrets = false
         existing.isOpen = false
         existing.isViewMode = false
         existing.cloudFileName = nil
@@ -562,6 +602,7 @@ public struct MemoSessionStore: Sendable {
         existing.currentPage.text = ""
         existing.currentPage.selectedLocation = 0
         existing.currentPage.selectedLength = 0
+        existing.resetSecretPermission()
         existing.isViewMode = false
         existing.updatedAt = Date()
         sessions[contextID] = existing
@@ -575,6 +616,7 @@ public struct MemoSessionStore: Sendable {
                     s.pages[i].selectedLocation = 0
                     s.pages[i].selectedLength = 0
                 }
+                s.allowsSecrets = false
                 s.isViewMode = false
                 s.updatedAt = Date()
                 sessions[key] = s

@@ -126,6 +126,7 @@ struct MemoStyle {
     private(set) var headingMark = NSColor.controlAccentColor
     private(set) var accent = NSColor.controlAccentColor
     private(set) var done = NSColor.systemGreen
+    private(set) var warning = NSColor.systemOrange
     private(set) var link = NSColor.linkColor
     private(set) var border = NSColor.separatorColor
     private(set) var pillBackground = NSColor.quaternaryLabelColor.withAlphaComponent(0.14)
@@ -232,6 +233,7 @@ struct MemoStyle {
         placeholder = secondaryInk.withAlphaComponent(0.8)
         accent = NSColor(hex: accentHex)
         done = NSColor(hex: isDark ? 0x9BE09A : 0x1C6B34)
+        warning = NSColor(hex: isDark ? 0xFFC069 : 0x9A4500)
         link = NSColor(hex: isDark ? 0x9CCBFF : 0x1A55A5)
         border = ink.withAlphaComponent(0.25)
         pillBackground = ink.withAlphaComponent(0.08)

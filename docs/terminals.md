@@ -36,4 +36,4 @@
 
 - **`!m` doesn't open a memo**: if the AI is working, use `⌃⌥M` instead ([details](usage.md#opening-a-memo-while-the-ai-is-working)). Memos also stay hidden while Privacy Mode is on.
 - **The memo doesn't change when you switch tabs**: check the Automation permission above. You may need to allow it again after an upgrade.
-- **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. Go to the tab you want and press `⌘V`.
+- **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. Go to the tab you want and press `⌘V`. The text is marked so that clipboard managers can skip it, though not every app honors the mark. If it contains a secret such as an API key, it is removed after 30 seconds.
