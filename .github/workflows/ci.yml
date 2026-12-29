@@ -20,6 +20,8 @@ jobs:
         run: brew install --quiet tmux
 
       - name: Run unit and IPC tests
+        env:
+          QUICK_MEMO_TEST_KEYCHAIN: "1"
         run: make test
 
       - name: Build Universal Binary

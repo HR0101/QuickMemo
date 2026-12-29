@@ -167,20 +167,23 @@ public enum MemoArchiver {
 
     /// 復元する．ターミナルが再起動するとタブ ID は別のタブに再利用されることがあるため，
     /// 同じプロセスだと確認できないメモはタブから切り離し，誤ったタブへの表示と送信を防ぐ．
+    /// - Parameter occupied: すでにメモがあるタブ．どちらのメモも失わないように，復元するほうを切り離す．
     public static func restoredMemos(
         from memos: [SavedMemo],
         retention: MemoRetention,
         now: Date,
+        occupied: Set<String> = [],
         isRunning: (TerminalOwner) -> Bool = { $0.isStillRunning }
     ) -> [RestoredMemo] {
         guard retention.isEnabled else { return [] }
         return memos
             .filter { !retention.isExpired(updatedAt: $0.updatedAt, now: now) }
             .compactMap { memo in
-                if isTabIndependent(memo.contextID) {
+                let isOccupied = occupied.contains(memo.contextID)
+                if isTabIndependent(memo.contextID), !isOccupied {
                     return RestoredMemo(session: memo.makeSession(contextID: memo.contextID))
                 }
-                if let terminal = memo.terminal, isRunning(terminal) {
+                if let terminal = memo.terminal, !isOccupied, isRunning(terminal) {
                     return RestoredMemo(
                         session: memo.makeSession(contextID: memo.contextID), terminal: terminal
                     )
@@ -315,20 +318,35 @@ public struct MemoArchiveFile: Sendable {
     }
 
     /// 壊れたファイルは退避し，空として扱う．上書きで失わせず，起動も妨げない．
-    public func load() -> [SavedMemo] {
+    /// 暗号化されていて鍵がないときだけは，ファイルに触れずに失敗する．
+    public func load(cipher: MemoCipher? = nil) throws -> [SavedMemo] {
         removeTemporaryFiles()
         guard let data = try? Data(contentsOf: url) else { return [] }
+        let isSealed = MemoCipher.isSealed(data)
+        if isSealed, cipher == nil { throw MemoKeyError.missing }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        if let document = try? decoder.decode(Document.self, from: data), document.version == Self.currentVersion {
+        if let plain = isSealed ? try? cipher?.open(data) : data,
+           let document = try? decoder.decode(Document.self, from: plain), document.version == Self.currentVersion {
             return document.memos
         }
         _ = rename(url.path, corruptURL.path)
         _ = chmod(corruptURL.path, PrivateFile.fileMode)
+        // 退避したファイルを暗号化できなくても，メモは使えるようにする．
+        try? convertCorruptFile(from: nil, to: cipher)
         return []
     }
 
-    public func save(_ memos: [SavedMemo]) throws {
+    /// 退避したファイルも，暗号化の設定に合わせる．読めないものは，そのまま残す．
+    public func convertCorruptFile(from current: MemoCipher?, to new: MemoCipher?) throws {
+        guard let data = try? Data(contentsOf: corruptURL) else { return }
+        let isSealed = MemoCipher.isSealed(data)
+        guard isSealed != (new != nil), let plain = isSealed ? try? current?.open(data) : data else { return }
+        try PrivateFile.write(new?.seal(plain) ?? plain, to: corruptURL)
+        try PrivateFile.excludeFromBackup(corruptURL)
+    }
+
+    public func save(_ memos: [SavedMemo], cipher: MemoCipher? = nil) throws {
         guard !memos.isEmpty else {
             try removeIfExists(url)
             return
@@ -339,7 +357,7 @@ public struct MemoArchiveFile: Sendable {
         let data = try encoder.encode(Document(version: Self.currentVersion, memos: memos))
         let directory = url.deletingLastPathComponent()
         try PrivateFile.ensureDirectory(directory)
-        try PrivateFile.write(data, to: url)
+        try PrivateFile.write(cipher?.seal(data) ?? data, to: url)
 
         try PrivateFile.excludeFromBackup(url)
     }

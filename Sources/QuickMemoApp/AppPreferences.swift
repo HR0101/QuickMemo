@@ -68,6 +68,7 @@ final class AppPreferences {
         /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
         static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
         static let copiesToCloud = "QuickMemo.copiesToCloud"
+        static let encryptsMemos = "QuickMemo.encryptsMemos"
         static let tabCloseAction = "QuickMemo.tabCloseAction"
         static let headerItems = "QuickMemo.headerItems"
         static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
@@ -172,6 +173,12 @@ final class AppPreferences {
     var copiesToCloud: Bool {
         get { defaults.bool(forKey: Keys.copiesToCloud) }
         set { defaults.set(newValue, forKey: Keys.copiesToCloud) }
+    }
+
+    /// Mac に保存するメモと送信履歴を暗号化する．更新のたびにキーチェーンの許可が必要になるため，既定はオフ．
+    var encryptsMemos: Bool {
+        get { defaults.bool(forKey: Keys.encryptsMemos) }
+        set { defaults.set(newValue, forKey: Keys.encryptsMemos) }
     }
 
     /// タブが閉じられたときのメモの扱い．未設定なら以前の設定を引き継ぐ．
