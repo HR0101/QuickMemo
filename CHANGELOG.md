@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Tidy completed items** (**Completed Items** in the memo's **⋯** menu): **Move to End** (`⇧⌘L`) moves finished checklist items to the end of their list, and **Delete** removes them. Indented details and sub-items move together, unfinished sub-items are never deleted, and one `⌘Z` undoes it.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added

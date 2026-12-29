@@ -7,6 +7,8 @@ public struct ChecklistItem: Sendable, Equatable {
     public var isChecked: Bool
     /// 記号とチェックボックスを除いた，最初の行の文章．
     public var text: String
+    /// 字下げの幅．
+    public var indent: Int
     /// この項目に属する行．末尾の空行は含まない．
     public var lines: Range<Int>
     /// 子の項目．途中に項目ではない行が入ると，そこで分ける．
@@ -30,6 +32,8 @@ public struct ChecklistOutline: Sendable {
     public let lines: [Line]
     /// 項目ではない行で区切った，最も外側のリスト．
     public let lists: [[ChecklistItem]]
+    /// 閉じられていないコードブロックの開始行．
+    public let unclosedCodeLine: Int?
 
     public var allItems: [ChecklistItem] {
         lists.joined().flatMap(\.flattened)
@@ -42,6 +46,7 @@ public struct ChecklistOutline: Sendable {
             if case .blank = line.role { isBlank = true }
             return Line(text: line.text, offset: line.offset, isBlank: isBlank)
         }
+        unclosedCodeLine = outline.firstIndex(where: \.opensUnclosedCode)
         var builder = Builder(outline)
         lists = builder.groups(depth: 0).filter { !$0.isEmpty }
     }
@@ -49,7 +54,7 @@ public struct ChecklistOutline: Sendable {
 
 private struct Builder {
     private enum Event {
-        case item(line: Int, depth: Int, marker: MarkdownListMarker, text: String)
+        case item(line: Int, depth: Int, indent: Int, marker: MarkdownListMarker, text: String)
         /// 項目ではない行．depth - 1 の深さの項目に属する．0 なら，どの項目にも属さない．
         case other(line: Int, depth: Int)
     }
@@ -70,7 +75,9 @@ private struct Builder {
                 if indents.last.map({ line.indent >= $0 + MarkdownParser.childIndent }) ?? true {
                     indents.append(line.indent)
                 }
-                events.append(.item(line: index, depth: indents.count - 1, marker: marker, text: text))
+                events.append(.item(
+                    line: index, depth: indents.count - 1, indent: line.indent, marker: marker, text: text
+                ))
             case .other:
                 // 項目より深く字下げした行は，その項目の続きとみなす．
                 while let last = indents.last, line.indent <= last { indents.removeLast() }
@@ -89,11 +96,13 @@ private struct Builder {
                 position += 1
                 lastLine = line
                 if otherDepth == depth { groups.append([]) }
-            case .item(let line, let itemDepth, let marker, let text):
+            case .item(let line, let itemDepth, let indent, let marker, let text):
                 guard itemDepth >= depth else { return groups.filter { !$0.isEmpty } }
                 position += 1
                 lastLine = line
-                var item = ChecklistItem(boxOffset: nil, isChecked: false, text: text, lines: line..<line, children: [])
+                var item = ChecklistItem(
+                    boxOffset: nil, isChecked: false, text: text, indent: indent, lines: line..<line, children: []
+                )
                 if case .checkbox(let isChecked, let offset) = marker {
                     item.boxOffset = offset
                     item.isChecked = isChecked

@@ -577,6 +577,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             menuItem.keyEquivalentModifierMask = command.modifiers
             menuItem.target = self
         }
+        if ChecklistTidy.hasCompleted(in: textView.string) {
+            let completedItem = menu.addItem(
+                withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
+            )
+            completedItem.submenu = makeCompletedItemsMenu()
+        }
         if !deletedMemos.items.isEmpty {
             let restoreItem = menu.addItem(
                 withTitle: L10n.tr(ja: "消したメモを戻す", en: "Restore Deleted Memo"),
@@ -595,6 +601,22 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             keyEquivalent: ""
         )
         settingsItem.target = self
+        return menu
+    }
+
+    private func makeCompletedItemsMenu() -> NSMenu {
+        let menu = NSMenu()
+        let moveItem = menu.addItem(
+            withTitle: L10n.tr(ja: "末尾へ移動", en: "Move to End"),
+            action: #selector(moveCompletedItemsToEnd),
+            keyEquivalent: "l"
+        )
+        moveItem.keyEquivalentModifierMask = [.command, .shift]
+        moveItem.target = self
+        let removeItem = menu.addItem(
+            withTitle: L10n.tr(ja: "削除", en: "Delete"), action: #selector(removeCompletedItems), keyEquivalent: ""
+        )
+        removeItem.target = self
         return menu
     }
 
@@ -1631,6 +1653,33 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         guard !textView.hasMarkedText(), !isViewMode else { return }
         let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
+    }
+
+    @objc func moveCompletedItemsToEnd() {
+        tidyChecklist(ChecklistTidy.movingCompletedToEnd) { count in
+            L10n.tr(ja: "\(count)件を末尾へ移動しました", en: "Moved \(count) to the end")
+        }
+    }
+
+    @objc func removeCompletedItems() {
+        tidyChecklist(ChecklistTidy.removingCompleted) { count in
+            L10n.tr(ja: "\(count)件を削除しました（⌘Zで戻せます）", en: "Deleted \(count) (⌘Z to undo)")
+        }
+    }
+
+    /// 編集画面を通して 1 回で書き換え，どちらのモードでも ⌘Z で戻せるようにする．
+    private func tidyChecklist(
+        _ tidy: (_ text: String, _ selection: NSRange) -> ChecklistTidy.Result?,
+        message: (_ count: Int) -> String
+    ) {
+        guard !textView.hasMarkedText() else { return }
+        guard let result = tidy(textView.string, textView.selectedRange()) else {
+            showStatusToast(L10n.tr(ja: "整理する項目はありません", en: "Nothing to tidy"))
+            return
+        }
+        textView.breakUndoCoalescing()
+        textView.replaceFullTextUndoably(result.text, newSelection: result.selection)
+        showStatusToast(message(result.count))
     }
 
     @objc func addSubPage() {

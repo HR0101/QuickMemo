@@ -344,6 +344,8 @@ extension MarkdownParser {
         /// 字下げの幅．コードの中の行は，開始行の幅にそろえる．
         var indent: Int
         var role: Role
+        /// 閉じられていないコードブロックの開始行か．後ろの行は，すべてコードになっている．
+        var opensUnclosedCode = false
     }
 
     /// 親の項目からこの幅以上字下げされていれば，子の項目とみなす．
@@ -366,6 +368,8 @@ extension MarkdownParser {
                 result.append(OutlineLine(text: line.text, offset: line.offset, indent: indent, role: .blank))
             } else if let fence = codeFence(at: index, in: lines) {
                 append(index..<fence.nextIndex, indent: indent)
+                // 閉じる行があれば，コードの行数は開始行と終了行の分だけ少ない．
+                result[index].opensUnclosedCode = fence.lines.count == fence.nextIndex - index - 1
             } else if let table = table(at: index, in: lines) {
                 append(index..<table.nextIndex, indent: indent)
             } else if match(ruleRegex, line.text) == nil, let item = listLine(line) {
