@@ -221,6 +221,8 @@ struct TerminalSendRequest {
 final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     private static let headerHeight: CGFloat = 36
     private static let headerButtonSize: CGFloat = 22
+    /// 右上の知らせに入れる，タブの名前の長さ．
+    private static let toastLabelLimit = 12
     private static let headerButtonSpacing: CGFloat = 4
     private static let headerFadeDuration: TimeInterval = 0.15
     /// 色ラベルや左右の余白など，ボタンとページ番号以外がヘッダで使う幅．
@@ -278,6 +280,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     ) -> Void)?
     /// 元に戻しにくい操作を実行する前の確認．
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
+    var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
 
     /// 設定画面を開く．表示するタブを指定しなければ，前回のタブを開く．
     var onSettingsRequested: ((SettingsTab?) -> Void)?
@@ -658,6 +661,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             menuItem.keyEquivalentModifierMask = command.modifiers
             menuItem.target = self
         }
+        if canExtractSelection {
+            menu.addItem(makeExtractSelectionItem())
+        }
+        let pageMenu = makePageMenu()
+        if !pageMenu.items.isEmpty {
+            let pageItem = menu.addItem(
+                withTitle: L10n.tr(ja: "このページを移動・結合", en: "Move or Merge This Page"), action: nil, keyEquivalent: ""
+            )
+            pageItem.submenu = pageMenu
+        }
         if ChecklistTidy.hasCompleted(in: textView.string) {
             let completedItem = menu.addItem(
                 withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
@@ -683,6 +696,46 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         )
         settingsItem.target = self
         return menu
+    }
+
+    /// 今のページでできる操作だけを並べる．
+    private func makePageMenu() -> NSMenu {
+        let menu = NSMenu()
+        guard let session = loadedContextID.flatMap({ store.session(for: $0) }) else { return menu }
+        if session.activePageIndex > 0 {
+            let mergeItem = menu.addItem(
+                withTitle: L10n.tr(ja: "前のページの末尾に結合", en: "Append to the Previous Page"),
+                action: #selector(mergePageIntoPrevious),
+                keyEquivalent: ""
+            )
+            mergeItem.target = self
+        }
+        let destinations = store.summaries().filter {
+            $0.contextID != session.contextID && !MemoArchiver.isDetached($0.contextID)
+        }
+        guard !destinations.isEmpty, !textView.string.allSatisfy(\.isWhitespace) else { return menu }
+        if !menu.items.isEmpty {
+            menu.addItem(.separator())
+        }
+        // 見出しは，動作のない項目として無効になる．
+        menu.addItem(withTitle: L10n.tr(ja: "別のタブのメモへ移す", en: "Move to Another Tab's Memo"), action: nil, keyEquivalent: "")
+        for summary in destinations {
+            let item = menu.addItem(withTitle: summary.menuTitle, action: #selector(movePage(_:)), keyEquivalent: "")
+            item.representedObject = summary.contextID
+            item.indentationLevel = 1
+            item.target = self
+        }
+        return menu
+    }
+
+    private func makeExtractSelectionItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: L10n.tr(ja: "選択範囲を新しいページに移す", en: "Move Selection to New Page"),
+            action: #selector(extractSelectionToNewPage),
+            keyEquivalent: ""
+        )
+        item.target = self
+        return item
     }
 
     private func makeCompletedItemsMenu() -> NSMenu {
@@ -774,11 +827,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         to contextID: String,
         label: String?,
         terminalWindowFrame: NSRect? = nil,
-        focus: Bool
+        focus: Bool,
+        overflow: PageOverflow = .refuse
     ) -> MemoSessionStore.AttachResult {
         saveCurrentSessionUIState()
-        let result = store.attachDetachedSession(detachedID, to: contextID)
-        guard result == .attached else { return result }
+        let previous = store.session(for: contextID)
+        let result = store.attachDetachedSession(detachedID, to: contextID, overflow: overflow)
+        guard result.isAttached else { return result }
+        clearUndoOfChangedPages(since: previous)
         // 移動元や移動先を表示中のまま保存し直すと，移したページが古い内容に戻ってしまう．
         if loadedContextID == detachedID || loadedContextID == contextID {
             loadedContextID = nil
@@ -786,6 +842,35 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
         return result
+    }
+
+    /// 復元したメモを指定したタブへ移して開く．入り切らないときは，どうするかを尋ねる．
+    func openDetachedSession(_ detachedID: String, in contextID: String) {
+        guard attachDetachedSession(detachedID, to: contextID, label: nil, focus: true) == .tooManyPages else { return }
+        switch choosePageOverflow(PageOverflowPrompt(freePageCount: freePageCount(for: contextID))) {
+        case .merge:
+            _ = attachDetachedSession(detachedID, to: contextID, label: nil, focus: true, overflow: .merge)
+        case .keepRest:
+            _ = attachDetachedSession(detachedID, to: contextID, label: nil, focus: true, overflow: .keepRest)
+        case .openSeparately:
+            activateSessionFromMenu(contextID: detachedID)
+        case .cancel:
+            break
+        }
+    }
+
+    /// 指定したタブに加えられるページの数．
+    func freePageCount(for contextID: String) -> Int {
+        store.session(for: contextID)?.freePageCount ?? MemoSession.maxPages
+    }
+
+    /// 編集画面を通さずに文章が変わったページでは，前の文章を前提にした取り消しができない．
+    private func clearUndoOfChangedPages(since previous: MemoSession?) {
+        guard let previous, let current = store.session(for: previous.contextID) else { return }
+        let texts = Dictionary(uniqueKeysWithValues: previous.pages.map { ($0.id, $0.text) })
+        for page in current.pages where texts[page.id].map({ $0 != page.text }) == true {
+            undoManagers[page.id]?.removeAllActions()
+        }
     }
 
     /// 利用者の指定か，秘密の情報を見つけたために，保存していないか．
@@ -1904,6 +1989,89 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    // MARK: - ページの移動と結合
+
+    /// 変換中の文字と，送っている間に完了の印を付ける項目を失わないよう，その間はページを動かさない．
+    private var canMovePages: Bool {
+        !textView.hasMarkedText() && !isSendingInstruction && unmarkedInstructions.isEmpty
+    }
+
+    /// 閲覧モードの選択範囲は元の文章と対応しないため，編集モードだけで使える．
+    private var canExtractSelection: Bool {
+        guard !isViewMode, let session = loadedContextID.flatMap({ store.session(for: $0) }) else { return false }
+        return session.pages.count < MemoSession.maxPages && !visibleSelection.allSatisfy(\.isWhitespace)
+    }
+
+    @objc func extractSelectionToNewPage() {
+        guard canMovePages, canExtractSelection, let loadedContextID else { return }
+        let selection = visibleSelection
+        // 元のページでは，⌘Z で戻せるようにする．
+        textView.breakUndoCoalescing()
+        textView.insertText("", replacementRange: textView.selectedRange())
+        saveCurrentSessionUIState()
+        var session = store.ensureSession(contextID: loadedContextID)
+        guard session.addPage(text: selection.trimmingCharacters(in: .newlines)) else { return }
+        showChangedPages(of: session)
+        showStatusToast(L10n.tr(
+            ja: "ページ\(session.activePageIndex + 1)に移しました", en: "Moved to page \(session.activePageIndex + 1)"
+        ))
+    }
+
+    @objc func mergePageIntoPrevious() {
+        guard canMovePages, let loadedContextID else { return }
+        saveCurrentSessionUIState()
+        let original = store.ensureSession(contextID: loadedContextID)
+        var session = original
+        guard let removed = session.mergeCurrentPageIntoPrevious() else { return }
+        // 結合した後に ⌘Z で文章を消しても，⇧⌘T でページを戻せるようにする．
+        deletedMemos.record(original, pageIDs: [removed.id])
+        undoManagers[removed.id] = nil
+
+        // 前のページを表示してから編集画面を通して書き換え，⌘Z で戻せるようにする．
+        let merged = session.currentPage.text
+        let before = original.pages[session.activePageIndex].text
+        session.currentPage.text = before
+        showChangedPages(of: session)
+        if merged != before {
+            textView.breakUndoCoalescing()
+            textView.replaceFullTextUndoably(merged, newSelection: NSRange(location: (merged as NSString).length, length: 0))
+        }
+        showStatusToast(L10n.tr(ja: "前のページに結合しました", en: "Merged into the previous page"))
+    }
+
+    @objc private func movePage(_ sender: NSMenuItem) {
+        guard let targetID = sender.representedObject as? String else { return }
+        moveCurrentPage(to: targetID)
+    }
+
+    /// 表示中のページを別のタブのメモへ移す．送信先が変わらないよう，今のタブのメモを表示し続ける．
+    func moveCurrentPage(to targetID: String) {
+        guard canMovePages, let loadedContextID, let loadedPageID else { return }
+        saveCurrentSessionUIState()
+        guard let previous = store.session(for: targetID) else { return }
+        let result = store.movePage(loadedPageID, from: loadedContextID, to: targetID)
+        guard result != .notFound, let session = store.session(for: loadedContextID) else { return }
+        clearUndoOfChangedPages(since: previous)
+        showChangedPages(of: session)
+
+        let name = previous.label.count > Self.toastLabelLimit
+            ? previous.label.prefix(Self.toastLabelLimit) + "…" : previous.label
+        showStatusToast(
+            result == .merged
+                ? L10n.tr(ja: "\(name) の最後のページに追記", en: "Appended to \(name)")
+                : L10n.tr(ja: "\(name) へ移しました", en: "Moved to \(name)")
+        )
+    }
+
+    private func showChangedPages(of session: MemoSession) {
+        store.updateSession(session)
+        loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
+        if panel.isVisible && NSApp.isActive {
+            focusContent()
+        }
+        onStateChanged?()
+    }
+
     @objc func selectPreviousSubPage() {
         guard let activeID = loadedContextID ?? store.activeContextID else { return }
         saveCurrentSessionUIState()
@@ -2601,7 +2769,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             ),
         ]
         items.forEach { $0.target = self }
-        menu.items = items + [.separator()] + menu.items
+        let extractItems = canExtractSelection ? [makeExtractSelectionItem()] : []
+        menu.items = items + extractItems + [.separator()] + menu.items
         return menu
     }
 

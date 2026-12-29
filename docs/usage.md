@@ -53,6 +53,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `-f, --find <text>` | Search saved memos by title and text, newest first |
 | `--since <when>` | Only memos updated since, e.g. `7d`, `12h`, or `2026-12-27` (works with or without `--find`) |
 | `--restore [id]` | Move a restored memo into the current tab (the most recent one if `id` is omitted) |
+| `--merge` / `--keep-rest` | When `--restore` would exceed 5 pages, [append to the last page / move only what fits](saving.md#when-there-are-more-than-5-pages) |
 | `--undelete` | [Bring the last deleted memo back](saving.md#bringing-back-a-deleted-memo) into the current tab (until QuickMemo quits) |
 | `--no-save` / `--allow-save` | Keep the current tab's memo off the disk until QuickMemo quits / allow saving again, even if it contains a [secret](saving.md#when-a-secret-is-found) |
 | `--template <name>` | Insert a prompt template into the current page |
@@ -142,6 +143,14 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
 - **Move to End** (`⇧⌘L`) moves completed items to the end of their own list. Lists separated by a blank line, a heading, or text are sorted separately.
 - **Delete** removes completed items.
 - **Indented details and sub-items** stay with their parent. An item with unfinished sub-items does not count as completed, even if the item itself is checked.
+
+## Moving, merging, and splitting pages
+
+These are in the memo's **⋯** menu. They wait while you are composing text with an input method or while a checklist instruction is being sent.
+
+- **Move Selection to New Page** cuts the selected text into a new page. It works in edit mode, and is also in the right-click menu. `⌘Z` on the original page brings the text back there.
+- **Append to the Previous Page** adds the current page to the end of the previous one, after a blank line. If you undo it with `⌘Z`, press `⇧⌘T` to bring the page back.
+- **Move to Another Tab's Memo** moves the page with its undo history and keeps this tab's memo open. If the other memo already has 5 pages, the text is added to its last page. Moving a page out of a `--no-save` memo stops the other memo from being saved, too.
 
 ## Pages, colors, and display
 

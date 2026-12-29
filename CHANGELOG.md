@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Move, merge, and split pages** from the memo's **⋯** menu: move the selected text to a new page, append a page to the one before it, or move a page to another tab's memo. A page moved to another tab keeps its undo history, and a full memo takes the text on its last page.
+- **Restore a memo that does not fit**: when `!m --restore` would exceed the 5-page limit, add `--merge` to append the extra pages to the last page, or `--keep-rest` to move only the pages that fit and keep the rest saved. Choosing a memo in **Tab Memos** asks which one you want instead of opening it separately.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

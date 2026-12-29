@@ -177,7 +177,7 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     case .export:
         fputs("Error exporting memo: \(response.message ?? "unknown error")\n", stderr)
     case .search, .restore, .undelete, .archive:
-        if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
+        if let message = response.message { fputs("\(message)\n", stderr) }
     default:
         break
     }

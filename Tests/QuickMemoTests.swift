@@ -91,6 +91,9 @@ struct QuickMemoTestsRunner {
             testContextFallback()
             try testTTYUsage()
             testAttachDetachedSession()
+            testRestoreOverflow()
+            testMovingPages()
+            testMovedPageSavingRules()
             testDetachSession()
             testHasTabMemo()
             testOutgoingText()
@@ -1744,6 +1747,154 @@ struct QuickMemoTestsRunner {
         expectEqual(store.attachDetachedSession("ghostty:tab-1", to: "global"), .notFound, "other tabs' memos cannot be taken")
     }
 
+    /// 5 ページを超える復元で，どの選び方でも文章が失われないか．
+    private mutating func testRestoreOverflow() {
+        func memo(_ id: String, _ texts: [String], active: Int = 0) -> MemoSession {
+            MemoSession(
+                contextID: id, pages: texts.map { MemoPage(text: $0) }, activePageIndex: active,
+                updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+        func restore(
+            _ saved: [String], active: Int = 0, into tab: [String], _ overflow: PageOverflow
+        ) -> (result: MemoSessionStore.AttachResult, tab: MemoSession?, saved: MemoSession?) {
+            var store = MemoSessionStore()
+            store.updateSession(memo("t", tab))
+            store.updateSession(memo("saved:a", saved, active: active))
+            let result = store.attachDetachedSession("saved:a", to: "t", overflow: overflow)
+            return (result, store.session(for: "t"), store.session(for: "saved:a"))
+        }
+
+        let four = ["1", "2", "3", "4"], full = ["1", "2", "3", "4", "5"]
+        var r = restore(["a", "b", "c"], active: 1, into: four, .merge)
+        expectEqual(r.result, .attached, "--merge moves everything")
+        expectEqual(r.tab?.pages.map(\.text), four + ["a\n\nb\n\nc"], "pages over the limit go to the end of the last page")
+        expectEqual(r.tab?.activePageIndex, 4, "the merged page is shown")
+        expect(r.saved == nil, "nothing is left behind")
+        r = restore(["a\n", "\nb"], into: full, .merge)
+        expectEqual(r.tab?.pages.map(\.text), ["1", "2", "3", "4", "5\n\na\n\nb"], "a full tab gets everything on its last page")
+
+        r = restore(["a", "b", "c"], active: 2, into: ["1", "2", "3"], .keepRest)
+        expectEqual(r.result, .partlyAttached(remaining: 1), "--keep-rest reports what is left")
+        expectEqual(r.tab?.pages.map(\.text), ["1", "2", "3", "a", "b"], "the pages that fit are moved in order")
+        expectEqual(r.tab?.activePageIndex, 3, "the first moved page is shown")
+        expectEqual(r.saved?.pages.map(\.text), ["c"], "the rest can still be restored")
+        expectEqual(r.saved?.updatedAt, Date(timeIntervalSince1970: 1_800_000_000), "the rest does not look newly edited")
+        for overflow in [PageOverflow.refuse, .keepRest] {
+            r = restore(["a", "b"], into: full, overflow)
+            expectEqual(r.result, .tooManyPages, "a full tab is reported (\(overflow))")
+            expectEqual(r.tab?.pages.map(\.text), full, "the tab is unchanged (\(overflow))")
+            expectEqual(r.saved?.pages.map(\.text), ["a", "b"], "the saved memo is unchanged (\(overflow))")
+        }
+
+        for overflow in [PageOverflow.refuse, .merge, .keepRest] {
+            r = restore(["a", " ", "b"], active: 1, into: ["1", "", "2", "\n", "3"], overflow)
+            expectEqual(r.result, .attached, "blank pages do not count (\(overflow))")
+            expectEqual(r.tab?.pages.map(\.text), ["1", "2", "3", "a", "b"], "blank pages make room (\(overflow))")
+            r = restore(["a"], into: ["1", "", "2"], overflow)
+            expectEqual(r.tab?.pages.map(\.text), ["1", "", "2", "a"], "blank pages stay when there is room (\(overflow))")
+            r = restore(["a", "", "b"], active: 2, into: [""], overflow)
+            expectEqual(r.tab?.pages.map(\.text), ["a", "", "b"], "an empty tab takes the memo as it is (\(overflow))")
+            expectEqual(r.tab?.activePageIndex, 2, "the shown page is kept (\(overflow))")
+        }
+    }
+
+    private mutating func testMovingPages() {
+        var store = MemoSessionStore()
+        func texts(_ id: String) -> [String]? { store.session(for: id)?.pages.map(\.text) }
+        func pageID(_ id: String, _ index: Int) -> UUID { store.session(for: id)!.pages[index].id }
+        func set(_ id: String, _ pages: [String], active: Int = 0) {
+            store.updateSession(MemoSession(contextID: id, pages: pages.map { MemoPage(text: $0) }, activePageIndex: active))
+        }
+
+        set("a", ["1", "2", "3"], active: 1)
+        set("b", ["x"])
+        let moved = pageID("a", 1)
+        expectEqual(store.movePage(moved, from: "a", to: "b"), .moved, "a page moves to another memo")
+        expectEqual(texts("a"), ["1", "3"], "it leaves the first memo")
+        expectEqual(texts("b"), ["x", "2"], "it is added at the end")
+        expectEqual(pageID("b", 1), moved, "the page keeps its identity for undo")
+        expectEqual(store.session(for: "b")?.activePageIndex, 1, "the moved page is shown")
+        expectEqual(store.session(for: "a")?.activePageIndex, 1, "the next page is shown")
+        expectEqual(store.movePage(pageID("a", 0), from: "a", to: "b"), .moved, "an earlier page moves")
+        expectEqual(store.session(for: "a")?.activePageIndex, 0, "the shown page does not change")
+
+        expectEqual(store.movePage(pageID("a", 0), from: "a", to: "b"), .moved, "the only page moves")
+        expectEqual(texts("a"), [""], "a blank page is left")
+        expectEqual(store.movePage(pageID("a", 0), from: "a", to: "b"), .notFound, "a blank page is not moved")
+        expectEqual(texts("b"), ["x", "2", "1", "3"], "nothing is added")
+
+        set("full", ["1", "2", "3", "4", "5\n"])
+        set("c", ["6", "7"])
+        expectEqual(store.movePage(pageID("c", 0), from: "c", to: "full"), .merged, "a full memo takes it on the last page")
+        expectEqual(texts("full"), ["1", "2", "3", "4", "5\n\n6"], "the text is appended after a blank line")
+        set("spare", ["1", "", "3", "4", "5"])
+        expectEqual(store.movePage(pageID("c", 0), from: "c", to: "spare"), .moved, "a blank page makes room")
+        expectEqual(texts("spare"), ["1", "3", "4", "5", "7"], "the blank page is replaced")
+        set("empty", ["", ""], active: 1)
+        set("c", ["8"])
+        expectEqual(store.movePage(pageID("c", 0), from: "c", to: "empty"), .moved, "an empty memo takes the page")
+        expectEqual(texts("empty"), ["8"], "its blank pages are dropped")
+        let id = pageID("empty", 0)
+        for (from, to) in [("empty", "empty"), ("empty", "none"), ("none", "empty"), ("b", "empty")] {
+            expectEqual(store.movePage(id, from: from, to: to), .notFound, "\(from) to \(to) changes nothing")
+        }
+        expect(store.session(for: "none") == nil, "no memo is created")
+
+        var memo = MemoSession(contextID: "m", pages: ["1\n\n", "\n2", " "].map { MemoPage(text: $0) }, activePageIndex: 1)
+        let kept = memo.pages[0].id
+        expectEqual(memo.mergeCurrentPageIntoPrevious()?.text, "\n2", "the merged page is returned")
+        expectEqual(memo.pages.map(\.text), ["1\n\n2", " "], "it joins the end of the previous page")
+        expectEqual(memo.currentPage.id, kept, "the previous page is shown")
+        expect(memo.mergeCurrentPageIntoPrevious() == nil, "the first page has no previous page")
+        memo.activePageIndex = 1
+        _ = memo.mergeCurrentPageIntoPrevious()
+        expectEqual(memo.pages.map(\.text), ["1\n\n2"], "merging a blank page only removes it")
+        expect(memo.addPage(text: "new"), "a page is added with text")
+        expectEqual(memo.currentPage.text, "new", "the new page is shown")
+    }
+
+    /// 移したページと一緒に，保存しない指定が引き継がれるか．
+    private mutating func testMovedPageSavingRules() {
+        let secret = Self.fakeSecret("gh" + "p_", 36)
+        func move(
+            _ pages: [String], allowed: Bool = false, excluded: Bool = false,
+            to target: [String], targetAllowed: Bool = false
+        ) -> (source: MemoSession?, target: MemoSession?) {
+            var store = MemoSessionStore()
+            let source = MemoSession(
+                contextID: "a", pages: pages.map { MemoPage(text: $0) }, isExcludedFromSaving: excluded, allowsSecrets: allowed
+            )
+            store.updateSession(source)
+            store.updateSession(MemoSession(
+                contextID: "b", pages: target.map { MemoPage(text: $0) }, allowsSecrets: targetAllowed
+            ))
+            _ = store.movePage(source.pages[0].id, from: "a", to: "b")
+            return (store.session(for: "a"), store.session(for: "b"))
+        }
+
+        expectEqual(move(["x", "y"], excluded: true, to: ["z"]).target?.isExcludedFromSaving, true, "never-save moves with the page")
+        expectEqual(move(["x", "y"], excluded: true, to: ["z"]).source?.isExcludedFromSaving, true, "and stays on the memo")
+        let full = ["1", "2", "3", "4", "5"]
+        for target in [["z"], full] {
+            expectEqual(move([secret, "y"], to: target).target?.isSavable, false, "a secret stops saving where it goes")
+            expectEqual(move([secret, "y"], allowed: true, to: target).target?.isSavable, true, "an allowed secret stays allowed")
+            expectEqual(move([secret, "y"], to: target).source?.isSavable, true, "the memo without the secret is saved again")
+        }
+        expectEqual(move([secret, "y"], allowed: true, to: ["z"]).source?.allowsSecrets, false, "the permission leaves with the secret")
+        expectEqual(move([secret, secret], allowed: true, to: ["z"]).source?.isSavable, true, "a remaining secret stays allowed")
+        expectEqual(move(["x", secret], to: ["z"]).target?.isSavable, true, "a secret on another page does not matter")
+        expectEqual(move([secret], allowed: true, to: [secret]).target?.isSavable, false, "every secret must be allowed")
+
+        for (overflow, isSavable) in [(PageOverflow.merge, false), (.keepRest, true)] {
+            var store = MemoSessionStore()
+            store.updateSession(MemoSession(contextID: "t", pages: ["1", "2", "3", "4"].map { MemoPage(text: $0) }))
+            store.updateSession(MemoSession(contextID: "saved:a", pages: [MemoPage(text: "a"), MemoPage(text: secret)]))
+            _ = store.attachDetachedSession("saved:a", to: "t", overflow: overflow)
+            expectEqual(store.session(for: "t")?.isSavable, isSavable, "only the moved pages matter (\(overflow))")
+        }
+    }
+
     private mutating func testDetachSession() {
         var store = MemoSessionStore()
         store.updateSession(MemoSession(
@@ -2148,6 +2299,18 @@ struct QuickMemoTestsRunner {
         )
         expectEqual(try parse("--restore"), .request(IPCRequest(command: .restore)), "--restore without an ID")
         expectEqual(try parse("--restore", "ab12"), .request(IPCRequest(command: .restore, text: "ab12")), "--restore with an ID")
+        for (option, overflow) in [("--merge", PageOverflow.merge), ("--keep-rest", .keepRest)] {
+            expectEqual(
+                try parse("--restore", "ab12", option),
+                .request(IPCRequest(command: .restore, text: "ab12", overflow: overflow)), "--restore with \(option)"
+            )
+            expectEqual(
+                try parse(option, "--restore"), .request(IPCRequest(command: .restore, overflow: overflow)),
+                "\(option) before --restore"
+            )
+            expect((try? parse(option)) == nil && (try? parse(option, "text")) == nil, "\(option) needs --restore")
+        }
+        expect((try? parse("--restore", "--merge", "--keep-rest")) == nil, "only one choice is accepted")
         expectEqual(try parse("--undelete"), .request(IPCRequest(command: .undelete)), "--undelete")
         expect((try? parse("--undelete", "text")) == nil, "--undelete does not silently drop input")
         expectEqual(

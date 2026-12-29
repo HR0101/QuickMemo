@@ -13,6 +13,7 @@ test:
 		Sources/Shared/EditorHelpers.swift \
 		Sources/Shared/OutgoingText.swift \
 		Sources/Shared/DeletedMemos.swift \
+		Sources/Shared/PageMoves.swift \
 		Sources/Shared/GlobalHotkey.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \

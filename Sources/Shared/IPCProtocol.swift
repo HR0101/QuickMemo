@@ -131,6 +131,15 @@ public enum MemoCommand: String, Codable, Sendable {
     case ping
 }
 
+/// 復元するメモが，タブの最大のページ数に入り切らないときの扱い．
+public enum PageOverflow: String, Codable, Sendable {
+    case refuse
+    /// 入り切らないページを，最後のページの末尾に加える．
+    case merge
+    /// 入る分だけを移し，残りは復元前のメモに残す．
+    case keepRest
+}
+
 public struct IPCRequest: Codable, Sendable, Equatable {
     public var command: MemoCommand
     public var text: String?
@@ -144,6 +153,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var exportPath: String?
     public var updatedSince: Date?
     public var excludeFromSaving: Bool?
+    public var overflow: PageOverflow?
     public var context: TerminalContextHint?
 
     public init(
@@ -159,6 +169,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         exportPath: String? = nil,
         updatedSince: Date? = nil,
         excludeFromSaving: Bool? = nil,
+        overflow: PageOverflow? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -173,6 +184,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.exportPath = exportPath
         self.updatedSince = updatedSince
         self.excludeFromSaving = excludeFromSaving
+        self.overflow = overflow
         self.context = context
     }
 }
@@ -408,9 +420,9 @@ public struct MemoSession: Sendable, Equatable {
     }
 
     @discardableResult
-    public mutating func addPage() -> Bool {
+    public mutating func addPage(text: String = "") -> Bool {
         guard pages.count < Self.maxPages else { return false }
-        pages.append(MemoPage())
+        pages.append(MemoPage(text: text))
         activePageIndex = pages.count - 1
         updatedAt = Date()
         return true
@@ -475,37 +487,17 @@ public struct MemoSessionStore: Sendable {
 
     public enum AttachResult: Sendable, Equatable {
         case attached
+        /// 入り切らないページを，元のメモに残した．
+        case partlyAttached(remaining: Int)
         case notFound
         case tooManyPages
-    }
 
-    /// タブから切り離されたメモを指定したタブへ移す．既にメモがあるタブでは，後ろのページとして加える．
-    public mutating func attachDetachedSession(_ detachedID: String, to contextID: String) -> AttachResult {
-        guard MemoArchiver.isDetached(detachedID), let source = sessions[detachedID] else { return .notFound }
-        guard detachedID != contextID else { return .attached }
-
-        var target = ensureSession(contextID: contextID)
-        target.combineSecretPermission(with: source)
-        if target.hasText {
-            guard target.pages.count + source.pages.count <= MemoSession.maxPages else { return .tooManyPages }
-            let firstAdded = target.pages.count
-            target.pages += source.pages
-            target.activePageIndex = firstAdded + source.activePageIndex
-        } else {
-            target.pages = source.pages
-            target.activePageIndex = source.activePageIndex
-            target.colorTag = source.colorTag
-            target.isViewMode = source.isViewMode
-            if source.cloudFileName != nil {
-                target.cloudFileName = source.cloudFileName
-                target.cloudDigest = source.cloudDigest
+        public var isAttached: Bool {
+            switch self {
+            case .attached, .partlyAttached: return true
+            case .notFound, .tooManyPages: return false
             }
         }
-        target.isExcludedFromSaving = target.isExcludedFromSaving || source.isExcludedFromSaving
-        target.updatedAt = Date()
-        sessions[contextID] = target
-        sessions[detachedID] = nil
-        return .attached
     }
 
     /// 終了したターミナルのタブからメモを切り離し，新しい ID を返す．同じ ID が別のタブに再利用されても，
@@ -805,6 +797,7 @@ public enum CLIParser {
         var updatedSince: Date? = nil
         var shouldRestore = false
         var restoreID: String? = nil
+        var overflow: PageOverflow? = nil
         var shouldUndelete = false
         var excludeFromSaving: Bool? = nil
         var templateName: String? = nil
@@ -885,6 +878,12 @@ public enum CLIParser {
                     index += 1
                     restoreID = arguments[index]
                 }
+            case "--merge", "--keep-rest":
+                let choice: PageOverflow = arg == "--merge" ? .merge : .keepRest
+                guard overflow == nil || overflow == choice else {
+                    throw CLIParseError("Use either --merge or --keep-rest, not both.")
+                }
+                overflow = choice
             case "--undelete":
                 shouldUndelete = true
             case "--no-save":
@@ -960,6 +959,10 @@ public enum CLIParser {
             index += 1
         }
 
+        guard overflow == nil || shouldRestore else {
+            throw CLIParseError("--merge and --keep-rest work only with --restore.")
+        }
+
         if shouldQuit {
             return .request(IPCRequest(command: .quit, context: context))
         }
@@ -987,7 +990,9 @@ public enum CLIParser {
             )
         }
         if shouldRestore {
-            return .request(IPCRequest(command: .restore, text: restoreID, focus: focus, context: context))
+            return .request(
+                IPCRequest(command: .restore, text: restoreID, focus: focus, overflow: overflow, context: context)
+            )
         }
         if shouldUndelete {
             guard textParts.isEmpty, pageIndex == nil, templateName == nil, !readStdin else {
@@ -1139,6 +1144,8 @@ public enum CLIParser {
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
               --restore [id]     Move a restored memo into the current tab (default: most recent)
+              --merge            With --restore: append pages over the 5-page limit to the last page
+              --keep-rest        With --restore: move only the pages that fit and keep the rest saved
               --undelete         Bring back the last cleared or deleted memo, until QuickMemo quits
               --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
               --template <name>  Insert a prompt template into the current page
