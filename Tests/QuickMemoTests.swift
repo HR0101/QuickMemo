@@ -46,6 +46,7 @@ struct QuickMemoTestsRunner {
             testMarkdownBlocks()
             testMarkdownInline()
             testMarkdownKeepsText()
+            testChecklistOutline()
             try testViewMode()
             testOrcaLayoutParser()
             testOrcaActiveWorkspace()
@@ -289,6 +290,59 @@ struct QuickMemoTestsRunner {
         ], "a plain URL ends before brackets and Japanese text")
         expectEqual(MarkdownParser.runs(in: "![図](https://example.com/a_b)"), [MarkdownRun("図", url: link)], "an image is shown as a link")
         expectEqual(MarkdownParser.runs(in: "\\*a\\* \\`"), [MarkdownRun("*a* `")], "escaped markers are shown")
+    }
+
+    private mutating func testChecklistOutline() {
+        /// 項目を「行の範囲:文章」で，子を括弧で囲んで表す．
+        func describe(_ groups: [[ChecklistItem]]) -> String {
+            groups.map { group in
+                group.map { item in
+                    let box = item.boxOffset == nil ? "" : (item.isChecked ? "x " : "o ")
+                    let children = item.children.isEmpty ? "" : "(\(describe(item.children)))"
+                    return "\(item.lines.lowerBound)-\(item.lines.upperBound - 1):\(box)\(item.text)\(children)"
+                }.joined(separator: ", ")
+            }.joined(separator: " / ")
+        }
+        func check(_ text: String, _ expected: String, _ message: String) {
+            expectEqual(describe(ChecklistOutline(text).lists), expected, message)
+        }
+
+        check("", "", "an empty memo has no lists")
+        check("- [ ] a\n- [x] b\n* c\n1. d", "0-0:o a, 1-1:x b, 2-2:c, 3-3:d", "every kind of item is a sibling")
+        check("- [ ] a\n  - [x] b\n    - c\n  - d\n- e", "0-3:o a(1-2:x b(2-2:c), 3-3:d), 4-4:e", "children follow the indent")
+        check("- a\n - b\n\t- c", "0-0:a, 1-2:b(2-2:c)", "one space is not a child, a tab is")
+        check("- [ ] a\n  more\n\n  after a blank\n\n- b\n", "0-3:o a, 5-5:b", "an item owns its indented lines, not the blanks after it")
+        check("- a\ntext\n- b\n# h\n- c", "0-0:a / 2-2:b / 4-4:c", "other lines end a list")
+        check("- a\n  - b\n detail\n  - c", "0-3:a(1-1:b / 3-3:c)", "a parent's line splits its children")
+        check("- [ ] a\n  ```sh\n- [ ] no\n\n  ```\n- [ ] b", "0-4:o a, 5-5:o b", "code inside an item belongs to it")
+        check("```\n- [ ] no\n```\n- [ ] a\n~~~\n- [ ] open", "3-3:o a", "code is never an item")
+        check("> - [ ] quoted\n- [ ] a", "1-1:o a", "a quoted list is left alone")
+        check("- - -\n- a", "1-1:a", "a rule is not an item")
+
+        // 閲覧モードのチェックボックスと，同じ位置を指すこと．
+        func boxes(_ blocks: [MarkdownBlock]) -> [Int] {
+            blocks.flatMap { block -> [Int] in
+                guard case .listItem(_, .checkbox(_, let offset), _) = block else { return [] }
+                return [offset]
+            }
+        }
+        let texts = [
+            "日本語👩‍👩‍👧\r\n+ [ ] a\r\n   * [X] b\r\n\r\n\t- [x] c\n1. [ ] d\n-  [ ]\n- [ ]e",
+            "- [ ] a\n  ```\n  - [ ] b\n  ```\n  - [x] c\n| x | y |\n|---|---|\n- [ ] | d\n\n- [ ] e",
+            "- [ ] a | b\n--- | ---\n- [ ] c\n````\n```\n- [ ] d\n````\n- [ ] f\n***\n    - [ ] g",
+        ]
+        for text in texts {
+            let outline = ChecklistOutline(text)
+            expectEqual(
+                outline.allItems.compactMap(\.boxOffset), boxes(MarkdownParser.blocks(in: text)),
+                "checkboxes are where view mode shows them: \(text.debugDescription)"
+            )
+            let source = text as NSString
+            for line in outline.lines {
+                let range = NSRange(location: line.offset, length: line.text.utf16.count)
+                expectEqual(source.substring(with: range), line.text, "every line keeps its place")
+            }
+        }
     }
 
     private mutating func testMarkdownKeepsText() {
