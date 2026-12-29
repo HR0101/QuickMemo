@@ -90,6 +90,10 @@ struct QuickMemoTestsRunner {
             testResetSession()
             testContextFallback()
             try testTTYUsage()
+            try testForegroundFolder()
+            testWorkingFolders()
+            try testFileReference()
+            try testPastedImages()
             testAttachDetachedSession()
             testRestoreOverflow()
             testMovingPages()
@@ -1730,6 +1734,191 @@ struct QuickMemoTestsRunner {
         close(controller)
         expectEqual(TTYUsage.isInUse("/dev/ttys-missing"), false, "a missing terminal is free")
         expectEqual(TTYUsage.isInUse("/etc/hosts"), true, "a path that is not a terminal is never treated as free")
+    }
+
+    /// 端末の前面で動いているプログラムの作業フォルダを，実際の端末で調べる．
+    private mutating func testForegroundFolder() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("作業 フォルダ", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        expectEqual(TTYFolder.lookup(ttyPath: "/dev/ttys-missing"), .unknown, "a missing terminal has no folder")
+        expectEqual(TTYFolder.lookup(ttyPath: "/etc/hosts"), .unknown, "nor has a path that is not a terminal")
+
+        // script コマンドは，新しい端末を作って，その中でプログラムを動かす．
+        let nameFile = root.appendingPathComponent("tty")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        process.arguments = ["-q", "/dev/null", "/bin/sh", "-c", "tty > '\(nameFile.path)'; exec sleep 20"]
+        process.currentDirectoryURL = folder
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        var found = TTYFolder.unknown
+        for _ in 0..<100 where found == .unknown {
+            usleep(20_000)
+            let path = (try? String(contentsOf: nameFile, encoding: .utf8))?.trimmingCharacters(in: .newlines)
+            found = path.map(TTYFolder.lookup(ttyPath:)) ?? .unknown
+        }
+        let expected = realpath(folder.path, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        }
+        expectEqual(found, .folder(expected ?? ""), "the folder of the program running in the terminal")
+        expectEqual(TTYFolder.classify(program: "ssh", folder: "/a"), .remote, "an SSH session is somewhere else")
+        expectEqual(TTYFolder.classify(program: "tmux", folder: "/a"), .multiplexer, "tmux hides the terminal inside")
+        expectEqual(TTYFolder.classify(program: "zsh", folder: nil), .unknown, "the folder could not be read")
+    }
+
+    private mutating func testWorkingFolders() {
+        var asked: [String] = []
+        var results: [String: TTYFolder] = [:]
+        func folder(_ folders: inout WorkingFolders, _ contextID: String) -> String? {
+            asked = []
+            return folders.folder(for: contextID) { ttyPath in
+                asked.append(ttyPath)
+                return results[ttyPath] ?? .unknown
+            }
+        }
+
+        var folders = WorkingFolders()
+        expectEqual(folder(&folders, "ghostty:a"), nil, "an unknown tab has no folder")
+        folders.recordMemo("ghostty:a", ttyPath: "/dev/ttys001", folder: "/start")
+        expectEqual(folder(&folders, "ghostty:a"), "/start", "the folder where !m was run")
+        results["/dev/ttys001"] = .folder("/moved")
+        expectEqual(folder(&folders, "ghostty:a"), "/moved", "cd is followed")
+        results["/dev/ttys001"] = .unknown
+        expectEqual(folder(&folders, "ghostty:a"), "/moved", "the last known folder is kept after the tab closes")
+        results["/dev/ttys001"] = .remote
+        expectEqual(folder(&folders, "ghostty:a"), nil, "a local folder is not used for an SSH session")
+
+        folders.observe("ghostty:a", ttyPath: "/dev/ttys002")
+        results = ["/dev/ttys002": .multiplexer, "/dev/ttys001": .folder("/pane")]
+        expectEqual(folder(&folders, "ghostty:a"), "/pane", "inside tmux, the pane that ran !m is used")
+        expectEqual(asked, ["/dev/ttys002", "/dev/ttys001"], "the tab itself comes first")
+        folders.observe("ghostty:a", ttyPath: "")
+        folders.observe("ghostty:a", ttyPath: nil)
+        _ = folder(&folders, "ghostty:a")
+        expectEqual(asked.first, "/dev/ttys002", "a missing name does not erase what is known")
+
+        // 端末の名前は，閉じた後に別のタブで使われる．
+        folders.observe("ghostty:b", ttyPath: "/dev/ttys001")
+        expectEqual(folder(&folders, "ghostty:a"), "/pane", "another tab's terminal is not asked")
+        expectEqual(asked, ["/dev/ttys002"], "the reused name was released")
+        expectEqual(folder(&folders, "ghostty:b"), "/pane", "and belongs to the new tab")
+
+        results["/dev/ttys009"] = .folder("/apple")
+        expectEqual(folder(&folders, "tty:/dev/ttys009"), "/apple", "Terminal.app's ID is the terminal")
+        for shared in [TerminalContextID.warp, TerminalContextID.global, "saved:a"] {
+            folders.recordMemo(shared, ttyPath: "/dev/ttys009", folder: "/apple")
+            expectEqual(folder(&folders, shared), nil, "\(shared) is shared between tabs")
+        }
+    }
+
+    private mutating func testFileReference() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = root.appendingPathComponent("repo", isDirectory: true)
+        let sibling = root.appendingPathComponent("repo-2", isDirectory: true)
+        for folder in [base.appendingPathComponent("src/My Views"), sibling] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let names = ["src/a.swift", "src/My Views/b c.swift", "日本語.md", "it's \"x\".txt", "line\nbreak", "$HOME `x`.txt"]
+        for file in names.map(base.appendingPathComponent) + [sibling.appendingPathComponent("c d.txt")] {
+            try Data().write(to: file)
+        }
+        func text(_ name: String, in folder: URL? = nil) -> String {
+            FileReference.text(for: base.appendingPathComponent(name).path, in: (folder ?? base).path)
+        }
+        expectEqual(text("src/a.swift"), "@src/a.swift", "a file in the folder")
+        expectEqual(text("src/My Views/b c.swift"), "@\"src/My Views/b c.swift\"", "spaces need quotes")
+        expectEqual(text("日本語.md"), "@日本語.md", "Japanese names stay readable")
+        expectEqual(text("src"), "@src/", "a folder ends with a slash")
+        expectEqual(text(""), "@./", "the folder itself")
+        expectEqual(text("src/a.swift", in: base.appendingPathComponent("src/My Views")), base.path + "/src/a.swift", "a parent folder is outside")
+        expectEqual(
+            FileReference.text(for: sibling.appendingPathComponent("c d.txt").path, in: base.path),
+            sibling.path + "/c\\ d.txt", "a folder with a similar name is outside, and the path is escaped"
+        )
+        expectEqual(FileReference.text(for: "/a b/c", in: nil), "/a\\ b/c", "without a folder, an absolute path")
+        expectEqual(text("it's \"x\".txt"), base.path + "/it\\'s\\ \\\"x\\\".txt", "a quote cannot be written after @")
+        expectEqual(text("line\nbreak"), "$'" + base.path + "/line\\x0abreak'", "a line break never submits the prompt")
+
+        // エスケープした文字を，実際のシェルで元に戻す．
+        for path in ["/a/$HOME `x` (1) & ; | <>*?[]{}!#~\\ \"'.txt", "/tab\tline\nquote'\\end", "/日本語 フォルダ/é"] {
+            let output = ProcessRunner.run(
+                executablePath: "/bin/zsh", arguments: ["-f", "-c", "printf %s " + FileReference.shellEscaped(path)], timeout: 5
+            )
+            expectEqual(output.flatMap { String(data: $0.standardOutput, encoding: .utf8) }, path, "the shell reads the same path")
+        }
+
+        // `/tmp` は `/private/tmp` へのリンク．
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: base)
+        expectEqual(FileReference.text(for: link.path + "/src/a.swift", in: base.path), "@src/a.swift", "links to the folder are followed")
+        expectEqual(text("src/a.swift", in: link), "@src/a.swift", "in both directions")
+        try FileManager.default.createSymbolicLink(
+            at: base.appendingPathComponent("shared"), withDestinationURL: sibling
+        )
+        expectEqual(text("shared"), "@shared/", "a link placed in the folder is written as it is seen")
+
+        func pasted(_ path: String) -> String? { FileReference.mention(forPastedPath: path, in: base.path) }
+        expectEqual(pasted(base.path + "/src/a.swift\n"), "@src/a.swift", "a copied path")
+        expectEqual(pasted("'\(base.path)/src/My Views/b c.swift'"), "@\"src/My Views/b c.swift\"", "a path quoted by Finder")
+        for other in [sibling.path + "/c d.txt", base.path + "/missing", "src/a.swift", "", "'", "/usr と書く", base.path + "/src/a.swift\n/x"] {
+            expectEqual(pasted(other), nil, "left as it is: \(other)")
+        }
+
+        func inserted(_ before: String) -> String {
+            let (text, range) = parseSelection(before)
+            let insertion = FileReference.insertion(of: ["@a", "@b"], in: text, at: range)
+            return (text as NSString).replacingCharacters(in: range, with: insertion)
+        }
+        expectEqual(inserted("‹›"), "@a @b ", "an empty memo")
+        expectEqual(inserted("見て‹›ください"), "見て @a @b ください", "separated from the text on both sides")
+        expectEqual(inserted("見て ‹›\n次"), "見て @a @b\n次", "no extra spaces")
+        expectEqual(inserted("x ‹old› y"), "x @a @b y", "the selection is replaced")
+    }
+
+    private mutating func testPastedImages() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PastedImageStore(directory: root.appendingPathComponent("QuickMemo", isDirectory: true))
+        let now = Date()
+        let first = try store.save(Data([1]), now: now)
+        let second = try store.save(Data([2]), now: now)
+        expectEqual(try Data(contentsOf: first), Data([1]), "the image is written")
+        expectEqual(try Data(contentsOf: second), Data([2]), "two images in one second do not overwrite each other")
+        expectEqual(first.pathExtension, "png", "AI CLIs recognize images by extension")
+        expectEqual(permissions(of: first), 0o600, "only the user can read the image")
+        expectEqual(permissions(of: store.directory), 0o700, "nor can others list the folder")
+
+        let other = store.directory.appendingPathComponent("other.txt")
+        try Data().write(to: other)
+        let expired = now.addingTimeInterval(-PastedImageStore.lifetime - 1)
+        for file in [first, other] {
+            try FileManager.default.setAttributes([.modificationDate: expired], ofItemAtPath: file.path)
+        }
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: second.path)
+        store.removeExpired(now: now)
+        expectEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: store.directory.path)), [second.lastPathComponent, "other.txt"],
+            "only expired images are removed"
+        )
+
+        // 画面の写真のサムネールをドラッグしたときのファイルは，すぐに消される．
+        let shortLived = root.appendingPathComponent("TemporaryItems/x/画面 1.jpg")
+        try FileManager.default.createDirectory(at: shortLived.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([3]).write(to: shortLived)
+        let kept = try store.keepingShortLivedFile(shortLived, now: now)
+        expectEqual(kept.deletingLastPathComponent().path, store.directory.path, "it is copied")
+        expectEqual(try Data(contentsOf: kept), Data([3]), "with its contents")
+        expectEqual(kept.pathExtension, "jpg", "and its extension")
+        expectEqual(try store.keepingShortLivedFile(other, now: now), other, "other files stay where they are")
     }
 
     private mutating func testAttachDetachedSession() {

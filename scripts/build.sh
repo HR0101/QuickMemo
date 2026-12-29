@@ -38,6 +38,8 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MarkdownEditing.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
+  "$ROOT_DIR/Sources/Shared/WorkingFolder.swift"
+  "$ROOT_DIR/Sources/Shared/FileReference.swift"
   "$ROOT_DIR/Sources/Shared/TerminalDelivery.swift"
   "$ROOT_DIR/Sources/Shared/TerminalOutput.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/AppPreferences.swift"

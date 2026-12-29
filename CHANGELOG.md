@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Add files and images**: drag files or folders from Finder into a memo, or paste them with `⌘V`, to insert `@relative/path` based on the folder the memo's tab is working in. Files elsewhere become escaped absolute paths. A copied image, such as a screenshot, is saved as a PNG in a private temporary folder and its path is inserted. Pasting the path of a file in the working folder also turns it into the `@` form.
+
+### Changed
+- **Memos stay visible when you switch to Finder**, so that you can drag files into them. Switching to any other app still hides them.
+
 ## [0.12.0] - 2026-12-29
 
 ### Added
