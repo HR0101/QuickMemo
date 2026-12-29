@@ -58,10 +58,11 @@ enum MainMenuBuilder {
         editMenu.addItem(viewModeItem)
 
         editMenu.addItem(.separator())
+        // ⇧ を含むキーは，大文字で書かないと働かない．
         let marks: [(mark: MarkdownMark, title: String, key: String, modifiers: NSEvent.ModifierFlags)] = [
             (.bold, L10n.tr(ja: "太字", en: "Bold"), "b", .command),
             (.italic, L10n.tr(ja: "斜体", en: "Italic"), "i", .command),
-            (.strikethrough, L10n.tr(ja: "取り消し線", en: "Strikethrough"), "x", [.command, .shift]),
+            (.strikethrough, L10n.tr(ja: "取り消し線", en: "Strikethrough"), "X", [.command, .shift]),
             (.code, L10n.tr(ja: "コード", en: "Code"), "c", [.command, .option]),
         ]
         for (mark, title, key, modifiers) in marks {
