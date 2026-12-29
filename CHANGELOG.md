@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Markdown shortcuts** in edit mode: `⌘B` bold, `⌘I` italic, `⇧⌘X` strikethrough, and `⌥⌘C` inline code. They mark the selection, or remove the marks if they are already there. With several lines selected, each line is marked after its list, heading, or quote marks.
+- **Move and duplicate lines**: `⌥↑` / `⌥↓` move the current or selected lines, and `⇧⌥↑` / `⇧⌥↓` duplicate them.
+- **Paste a URL onto selected text** to turn the text into a link (`[text](URL)`). Text in code, existing links, and selected URLs are replaced as before.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added

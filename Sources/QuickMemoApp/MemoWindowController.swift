@@ -14,6 +14,10 @@ final class MemoTextView: NSTextView {
     }
 
     var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
+    var pasteboard = NSPasteboard.general
+
+    private static let upArrowKeyCode: UInt16 = 126
+    private static let downArrowKeyCode: UInt16 = 125
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -58,6 +62,50 @@ final class MemoTextView: NSTextView {
             return
         }
         super.insertBacktab(sender)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let isArrow = event.keyCode == Self.upArrowKeyCode || event.keyCode == Self.downArrowKeyCode
+        guard isArrow, modifiers.subtracting(.shift) == .option, !hasMarkedText() else {
+            super.keyDown(with: event)
+            return
+        }
+        let isUp = event.keyCode == Self.upArrowKeyCode
+        if modifiers.contains(.shift) {
+            perform(MarkdownEditing.duplicateLines(in: string, selection: selectedRange(), up: isUp))
+        } else if let edit = MarkdownEditing.moveLines(in: string, selection: selectedRange(), up: isUp) {
+            perform(edit)
+        }
+    }
+
+    /// 選択している文字に URL を貼り付けたときは，リンクにする．
+    override func paste(_ sender: Any?) {
+        if !hasMarkedText(), selectedRange().length > 0,
+           let pasted = pasteboard.string(forType: .string),
+           let edit = MarkdownEditing.link(pasting: pasted, in: string, selection: selectedRange())
+        {
+            perform(edit)
+            return
+        }
+        super.paste(sender)
+    }
+
+    func toggle(_ mark: MarkdownMark) {
+        guard !hasMarkedText(),
+              let edit = MarkdownEditing.toggle(mark, in: string, selection: selectedRange())
+        else { return }
+        perform(edit)
+    }
+
+    /// 直前の入力とは別に，⌘Z 1 回で戻せるように書き換える．
+    private func perform(_ edit: TextEdit) {
+        breakUndoCoalescing()
+        guard shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+        replaceCharacters(in: edit.range, with: edit.replacement)
+        didChangeText()
+        setSelectedRange(edit.selection)
+        scrollRangeToVisible(edit.selection)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1633,6 +1681,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
     }
 
+    @objc func applyMarkdownMark(_ sender: NSMenuItem) {
+        // 検索バーに入力しているときは，メモを書き換えない．
+        guard let mark = sender.representedObject as? MarkdownMark, !isViewMode, panel.firstResponder === textView else {
+            return
+        }
+        textView.toggle(mark)
+    }
+
     @objc func addSubPage() {
         guard let activeID = loadedContextID ?? store.activeContextID else { return }
         saveCurrentSessionUIState()
@@ -1858,7 +1914,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case #selector(toggleCollapse):
             menuItem.state = isCollapsed ? .on : .off
             return true
-        case #selector(toggleChecklistLine):
+        case #selector(toggleChecklistLine), #selector(applyMarkdownMark(_:)):
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
