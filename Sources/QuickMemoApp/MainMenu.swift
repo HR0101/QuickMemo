@@ -187,6 +187,15 @@ enum MainMenuBuilder {
         removePageItem.target = controller
         memoMenu.addItem(removePageItem)
 
+        let restoreItem = NSMenuItem(
+            title: L10n.tr(ja: "消したメモを戻す", en: "Restore Deleted Memo"),
+            action: #selector(MemoWindowController.restoreLastDeletedMemo),
+            keyEquivalent: "T"
+        )
+        restoreItem.keyEquivalentModifierMask = [.command, .shift]
+        restoreItem.target = controller
+        memoMenu.addItem(restoreItem)
+
         memoMenu.addItem(.separator())
 
         for (idx, tag) in MemoColorTag.allCases.enumerated() {

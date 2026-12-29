@@ -10,6 +10,8 @@ test:
 		Sources/Shared/IPCProtocol.swift \
 		Sources/Shared/IPCSocket.swift \
 		Sources/Shared/EditorHelpers.swift \
+		Sources/Shared/OutgoingText.swift \
+		Sources/Shared/DeletedMemos.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \

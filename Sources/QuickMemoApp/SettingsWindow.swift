@@ -155,6 +155,11 @@ final class SettingsModel: ObservableObject {
         set { update { controller.setExcludedFromCapture(newValue) } }
     }
 
+    var confirmsRiskySend: Bool {
+        get { AppPreferences.shared.confirmsRiskySend }
+        set { update { AppPreferences.shared.confirmsRiskySend = newValue } }
+    }
+
     // MARK: - 表示
 
     var theme: MemoTheme {
@@ -375,6 +380,17 @@ private struct GeneralSettingsView: View {
                         )
                     )
                 }
+                Toggle(isOn: $model.confirmsRiskySend) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands"),
+                        note: L10n.tr(
+                            ja: "⇧⌘↩ で rm -rf や sudo などを送るときと，root や本番環境のタブへ送るときに確認します．",
+                            en: "Asks when ⇧⌘↩ would run commands such as rm -rf or sudo, or send to a root or production tab."
+                        )
+                    )
+                }
+            }
+            Section {
                 Toggle(isOn: $model.isExcludedFromCapture) {
                     SettingLabel(
                         title: L10n.tr(ja: "画面共有・録画にメモを映さない", en: "Exclude Memos from Screen Sharing and Recording"),

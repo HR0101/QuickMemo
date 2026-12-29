@@ -186,6 +186,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private var store = MemoSessionStore()
     private var undoManagers: [UUID: UndoManager] = [:]
+    private var deletedMemos = DeletedMemoHistory()
     private var isApplyingProgrammaticState = false
     private var fontSize: CGFloat = 14.0
     private var style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
@@ -202,7 +203,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var onReturnFocusToTerminal: (() -> Void)?
     /// 指定したメモをノートへ追記してクリアする．
     var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
-    var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: String, _ submit: Bool) -> Void)?
+    var onSendToTerminalRequested: ((_ contextID: String?, _ terminalHandle: String?, _ text: OutgoingText, _ submit: Bool) -> Void)?
+    /// 元に戻しにくい操作を実行する前の確認．
+    var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
 
     /// 設定画面を開く．表示するタブを指定しなければ，前回のタブを開く．
     var onSettingsRequested: ((SettingsTab?) -> Void)?
@@ -318,11 +321,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return store.session(for: contextID)
     }
 
-    /// 追記を終えたメモを，全ページまとめて消す．閉じたタブのメモは，設定も含めて取り除く．
-    func discardFinishedMemo(_ contextID: String, isTabClosed: Bool) {
+    /// 終わったメモを，全ページまとめて消す．閉じたタブのメモは，設定も含めて取り除く．
+    /// - Parameter isRecoverable: 後から戻せるように控えるか．ノートに残したメモでは不要．
+    func discardFinishedMemo(_ contextID: String, isTabClosed: Bool, isRecoverable: Bool) {
         saveCurrentSessionUIState()
-        for page in store.session(for: contextID)?.pages ?? [] {
-            undoManagers[page.id] = nil
+        if let session = store.session(for: contextID) {
+            if isRecoverable {
+                deletedMemos.record(session)
+            }
+            for page in session.pages {
+                undoManagers[page.id] = nil
+            }
         }
         if isTabClosed {
             store.removeSession(contextID)
@@ -340,6 +349,47 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             }
         }
         onStateChanged?()
+    }
+
+    // MARK: - 消したメモ
+
+    var recentlyDeletedMemos: [DeletedMemo] {
+        deletedMemos.items
+    }
+
+    /// 消したメモを，指定したタブへ戻して表示する．
+    /// - Parameter id: 指定しなければ，最後に消したメモ．
+    func restoreDeletedMemo(
+        _ id: UUID? = nil,
+        to contextID: String,
+        label: String? = nil,
+        terminalWindowFrame: NSRect? = nil,
+        focus: Bool
+    ) -> MemoSessionStore.AttachResult {
+        saveCurrentSessionUIState()
+        guard let memo = deletedMemos.items.first(where: { id == nil || $0.id == id }) else { return .notFound }
+        let result = store.restoreDeletedMemo(memo, to: contextID)
+        guard result == .attached else { return result }
+        deletedMemos.remove(memo.id)
+        if loadedContextID == contextID {
+            // 表示中の古い内容で，戻したページを上書きしないようにする．
+            loadedContextID = nil
+            loadedPageID = nil
+        }
+        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        return result
+    }
+
+    @objc func restoreLastDeletedMemo() {
+        restoreDeletedMemoToCurrentTab(nil)
+    }
+
+    func restoreDeletedMemoToCurrentTab(_ id: UUID?) {
+        let contextID = store.activeContextID ?? "global"
+        if restoreDeletedMemo(id, to: contextID, focus: true) == .tooManyPages {
+            NSSound.beep()
+            showStatusToast(L10n.tr(ja: "最大\(MemoSession.maxPages)ページ", en: "Max \(MemoSession.maxPages) pages"))
+        }
     }
 
     // MARK: - Header Items
@@ -469,6 +519,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             let menuItem = menu.addItem(withTitle: item.displayName, action: command.action, keyEquivalent: command.key)
             menuItem.keyEquivalentModifierMask = command.modifiers
             menuItem.target = self
+        }
+        if !deletedMemos.items.isEmpty {
+            let restoreItem = menu.addItem(
+                withTitle: L10n.tr(ja: "消したメモを戻す", en: "Restore Deleted Memo"),
+                action: #selector(restoreLastDeletedMemo),
+                keyEquivalent: "t"
+            )
+            restoreItem.keyEquivalentModifierMask = [.command, .shift]
+            restoreItem.target = self
         }
         if menu.numberOfItems > 0 {
             menu.addItem(.separator())
@@ -1161,6 +1220,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             let idx = pageIndexOneBased - 1
             if idx >= 0 && idx < session.pages.count {
                 let pageID = session.pages[idx].id
+                deletedMemos.record(session, pageIDs: [pageID])
                 session.pages[idx].text = ""
                 session.pages[idx].selectedLocation = 0
                 session.pages[idx].selectedLength = 0
@@ -1178,6 +1238,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             clearMemo()
         } else {
             if let existing = store.session(for: contextID) {
+                deletedMemos.record(existing, pageIDs: [existing.currentPage.id])
                 undoManagers[existing.currentPage.id]?.removeAllActions()
             }
             store.clearSession(for: contextID)
@@ -1196,6 +1257,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func clearAllSessions() {
         saveCurrentSessionUIState()
+        // 使っていたタブのメモを，最初に戻せるようにする．
+        let isOlder: (MemoSession, MemoSession) -> Bool = { [activeID = store.activeContextID] lhs, rhs in
+            if lhs.contextID == activeID || rhs.contextID == activeID { return rhs.contextID == activeID }
+            return lhs.updatedAt < rhs.updatedAt
+        }
+        for session in store.sessions.values.sorted(by: isOlder) {
+            deletedMemos.record(session)
+        }
         store.clearAllSessions()
         undoManagers.values.forEach { $0.removeAllActions() }
         if let activeID = loadedContextID, let session = store.session(for: activeID) {
@@ -1362,8 +1431,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc func clearMemo() {
         guard let activeID = store.activeContextID ?? loadedContextID else { return }
+        saveCurrentSessionUIState()
         var session = store.ensureSession(contextID: activeID)
         let targetPageID = session.currentPage.id
+        deletedMemos.record(session, pageIDs: [targetPageID])
 
         if activeID == loadedContextID && targetPageID == loadedPageID {
             textView.replaceFullTextUndoably("")
@@ -1406,14 +1477,25 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         saveCurrentSessionUIState()
         // 閲覧モードでは，隠れている編集画面の選択範囲を使わない．
         let selection = visibleSelection
-        let payload = selection.isEmpty ? textView.string : selection
-        guard !payload.isEmpty else {
+        let payload = OutgoingText(selection.isEmpty ? textView.string : selection)
+        guard !payload.text.isEmpty else {
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
         }
+        // 確認している間にタブが切り替わっても，最初に選んだ相手と文章を使う．
         let targetID = loadedContextID ?? store.activeContextID
-        let handle = targetID.flatMap { store.session(for: $0)?.terminalHandle }
-        onSendToTerminalRequested?(targetID, handle, payload, submit)
+        let target = targetID.flatMap { store.session(for: $0) }
+        var submit = submit
+        if submit, AppPreferences.shared.confirmsRiskySend,
+           let warning = SendWarning(text: payload.text, tabLabel: target?.label)
+        {
+            switch confirmRiskySend(warning) {
+            case .submit: break
+            case .paste: submit = false
+            case .cancel: return
+            }
+        }
+        onSendToTerminalRequested?(targetID, target?.terminalHandle, payload, submit)
     }
 
     /// 見えている画面で選択中の文字．
@@ -1443,12 +1525,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updateHeaderVisibility(animated: false)
     }
 
-    func notifyTerminalSendCompleted(_ result: TerminalSendResult) {
+    /// - Parameter removedCount: 送る前に取り除いた，見えない文字の数．
+    func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0) {
+        let removal = removedCount == 0
+            ? ""
+            : L10n.tr(ja: "（見えない\(removedCount)文字を除去）", en: " (removed \(removedCount) hidden)")
         switch result {
         case .sent:
-            showStatusToast(L10n.tr(ja: "送信しました", en: "Sent"))
+            showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
         case .copiedToClipboardFallback:
-            showStatusToast(L10n.tr(ja: "クリップボードへ", en: "Copied"))
+            showStatusToast(L10n.tr(ja: "クリップボードへ", en: "Copied") + removal)
         case .failed(let msg):
             showStatusToast(msg)
         }
@@ -1516,10 +1602,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         guard let activeID = loadedContextID ?? store.activeContextID else { return }
         saveCurrentSessionUIState()
         var session = store.ensureSession(contextID: activeID)
+        let original = session
         guard let removedID = session.removeCurrentPage() else {
             clearMemo()
             return
         }
+        deletedMemos.record(original, pageIDs: [removedID])
         undoManagers.removeValue(forKey: removedID)
         store.updateSession(session)
         loadSessionIntoUI(session, terminalWindowFrame: nil, moveCursorToEnd: false)
@@ -1696,6 +1784,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return true
         case #selector(toggleChecklistLine):
             return !isViewMode
+        case #selector(restoreLastDeletedMemo):
+            return !deletedMemos.items.isEmpty
         default:
             return true
         }
