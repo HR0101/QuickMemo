@@ -69,7 +69,10 @@ Claude Code queues an `!m` typed during a task and runs it only when the task en
 
 Both need QuickMemo to be running. Turn on **Open at Login** under **Settings…** in the menu bar to have it ready after you log in: it waits in the menu bar without showing a memo. If QuickMemo isn't running, run `m` in a shell in another tab.
 
-If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or `⌘⇧M` under **Settings > General > Global Shortcut**.
+If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > General > Global Shortcut** and press a new shortcut.
+
+- Use any combination that includes `⌃`, `⌥`, or `⌘`, or one of `F1`–`F20`. Combinations with only `⌘`, such as `⌘C`, and keys used in a memo can't be registered.
+- Settings tells you when macOS uses the same shortcut. macOS does not report shortcuts used by other apps, so if the memo doesn't open, choose another one.
 
 ## Shortcuts
 

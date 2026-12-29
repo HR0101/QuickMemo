@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Any key combination as the global shortcut**: click **Change…** under **Settings > General > Global Shortcut** and press the keys. Combinations that would block typing, common app shortcuts, or QuickMemo's own shortcuts are rejected with a reason. Your current choice is kept.
+
 ## [0.10.0] - 2026-12-29
 
 ### Added

@@ -105,7 +105,9 @@ final class SettingsModel: ObservableObject {
     let archiver: NoteArchiver
     let loginItem: LoginItemController
     private let controller: MemoWindowController
-    private let applyHotkey: (GlobalHotkeyPreset) -> Void
+    let hotkeyRecorder = HotkeyRecorder()
+    private let hotkeys: any HotkeyRegistering
+    private(set) var hotkeyError: String?
     /// フォルダの選択画面を，設定画面に重ねて出すために使う．
     weak var window: NSWindow?
 
@@ -114,13 +116,22 @@ final class SettingsModel: ObservableObject {
         saver: MemoSaver,
         archiver: NoteArchiver,
         loginItem: LoginItemController = LoginItemController(),
-        applyHotkey: @escaping (GlobalHotkeyPreset) -> Void
+        hotkeys: any HotkeyRegistering
     ) {
         self.controller = controller
         self.saver = saver
         self.archiver = archiver
         self.loginItem = loginItem
-        self.applyHotkey = applyHotkey
+        self.hotkeys = hotkeys
+        hotkeyRecorder.onRecordingChanged = { [weak self] isRecording in
+            guard let self else { return }
+            self.hotkeyError = nil
+            // 今のショートカットも，押し直して記録できるようにする．
+            self.hotkeys.register(isRecording ? nil : self.hotkey)
+        }
+        hotkeyRecorder.onRecorded = { [weak self] hotkey in
+            self?.setHotkey(hotkey)
+        }
     }
 
     /// ショートカットやシステム設定など，画面の外で変わった値を表示し直す．
@@ -135,14 +146,43 @@ final class SettingsModel: ObservableObject {
         set { update { loginItem.setEnabled(newValue) } }
     }
 
-    var hotkeyPreset: GlobalHotkeyPreset {
-        get { AppPreferences.shared.hotkeyPreset }
-        set {
-            update {
-                AppPreferences.shared.hotkeyPreset = newValue
-                applyHotkey(newValue)
+    var hotkey: GlobalHotkey? {
+        AppPreferences.shared.hotkey
+    }
+
+    /// 登録できたときだけ保存する．できなければ，前のショートカットに戻す．
+    func setHotkey(_ hotkey: GlobalHotkey?) {
+        hotkeyRecorder.stop()
+        update {
+            if hotkeys.register(hotkey) {
+                AppPreferences.shared.hotkey = hotkey
+                hotkeyError = nil
+            } else {
+                hotkeys.register(self.hotkey)
+                let name = hotkey?.displayName ?? ""
+                hotkeyError = L10n.tr(
+                    ja: "\(name) は登録できませんでした．ほかのキーを選んでください．",
+                    en: "\(name) could not be registered. Choose another shortcut."
+                )
             }
         }
+    }
+
+    /// 登録はできても，思ったとおりに働かないことがある組み合わせ．
+    var hotkeyWarning: String? {
+        guard let hotkey else { return nil }
+        if hotkey.isUsedByMacOS {
+            return L10n.tr(
+                ja: "macOS のショートカットと同じです．メモが開かないときは，ほかのキーに変更してください．",
+                en: "macOS uses the same shortcut. If the memo doesn't open, choose another one."
+            )
+        }
+        if hotkey.isTerminalControl {
+            return L10n.tr(
+                ja: "ターミナルで \(hotkey.displayName) を使えなくなります．", en: "\(hotkey.displayName) will no longer work in terminals."
+            )
+        }
+        return nil
     }
 
     var hidesOnLock: Bool {
@@ -344,6 +384,56 @@ private struct FolderRow<Buttons: View>: View {
     }
 }
 
+private struct HotkeyRow: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject var recorder: HotkeyRecorder
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                if recorder.isRecording {
+                    Text(recorder.heldModifiers.isEmpty
+                        ? L10n.tr(ja: "新しいキーを押してください", en: "Press a new shortcut")
+                        : recorder.heldModifiers.displayName)
+                    Button(L10n.tr(ja: "やめる", en: "Cancel"), action: recorder.stop)
+                } else {
+                    Text(model.hotkey?.displayName ?? L10n.tr(ja: "未設定", en: "Not Set"))
+                        .foregroundColor(.secondary)
+                    if model.hotkey != nil {
+                        Button(L10n.tr(ja: "解除", en: "Remove")) { model.setHotkey(nil) }
+                    }
+                    Button(L10n.tr(ja: "変更…", en: "Change…"), action: recorder.start)
+                }
+            }
+        } label: {
+            SettingLabel(
+                title: L10n.tr(ja: "グローバルショートカット", en: "Global Shortcut"),
+                note: note,
+                error: recorder.problem ?? model.hotkeyError
+            )
+        }
+        // 別のタブに切り替えたら，記録をやめる．
+        .onDisappear(perform: recorder.stop)
+        if model.hotkey != .standard, !recorder.isRecording {
+            Button(L10n.tr(
+                ja: "初期設定の \(GlobalHotkey.standard.displayName) に戻す",
+                en: "Reset to \(GlobalHotkey.standard.displayName)"
+            )) {
+                model.setHotkey(.standard)
+            }
+        }
+    }
+
+    private var note: String {
+        if recorder.isRecording {
+            return L10n.tr(ja: "Esc を押すと，変更をやめます．", en: "Press Esc to cancel.")
+        }
+        return model.hotkeyWarning ?? L10n.tr(
+            ja: "ほかのアプリを使っていても，現在のタブのメモを開けます．", en: "Opens the current tab's memo from any app."
+        )
+    }
+}
+
 private struct GeneralSettingsView: View {
     @ObservedObject var model: SettingsModel
 
@@ -366,17 +456,7 @@ private struct GeneralSettingsView: View {
                 }
             }
             Section {
-                Picker(selection: $model.hotkeyPreset) {
-                    ForEach(GlobalHotkeyPreset.allCases, id: \.self) { Text($0.displayName) }
-                } label: {
-                    SettingLabel(
-                        title: L10n.tr(ja: "グローバルショートカット", en: "Global Shortcut"),
-                        note: L10n.tr(
-                            ja: "ほかのアプリを使っていても，現在のタブのメモを開けます．",
-                            en: "Opens the current tab's memo from any app."
-                        )
-                    )
-                }
+                HotkeyRow(model: model, recorder: model.hotkeyRecorder)
             }
             Section {
                 Toggle(isOn: $model.confirmsRiskySend) {
@@ -724,11 +804,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        model.hotkeyRecorder.stop()
         // フォルダの選択画面を重ねている間は，前面のままにする．
         window?.level = window?.attachedSheet == nil ? .normal : .floating
     }
 
     func windowWillClose(_ notification: Notification) {
+        model.hotkeyRecorder.stop()
         guard NSApp.isActive else { return }
         previousApplication?.activate()
     }

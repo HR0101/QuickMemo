@@ -10,24 +10,6 @@ func activateCurrentApp() {
     }
 }
 
-enum GlobalHotkeyPreset: String, CaseIterable, Sendable {
-    case ctrlOptM = "ctrl_opt_m"
-    case optSpace = "opt_space"
-    case ctrlSpace = "ctrl_space"
-    case cmdShiftM = "cmd_shift_m"
-    case disabled = "disabled"
-
-    var displayName: String {
-        switch self {
-        case .ctrlOptM: return "⌃⌥M"
-        case .optSpace: return "⌥Space"
-        case .ctrlSpace: return "⌃Space"
-        case .cmdShiftM: return "⌘⇧M"
-        case .disabled: return L10n.tr(ja: "無効", en: "Disabled")
-        }
-    }
-}
-
 /// メモの右上に出せる項目．出していない項目は「⋯」のメニューに入る．
 enum HeaderItem: String, CaseIterable, Sendable {
     case viewMode
@@ -72,7 +54,9 @@ final class AppPreferences {
 
     private enum Keys {
         static let opacity = "QuickMemo.opacity"
-        static let hotkeyPreset = "QuickMemo.hotkeyPreset"
+        static let hotkey = "QuickMemo.hotkey"
+        /// v0.10.0 までの，4 つの選択肢から選ぶ設定．
+        static let legacyHotkeyPreset = "QuickMemo.hotkeyPreset"
         static let quickExportDirectory = "QuickMemo.quickExportDirectory"
         static let memoRetentionDays = "QuickMemo.memoRetentionDays"
         static let privacyMode = "QuickMemo.privacyMode"
@@ -184,18 +168,15 @@ final class AppPreferences {
         set { defaults.set(newValue, forKey: Keys.showsHeaderOnHover) }
     }
 
-    var hotkeyPreset: GlobalHotkeyPreset {
+    /// nil なら，ショートカットを使わない．
+    var hotkey: GlobalHotkey? {
         get {
-            if let raw = defaults.string(forKey: Keys.hotkeyPreset),
-               let preset = GlobalHotkeyPreset(rawValue: raw)
-            {
-                return preset
-            }
-            return .ctrlOptM
+            GlobalHotkey.load(
+                stored: defaults.string(forKey: Keys.hotkey),
+                legacyPreset: defaults.string(forKey: Keys.legacyHotkeyPreset)
+            )
         }
-        set {
-            defaults.set(newValue.rawValue, forKey: Keys.hotkeyPreset)
-        }
+        set { defaults.set(GlobalHotkey.storedValue(for: newValue), forKey: Keys.hotkey) }
     }
 
     var quickExportDirectory: URL {

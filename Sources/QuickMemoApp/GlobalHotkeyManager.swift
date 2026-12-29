@@ -2,49 +2,38 @@ import Carbon
 import Foundation
 
 @MainActor
-final class GlobalHotkeyManager {
+protocol HotkeyRegistering: AnyObject {
+    @discardableResult
+    func register(_ hotkey: GlobalHotkey?) -> Bool
+}
+
+@MainActor
+final class GlobalHotkeyManager: HotkeyRegistering {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     var onHotKeyPressed: (() -> Void)?
 
-    func register(preset: GlobalHotkeyPreset) {
+    /// 今のショートカットを，新しいものに入れ替える．nil なら無効にする．
+    /// - Returns: 登録できたか．ほかのアプリが同じキーを使っていても，macOS は成功を返す．
+    @discardableResult
+    func register(_ hotkey: GlobalHotkey?) -> Bool {
         unregisterHotKey()
-        guard preset != .disabled else { return }
-
+        guard let hotkey else { return true }
         installHandlerIfNeeded()
-
-        let keyCode: UInt32
-        let modifiers: UInt32
-        switch preset {
-        case .ctrlOptM:
-            keyCode = UInt32(kVK_ANSI_M)
-            modifiers = UInt32(controlKey | optionKey)
-        case .optSpace:
-            keyCode = UInt32(kVK_Space)
-            modifiers = UInt32(optionKey)
-        case .ctrlSpace:
-            keyCode = UInt32(kVK_Space)
-            modifiers = UInt32(controlKey)
-        case .cmdShiftM:
-            keyCode = UInt32(kVK_ANSI_M)
-            modifiers = UInt32(cmdKey | shiftKey)
-        case .disabled:
-            return
-        }
 
         let hotKeyID = EventHotKeyID(signature: 0x514D_454D, id: 1) // 'QMEM'
         var newRef: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            keyCode,
-            modifiers,
+            UInt32(hotkey.keyCode),
+            hotkey.modifiers.carbonFlags,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
             &newRef
         )
-        if status == noErr {
-            hotKeyRef = newRef
-        }
+        guard status == noErr else { return false }
+        hotKeyRef = newRef
+        return true
     }
 
     func unregisterAll() {
