@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Hide Memos When the Screen Locks or the Mac Sleeps** under Settings > General (off by default): turns on Privacy Mode when the screen locks, the Mac sleeps, or you switch to another macOS user. Memos stay hidden after you come back until you turn Privacy Mode off from the menu bar.
+
+### Security
+- The app and the `quick-memo` command now check that the other end of their connection belongs to the same macOS user, and refuse it otherwise.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added
