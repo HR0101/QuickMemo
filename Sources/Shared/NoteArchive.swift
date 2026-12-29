@@ -101,24 +101,6 @@ public enum MomentDateFormat {
     }
 }
 
-/// 追記するノートの選び方．
-public enum NoteDestination: String, CaseIterable, Sendable {
-    /// 日付ごとのノート．
-    case daily
-    /// リポジトリごとのノート．
-    case repository
-    /// `git worktree` で増やした作業コピーごとのノート．
-    case worktree
-
-    public var displayName: String {
-        switch self {
-        case .daily: return L10n.tr(ja: "日付ごと", en: "One per Day")
-        case .repository: return L10n.tr(ja: "リポジトリごと", en: "One per Repository")
-        case .worktree: return L10n.tr(ja: "worktree ごと", en: "One per Worktree")
-        }
-    }
-}
-
 /// 終わったメモを Markdown のノートへ追記する．
 /// 日付ごとのノートでは，追記先が Obsidian の Vault ならデイリーノートを使う．
 public struct NoteArchive: Sendable {

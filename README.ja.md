@@ -56,7 +56,14 @@ make install
 
 `~/.local/bin` に `quick-memo`・`memo`・`m` をリンクします。`m` が不要なら `./scripts/install.sh --no-short-alias` を使ってください。
 
-**配布ファイルから**: [Releases](https://github.com/HR0101/QuickMemo/releases) の zip と `.sha256` を同じフォルダに入れ、`shasum -a 256 -c *.sha256` で壊れていないことを確かめてから展開し、中の `./install.sh` を実行します。ブロックされたときは、次のコマンドで許可します。
+**配布ファイルから**
+
+```bash
+curl -fLO https://github.com/HR0101/QuickMemo/releases/latest/download/install.sh
+bash install.sh --release latest
+```
+
+[Releases](https://github.com/HR0101/QuickMemo/releases) から zip を取得し、SHA-256 で壊れていないことを確かめてから、`~/Applications` と `~/.local/bin` に入れます。更新するときも同じです。zip を自分で展開した場合は、中の `./install.sh` を実行してください。macOS にブロックされたときは、次のコマンドで許可します。
 
 ```bash
 xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo

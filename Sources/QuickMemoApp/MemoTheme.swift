@@ -1,31 +1,6 @@
 import AppKit
 import CoreText
 
-/// メモの紙や板の見た目．すべてのメモで共通．
-enum MemoTheme: String, CaseIterable, Sendable {
-    case standard
-    case stickyNote
-    case whiteboard
-    case blackboard
-    case dotGrid
-    case indexCard
-    case blueprint
-    case terminal
-
-    var displayName: String {
-        switch self {
-        case .standard: return L10n.tr(ja: "標準", en: "Standard")
-        case .stickyNote: return L10n.tr(ja: "付箋", en: "Sticky Note")
-        case .whiteboard: return L10n.tr(ja: "ホワイトボード", en: "Whiteboard")
-        case .blackboard: return L10n.tr(ja: "黒板", en: "Blackboard")
-        case .dotGrid: return L10n.tr(ja: "ドット方眼", en: "Dot Grid")
-        case .indexCard: return L10n.tr(ja: "情報カード", en: "Index Card")
-        case .blueprint: return L10n.tr(ja: "設計図", en: "Blueprint")
-        case .terminal: return L10n.tr(ja: "ターミナル風", en: "Terminal")
-        }
-    }
-}
-
 /// テーマの書体．同梱の書体は，使うときに初めて読み込む．
 @MainActor
 enum MemoTypeface {

@@ -31,28 +31,6 @@ public enum TerminalSendRoute: Sendable, Equatable {
     }
 }
 
-/// 送信して実行するときに，ターミナルで押すキー．
-public enum SubmitKey: String, CaseIterable, Sendable {
-    case enter
-    case controlEnter = "control_enter"
-
-    private static let claudeCodeCommand = "claude"
-
-    public var displayName: String {
-        switch self {
-        case .enter: return "Enter"
-        case .controlEnter: return "⌃Enter"
-        }
-    }
-
-    /// 選んだキーは Claude Code だけに使う．シェルなどは，Enter でないと実行しない．
-    /// - Parameter command: 送信先で動いているプログラムの名前かパス．調べられなければ nil．
-    public func resolved(forCommand command: String?) -> SubmitKey {
-        let name = command.map { ($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent }
-        return name == Self.claudeCodeCommand ? self : .enter
-    }
-}
-
 public enum TerminalSendRouter {
     /// - Parameter knownBundleID: contextID から分からない場合に使う，メモを開いたターミナルの Bundle ID．
     public static func route(

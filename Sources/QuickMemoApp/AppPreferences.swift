@@ -10,74 +10,13 @@ func activateCurrentApp() {
     }
 }
 
-/// メモの右上に出せる項目．出していない項目は「⋯」のメニューに入る．
-enum HeaderItem: String, CaseIterable, Sendable {
-    case viewMode
-    case send
-    case finish
-    case copy
-    case addPage
-    case pin
-    case collapse
-    case privacy
-    case charCount
-    case clear
-
-    static let defaultItems: Set<HeaderItem> = [.send]
-
-    /// 幅が足りないときに，残す順．
-    static let displayPriority: [HeaderItem] = [
-        .send, .collapse, .viewMode, .finish, .copy, .pin, .privacy, .clear, .charCount,
-    ]
-
-    var displayName: String {
-        switch self {
-        case .viewMode: return L10n.tr(ja: "閲覧モード", en: "View Mode")
-        case .send: return L10n.tr(ja: "ターミナルへ貼り付け", en: "Paste to Terminal")
-        case .finish: return L10n.tr(ja: "完了（ノートに追記してクリア）", en: "Done (Append to Notes and Clear)")
-        case .copy: return L10n.tr(ja: "全文をコピー", en: "Copy All")
-        case .addPage: return L10n.tr(ja: "ページを追加", en: "Add Page")
-        case .pin: return L10n.tr(ja: "常に最前面に表示", en: "Always on Top")
-        case .collapse: return L10n.tr(ja: "ミニバーに折りたたむ", en: "Collapse to Mini-Bar")
-        case .privacy: return L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)")
-        case .charCount: return L10n.tr(ja: "文字数", en: "Character Count")
-        case .clear: return L10n.tr(ja: "このページをクリア", en: "Clear Current Page")
-        }
-    }
-}
-
 @MainActor
 final class AppPreferences {
     static let shared = AppPreferences()
     /// これより薄いと，メモを読めなくなる．
-    static let opacityRange = 0.45...1.0
+    static let opacityRange = SettingDefaults.opacityRange
 
-    private enum Keys {
-        static let opacity = "QuickMemo.opacity"
-        static let hotkey = "QuickMemo.hotkey"
-        /// v0.10.0 までの，4 つの選択肢から選ぶ設定．
-        static let legacyHotkeyPreset = "QuickMemo.hotkeyPreset"
-        static let quickExportDirectory = "QuickMemo.quickExportDirectory"
-        static let memoRetentionDays = "QuickMemo.memoRetentionDays"
-        static let privacyMode = "QuickMemo.privacyMode"
-        static let hidesOnLock = "QuickMemo.hidesOnLock"
-        static let excludeFromCapture = "QuickMemo.excludeFromCapture"
-        static let noteFolder = "QuickMemo.noteFolder"
-        static let noteDestination = "QuickMemo.noteDestination"
-        static let addsNoteMetadata = "QuickMemo.addsNoteMetadata"
-        /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
-        static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
-        static let copiesToCloud = "QuickMemo.copiesToCloud"
-        static let encryptsMemos = "QuickMemo.encryptsMemos"
-        static let tabCloseAction = "QuickMemo.tabCloseAction"
-        static let headerItems = "QuickMemo.headerItems"
-        static let showsHeaderOnHover = "QuickMemo.showsHeaderOnHover"
-        static let theme = "QuickMemo.theme"
-        static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
-        static let submitKey = "QuickMemo.submitKey"
-        static let showsSentState = "QuickMemo.showsSentState"
-        static let hasSentText = "QuickMemo.hasSentText"
-    }
+    private typealias Keys = SettingKeys
 
     private let defaults = UserDefaults.standard
 
@@ -226,8 +165,7 @@ final class AppPreferences {
             if let raw = defaults.string(forKey: Keys.quickExportDirectory), !raw.isEmpty {
                 return URL(fileURLWithPath: raw, isDirectory: true)
             }
-            return FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("QuickMemo/exports", isDirectory: true)
+            return SettingDefaults.exportDirectory
         }
         set {
             defaults.set(newValue.path, forKey: Keys.quickExportDirectory)

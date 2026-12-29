@@ -109,6 +109,8 @@ struct QuickMemoTestsRunner {
             try testQueryOptions()
             try testMemoReport()
             try testDoctorOptions()
+            try testConfigOptions()
+            try testSettingsReport()
             testDiagnosticReport()
             try testCompletions()
             try testExportOptions()
@@ -2834,6 +2836,94 @@ struct QuickMemoTestsRunner {
             #"{"isRunning":true,"results":[{"id":"x","name":"n","snippet":"s","updatedAt":"2027-01-15T08:00:00Z"}],"schemaVersion":1}"#,
             "search results"
         )
+    }
+
+    private mutating func testConfigOptions() throws {
+        func parse(_ arguments: String...) throws -> CLIAction { try CLIParser.parse(arguments: arguments) }
+        expectEqual(try parse("config"), .config(.show, asJSON: false), "config alone shows the settings")
+        expectEqual(try parse("config", "show"), .config(.show, asJSON: false), "config show")
+        expectEqual(try parse("config", "--json"), .config(.show, asJSON: true), "as JSON")
+        expectEqual(try parse("config", "show", "--json"), .config(.show, asJSON: true), "config show as JSON")
+        expectEqual(try parse("config", "validate"), .config(.validate, asJSON: false), "config validate")
+        expectEqual(try parse("config", "export"), .config(.export, asJSON: false), "config export")
+        for words in [["config", "を直す"], ["config", "export", "する"], ["--", "config"], ["fix", "config"]] {
+            let text = words.filter { $0 != "--" }.joined(separator: " ")
+            expectEqual(
+                try CLIParser.parse(arguments: words), .request(IPCRequest(command: .open, text: text)), "text for a memo: \(text)"
+            )
+        }
+    }
+
+    private mutating func testSettingsReport() throws {
+        func report(_ values: [String: Any]) -> SettingsReport {
+            SettingsReport(values: values) { ["/notes": true, "/file": false][$0] }
+        }
+        func entry(_ values: [String: Any], _ key: String) -> SettingsReport.Entry? {
+            report(values).entries.first { "QuickMemo.\($0.key)" == key }
+        }
+
+        let standard = report([:])
+        expect(standard.problems.isEmpty && standard.entries.allSatisfy(\.isDefault), "a new installation has no problems")
+        expect(standard.problemText().hasPrefix("[OK]"), "and says so")
+        expectEqual(entry([:], SettingKeys.hotkey)?.text, "⌃⌥M", "the standard shortcut")
+        expectEqual(entry([:], SettingKeys.opacity)?.text, "100%", "the standard opacity")
+
+        // 設定を加えたときに，書き忘れないようにする．
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Shared/Settings.swift")
+        let declared = try String(contentsOf: source, encoding: .utf8).components(separatedBy: "\n")
+            .filter { $0.contains("public static let") && $0.contains("\"QuickMemo.") }
+            .compactMap { $0.components(separatedBy: "\"").dropFirst().first }
+        let hidden = SettingsReport.stateKeys.union([SettingKeys.legacyHotkeyPreset, SettingKeys.archivesClosedTabs])
+        expectEqual(Set(standard.entries.map { "QuickMemo.\($0.key)" }), Set(declared).subtracting(hidden), "every setting is shown")
+
+        let changed: [String: Any] = [
+            SettingKeys.theme: "stickyNote", SettingKeys.memoRetentionDays: 7, SettingKeys.confirmsRiskySend: false,
+            SettingKeys.noteFolder: "/notes", SettingKeys.tabCloseAction: "archive", SettingKeys.opacity: 0.8,
+            SettingKeys.headerItems: ["copy", "send"], SettingKeys.hotkey: "disabled", SettingKeys.submitKey: "control_enter",
+            SettingKeys.hasSentText: true, "NSWindow Frame x": "1 2 3 4",
+        ]
+        let custom = report(changed)
+        expectEqual(custom.problems, [], "usable values")
+        expectEqual(entry(changed, SettingKeys.memoRetentionDays)?.value, .number(7), "a number stays a number")
+        expectEqual(entry(changed, SettingKeys.headerItems)?.value, .list(["send", "copy"]), "buttons in their order")
+        expect(custom.text().contains("80%") && custom.text().contains("/notes"), "values are readable: \(custom.text())")
+        expectEqual(custom.entries.filter(\.isDefault).count, custom.entries.count - 9, "only changed settings lose the mark")
+
+        let bad: [(String, Any, SettingValue)] = [
+            (SettingKeys.theme, "neon", .text("standard")), (SettingKeys.memoRetentionDays, 3, .number(0)),
+            (SettingKeys.memoRetentionDays, "x", .number(0)), (SettingKeys.confirmsRiskySend, "maybe", .flag(true)),
+            (SettingKeys.opacity, 0.1, .number(0.45)), (SettingKeys.opacity, 7.0, .number(1)),
+            (SettingKeys.hotkey, "46:0", .text("46:3")), (SettingKeys.hotkey, "x", .text("46:3")),
+            (SettingKeys.headerItems, ["send", "fax"], .list(["send"])), (SettingKeys.headerItems, 1, .list(["send"])),
+            (SettingKeys.tabCloseAction, "burn", .text("keep")), (SettingKeys.tabCloseAction, "archive", .text("keep")),
+            (SettingKeys.archivesClosedTabs, true, .text("keep")),
+            (SettingKeys.noteFolder, "/gone", .text("/gone")), (SettingKeys.noteFolder, "/file", .text("/file")),
+            (SettingKeys.quickExportDirectory, "/file", .text("/file")),
+        ]
+        for (key, value, used) in bad {
+            let shown = key == SettingKeys.archivesClosedTabs ? SettingKeys.tabCloseAction : key
+            let result = report([key: value])
+            expectEqual(result.problems.map { "QuickMemo.\($0.key)" }, [shown], "\(key)=\(value) is a problem")
+            expectEqual(result.problems.first?.value, used, "\(key)=\(value): the value in use")
+            expect(result.problemText().hasPrefix("[!!]"), "\(key)=\(value) is reported")
+        }
+        for (key, value) in [(SettingKeys.quickExportDirectory, "/not/yet"), (SettingKeys.noteFolder, "")] {
+            expectEqual(report([key: value]).problems, [], "\(key)=\(value) is fine")
+        }
+        expectEqual(entry([SettingKeys.legacyHotkeyPreset: "opt_space"], SettingKeys.hotkey)?.isDefault, false, "an old setting counts")
+        expect(entry([SettingKeys.opacity: 0], SettingKeys.opacity)?.problem == nil, "zero means not set")
+
+        let exported = try PropertyListSerialization.propertyList(from: custom.propertyList(), format: nil) as? [String: Any]
+        expectEqual(exported?.count, 9, "only changed settings are exported, without window positions")
+        expectEqual(exported?[SettingKeys.theme] as? String, "stickyNote", "with their values")
+        let json = try MemoJSON.settings(report([SettingKeys.theme: "neon", SettingKeys.noteFolder: "/notes"]))
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        let settings = object?["settings"] as? [String: Any]
+        expectEqual(object?["schemaVersion"] as? Int, 1, "the same schema version")
+        expect(settings?["theme"] as? String == "standard" && settings?["memoRetentionDays"] as? Int == 0, "the values in use")
+        expect(settings?["confirmsRiskySend"] as? Bool == true && settings?["noteFolder"] as? String == "/notes", "with their types")
+        expectEqual((object?["problems"] as? [[String: Any]])?.first?["key"] as? String, "theme", "and the problems")
     }
 
     private mutating func testDoctorOptions() throws {

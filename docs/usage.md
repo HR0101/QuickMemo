@@ -54,6 +54,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--tab <id>` | With `--status` or `--print --json`: another tab (`active` is the last used one) |
 | `--agent <state>` | Report the state of the AI CLI in the tab (`running`, `done`, or `idle`), [for hooks](#seeing-how-far-each-ai-is) |
 | `doctor` | [Check](terminals.md#checking-your-setup) permissions, the connection, and the terminal (`--copy` copies the result without paths) |
+| `config` | [Show the settings](#checking-the-settings) (`--json` for JSON, `config validate` to check them, `config export` to back them up) |
 | `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
 | `--no-focus` | Open or update memo without stealing focus from terminal |
 | `-, --stdin` | Read text from stdin and append to current tab's memo |
@@ -344,6 +345,22 @@ Review the changes on {{branch}}. Look closely at: $CURSOR
 - **When there is nothing to show**, the reason is written instead, such as "(not a Git repository)", "(no changes)", or "(unknown folder)". It is never an error.
 - **Left as they are**: names not in the table, such as `{{name}}`, and any `{{…}}` in the clipboard or in text you add after the command.
 - QuickMemo only reads from Git. It never writes to your repository.
+
+## Checking the settings
+
+You can check what you chose in the settings window from a terminal, even while QuickMemo is not running.
+
+```bash
+quick-memo config            # Shows every setting (--json for JSON)
+quick-memo config validate   # Finds values that cannot be used and missing folders
+quick-memo config export > quickmemo-settings.plist   # Exports only the settings you changed
+```
+
+- **Nothing is changed.** `config validate` exits with 1 if there is a problem.
+- **To move them to another Mac**, quit QuickMemo there and run `defaults import io.github.hr0101.quickmemo quickmemo-settings.plist`. Memos, templates, and the encryption key are not included. The exported file contains folder paths.
+- **Open at Login** is managed by macOS, so it is not shown.
+- If you run `!m config` in an AI CLI, the AI also sees the folder paths.
+- To write just the word "config" in a memo, use `m -- config`.
 
 ## Using QuickMemo from other tools
 

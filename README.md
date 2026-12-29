@@ -56,7 +56,14 @@ make install
 
 This links `quick-memo`, `memo`, and `m` into `~/.local/bin`. If you don't want `m`, run `./scripts/install.sh --no-short-alias` instead.
 
-**From a release archive**: download the zip and its `.sha256` file from [Releases](https://github.com/HR0101/QuickMemo/releases) into the same folder, and run `shasum -a 256 -c *.sha256` to check that the download is intact. Then unzip it and run `./install.sh` inside it. If macOS blocks the app, allow it with:
+**From a release archive**
+
+```bash
+curl -fLO https://github.com/HR0101/QuickMemo/releases/latest/download/install.sh
+bash install.sh --release latest
+```
+
+This downloads the zip from [Releases](https://github.com/HR0101/QuickMemo/releases), checks its SHA-256 to make sure it is intact, and installs into `~/Applications` and `~/.local/bin`. Run it again to update. If you unzip an archive yourself, run `./install.sh` inside it. If macOS blocks the app, allow it with:
 
 ```bash
 xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo

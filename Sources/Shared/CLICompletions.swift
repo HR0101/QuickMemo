@@ -31,7 +31,7 @@ public enum CLICompletions {
 
     /// 補完を使えるコマンドの名前．
     private static let commands = ["quick-memo", "memo", "m"]
-    private static let commandWords = ["doctor"]
+    private static let commandWords = [CLIParser.doctorCommand, CLIParser.configCommand]
     private static let candidates: [String: Candidates] = [
         "--color": .words(MemoColorTag.allCases.map(\.rawValue)),
         "--page": .words((1...MemoSession.maxPages).map(String.init)),
