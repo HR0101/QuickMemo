@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-29
 
 ### Added
 - **Send History** (`⌘Y` or the memo's **⋯** menu): find text you sent to a terminal, then insert it into the memo, paste it, or submit it again. It is kept only while saving memos is on, for the same period, in an unencrypted file on your Mac. Text from memos marked `--no-save` and text containing a secret is left out. Clearing a memo does not clear the history; use **Settings > Saving > Send History**.
