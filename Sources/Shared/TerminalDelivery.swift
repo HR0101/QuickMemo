@@ -179,7 +179,9 @@ public enum TerminalScripts {
     }
 
     /// 指定したタブへ送信する．タブが見つからなければ何も送らず false を返す．
-    public static func ghosttySend(text: String, tabID: String, submit: Bool) -> String {
+    /// - Parameter activates: Ghostty を前面に出すか．
+    public static func ghosttySend(text: String, tabID: String, submit: Bool, activates: Bool = true) -> String {
+        let activatePart = activates ? "activate window w" : ""
         let submitPart = submit ? """
             delay 0.05
                             send key "enter" to targetTerm
@@ -193,7 +195,7 @@ public enum TerminalScripts {
                         if (id of t) is wantedTabID then
                             set targetTerm to focused terminal of t
                             select tab t
-                            activate window w
+                            \(activatePart)
                             input text \(EditorTextHelpers.appleScriptStringLiteral(text)) to targetTerm
                             \(submitPart)
                             return true

@@ -95,9 +95,15 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
         }
     }
 
-    func sendText(_ text: String, tabID: String, submit: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    func sendText(
+        _ text: String,
+        tabID: String,
+        submit: Bool,
+        activates: Bool,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
         queue.async {
-            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submit: submit)
+            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submit: submit, activates: activates)
             completion(AppleScriptRunner.runReturningBool(source))
         }
     }
@@ -446,11 +452,13 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// - Parameter staysInMemo: 送れた後も，続けて操作できるようにメモを前面に残すか．
     func sendTextToTerminal(
         contextID: String?,
         explicitTerminalHandle: String?,
         text: String,
         submit: Bool,
+        staysInMemo: Bool = false,
         completion: @escaping @MainActor (TerminalSendResult) -> Void
     ) {
         let route = TerminalSendRouter.route(
@@ -467,7 +475,10 @@ final class TerminalContextWatcher {
                         let result: TerminalSendResult = ok
                             ? .sent
                             : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
-                        Self.activate(bundleID: bundleID)
+                        // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
+                        if !ok || !staysInMemo {
+                            Self.activate(bundleID: bundleID)
+                        }
                         completion(result)
                     }
                 }
@@ -477,7 +488,8 @@ final class TerminalContextWatcher {
         switch route {
         case .ghostty(let tabID):
             ghosttyWorker.sendText(
-                text, tabID: tabID, submit: submit, completion: finish(bundleID: TerminalBundleID.ghostty)
+                text, tabID: tabID, submit: submit, activates: !staysInMemo,
+                completion: finish(bundleID: TerminalBundleID.ghostty)
             )
 
         case .orca(let handle):
