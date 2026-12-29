@@ -81,6 +81,7 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and press Enter |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
+| | `⇧⌘L` | Move [completed items](#tidying-completed-items) to the end of their list |
 | | `⌘E` | Switch between edit mode and view mode |
 | | `Tab` / `⇧Tab` | Indent / unindent lines |
 | | `⌘F` / `⌘G` | Find / Find next |
@@ -122,6 +123,14 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
 - **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
 - **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
+
+## Tidying completed items
+
+**Completed Items** in the memo's **⋯** menu tidies every checklist on the page. It works in both modes, and one `⌘Z` undoes it.
+
+- **Move to End** (`⇧⌘L`) moves completed items to the end of their own list. Lists separated by a blank line, a heading, or text are sorted separately.
+- **Delete** removes completed items.
+- **Indented details and sub-items** stay with their parent. An item with unfinished sub-items does not count as completed, even if the item itself is checked.
 
 ## Pages, colors, and display
 

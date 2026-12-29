@@ -1,6 +1,19 @@
 import Darwin
 import Foundation
 
+/// 失敗したときに同じ入力で調べ直せるよう，毎回同じ順に値を返す乱数（SplitMix64）．
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
+    }
+}
+
 @main
 struct QuickMemoTestsRunner {
     private var failures: [String] = []
@@ -44,6 +57,8 @@ struct QuickMemoTestsRunner {
             testMemoSessionStoreAndSubPages()
             testEditorHelpers()
             testMarkdownBlocks()
+            testMovingCompletedItems()
+            testRemovingCompletedItems()
             testMarkdownInline()
             testMarkdownKeepsText()
             testChecklistOutline()
@@ -268,6 +283,99 @@ struct QuickMemoTestsRunner {
             .listItem(depth: 0, marker: .bullet, lines: ["[x](https://a.jp)"]),
         ], "similar-looking text is left alone")
         expectEqual(MarkdownParser.blocks(in: " \n\n"), [], "a blank memo has no blocks")
+    }
+
+    private mutating func testMovingCompletedItems() {
+        func check(_ text: String, _ expected: String?, _ message: String, count: Int? = nil) {
+            let result = ChecklistTidy.movingCompletedToEnd(in: text, selection: NSRange(location: 0, length: 0))
+            expectEqual(result?.text, expected, message)
+            if let count { expectEqual(result?.count, count, "\(message) (count)") }
+        }
+        check("", nil, "an empty memo has nothing to move")
+        check("- [ ] a\n- [x] b", nil, "a tidy list is left alone")
+        check("- [x] a\n- [x] b\n", nil, "a finished list is left alone")
+        check("- [x] a\n- [ ] b\n- [X] c\n- d\n- [ ] e", "- [ ] b\n- d\n- [ ] e\n- [x] a\n- [X] c", "the order is kept on both sides", count: 2)
+        check("- [x] a\r\n- [ ] b", "- [ ] b\r\n- [x] a", "line breaks stay where they are")
+        check(
+            "- [x] a\n  - 補足\n\n    続き\n- [ ] b\n  - [x] b1\n  - [ ] b2",
+            "- [ ] b\n  - [ ] b2\n  - [x] b1\n- [x] a\n  - 補足\n\n    続き",
+            "an item moves with its details, and children are sorted too", count: 2
+        )
+        check("- [x] a\n  - [ ] a1\n- [ ] b", nil, "an item with unfinished children is not finished")
+        check(
+            "- [x] a\n- [ ] b\n\n- [x] c\n- [ ] d", "- [ ] b\n- [x] a\n\n- [ ] d\n- [x] c",
+            "groups separated by a blank line are sorted separately"
+        )
+        check("- [x] a\n\n- [ ] b\n\n- [ ] c\n", "- [ ] b\n\n- [ ] c\n\n- [x] a\n", "a list with a blank line after every item is one group")
+        check("- [x] a\ntext\n- [ ] b", nil, "items do not cross other lines")
+        check("# A\n- [x] a\n- [ ] b\n# B\n- [ ] c", "# A\n- [ ] b\n- [x] a\n# B\n- [ ] c", "items stay under their heading")
+        check("```\n- [x] a\n- [ ] b\n```", nil, "code is left alone")
+        check(
+            "- [x] a\n  ```\n- [ ] no\n  ```\n- [ ] b", "- [ ] b\n- [x] a\n  ```\n- [ ] no\n  ```",
+            "code in an item moves with it"
+        )
+        check("- p\n  - [x] a\n text\n  - [ ] b", nil, "children do not cross their parent's lines")
+        check("  - [x] a\n- [ ] b", nil, "items with different indents do not become children")
+        check(
+            "- [x] a\n- [ ] b\n- [ ] c\n  ```\n  code", "- [ ] b\n- [x] a\n- [ ] c\n  ```\n  code",
+            "code that is not closed stays at the end"
+        )
+
+        func cursor(_ text: String, at location: Int) -> Int? {
+            ChecklistTidy.movingCompletedToEnd(in: text, selection: NSRange(location: location, length: 0))?.selection.location
+        }
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 7), 15, "the cursor follows its line")
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 10), 1, "the cursor follows a line that moves up")
+        expectEqual(cursor("- [x] ab\n- [ ] c\n", at: 17), 17, "the cursor stays at the end")
+    }
+
+    private mutating func testRemovingCompletedItems() {
+        func check(_ text: String, _ expected: String?, _ message: String, count: Int? = nil) {
+            let result = ChecklistTidy.removingCompleted(in: text, selection: NSRange(location: 0, length: 0))
+            expectEqual(result?.text, expected, message)
+            if let count { expectEqual(result?.count, count, "\(message) (count)") }
+            expectEqual(ChecklistTidy.hasCompleted(in: text), expected != nil, "\(message) (menu)")
+        }
+        check("- [ ] a\n- b\n[x] c", nil, "nothing is finished")
+        check("- [x] a", "", "the only item")
+        check("- [x] a\n- [ ] b\n- [x] c\n", "- [ ] b\n", "the last line break is kept", count: 2)
+        check("- [ ] a\n- [x] b", "- [ ] a", "no line break is added")
+        check("- [x] a\n  補足\n  - [x] a1\n- [ ] b", "- [ ] b", "details and finished children go together", count: 1)
+        check("- [x] a\n  - [x] a1\n  - [ ] a2\n  - note", "- [x] a\n  - [ ] a2\n  - note", "unfinished children are never deleted", count: 1)
+        check("- [ ] a\n\n- [x] b\n\n- [ ] c", "- [ ] a\n\n- [ ] c", "blank lines do not pile up")
+        check("text\n\n- [x] a\n\ntext", "text\n\ntext", "a finished list leaves one blank line")
+        check("# A\n- [x] a\n\ntext", "# A\n\ntext", "the blank line below is kept")
+        check("```\n- [x] a\n```\n> - [x] b", nil, "code and quotes are left alone")
+        check("- [x] a\n  ```\n  code\n- [ ] b", nil, "items after code that is not closed are never deleted")
+
+        func cursor(_ location: Int) -> Int? {
+            let selection = NSRange(location: location, length: 3)
+            return ChecklistTidy.removingCompleted(in: "- [x] a\n- [ ] b\n- [x] c", selection: selection)?.selection.location
+        }
+        expectEqual(cursor(3), 0, "the cursor moves to the next line that is left")
+        expectEqual(cursor(10), 2, "the cursor stays on its line")
+        expectEqual(cursor(18), 0, "the cursor moves to the last line")
+
+        // 並べ替えと削除を繰り返しても，未完了の項目が消えたり増えたりしない．
+        var generator = SeededGenerator(state: 28)
+        let parts = ["- [ ] ", "- [x] ", "  - [ ] ", "  - [x] ", "    - [x] ", "- ", "  ", "", "```", "# ", "text"]
+        for _ in 0..<300 {
+            let lines = (0..<12).map { "\(parts.randomElement(using: &generator) ?? "")" + "\($0)" }
+            let text = lines.map { $0.hasPrefix("```") ? "```" : $0 }.map { Int($0) == nil ? $0 : "" }.joined(separator: "\n")
+            let start = NSRange(location: 0, length: 0)
+            let moved = ChecklistTidy.movingCompletedToEnd(in: text, selection: start)?.text ?? text
+            let sorted = { (value: String) in value.components(separatedBy: "\n").sorted() }
+            guard sorted(moved) == sorted(text), ChecklistTidy.movingCompletedToEnd(in: moved, selection: start) == nil else {
+                expect(false, "moving keeps every line and is stable: \(text.debugDescription)")
+                break
+            }
+            let removed = ChecklistTidy.removingCompleted(in: text, selection: start)?.text ?? text
+            let open = { (value: String) in ChecklistOutline(value).allItems.filter { $0.boxOffset != nil && !$0.isChecked }.map(\.text) }
+            guard open(removed) == open(text), !ChecklistTidy.hasCompleted(in: removed) else {
+                expect(false, "deleting keeps every unfinished item: \(text.debugDescription)")
+                break
+            }
+        }
     }
 
     private mutating func testMarkdownInline() {
