@@ -92,6 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
 
+        controller.canSendDirectly = { [weak contextWatcher] contextID, terminalHandle in
+            contextWatcher?.canSendDirectly(to: contextID, terminalHandle: terminalHandle) == true
+        }
+        controller.onBroadcastRequested = { [weak contextWatcher] text, targets, submit, completion in
+            contextWatcher?.broadcast(text, to: targets, submit: submit, completion: completion)
+        }
+
         controller.onWorkingFolderRequested = { [weak contextWatcher] contextID in
             contextWatcher?.workingFolder(for: contextID)
         }
@@ -595,8 +602,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        // 状態の問い合わせは，利用者がメモを開いたことにはならない．
-        if request.command != .ping, request.isQuery != true {
+        // 状態の問い合わせや，AI CLI のフックからの知らせは，利用者がメモを開いたことにはならない．
+        if request.command != .ping, request.command != .agent, request.isQuery != true {
             hasReceivedIPC = true
             fallbackShowWorkItem?.cancel()
             fallbackShowWorkItem = nil
@@ -616,6 +623,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     contextID: windowController.activeContextID
                 )
             )
+            return
+
+        case .agent:
+            watcher.identifyTab(of: request.context) { contextID in
+                guard let contextID, let state = request.agentState else {
+                    reply(IPCResponse(ok: false, message: L10n.tr(
+                        ja: "このターミナルでは，どのタブからの知らせか分かりません",
+                        en: "Cannot tell which tab this came from in this terminal"
+                    )))
+                    return
+                }
+                windowController.setAgentState(state, for: contextID)
+                reply(IPCResponse(ok: true, contextID: contextID))
+            }
             return
 
         case .list where request.isQuery == true:
@@ -881,7 +902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     controller: windowController
                 ))
 
-            case .ping, .list, .search, .quit:
+            case .ping, .agent, .list, .search, .quit:
                 break
             }
         }

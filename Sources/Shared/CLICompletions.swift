@@ -35,6 +35,7 @@ public enum CLICompletions {
     private static let candidates: [String: Candidates] = [
         "--color": .words(MemoColorTag.allCases.map(\.rawValue)),
         "--page": .words((1...MemoSession.maxPages).map(String.init)),
+        "--agent": .words(AgentActivity.State.allCases.map(\.rawValue)),
         "--tab": .words([CLIParser.activeTabName]),
         "--completions": .words(CompletionShell.allCases.map(\.rawValue)),
         "--template": .templates,

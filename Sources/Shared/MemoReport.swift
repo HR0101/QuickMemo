@@ -26,6 +26,10 @@ public struct TabReport: Codable, Sendable, Equatable {
     public var openTaskCount: Int
     public var completedTaskCount: Int
     public var updatedAt: Date
+    /// 指示の進み具合．チェックリストも，AI CLI からの知らせもなければ nil．
+    public var stage: PromptProgress.Stage?
+    /// AI CLI が処理を始めたか，終えた時刻．
+    public var stageSince: Date?
     /// 文章は長くなることがあるため，1 つのタブを指定して求めたときだけ含める．
     public var pages: [Page]?
 
@@ -55,11 +59,22 @@ public struct TabReport: Codable, Sendable, Equatable {
         openTaskCount = pages.map(\.openTaskCount).reduce(0, +)
         completedTaskCount = pages.map(\.completedTaskCount).reduce(0, +)
         updatedAt = session.updatedAt
+        let progress = PromptProgress(
+            openTaskCount: openTaskCount, completedTaskCount: completedTaskCount, agent: session.agent
+        )
+        stage = progress?.stage
+        stageSince = progress?.since
         self.pages = includesText ? pages.filter { pageNumber == nil || $0.number == pageNumber } : nil
     }
 
-    /// ステータスバーなどに置く，短い 1 行．何も書かれていなければ nil．
+    /// ステータスバーなどに置く，短い 1 行．何も書かれておらず，処理中でもなければ nil．
     public var statusLine: String? {
+        let running = stage == .inFlight ? L10n.tr(ja: "処理中", en: "in flight") : nil
+        let line = [running, taskLine].compactMap { $0 }.joined(separator: L10n.tr(ja: "・", en: ", "))
+        return line.isEmpty ? nil : line
+    }
+
+    private var taskLine: String? {
         guard characterCount > 0 else { return nil }
         guard openTaskCount + completedTaskCount > 0 else {
             return L10n.tr(ja: "メモあり", en: "Memo")

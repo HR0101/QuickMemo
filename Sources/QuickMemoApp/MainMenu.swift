@@ -159,6 +159,14 @@ enum MainMenuBuilder {
         sendNextItem.target = controller
         memoMenu.addItem(sendNextItem)
 
+        let broadcastItem = NSMenuItem(
+            title: L10n.tr(ja: "複数のタブへ送る…", en: "Send to Several Tabs…"),
+            action: #selector(MemoWindowController.broadcastToTabs),
+            keyEquivalent: ""
+        )
+        broadcastItem.target = controller
+        memoMenu.addItem(broadcastItem)
+
         let importItem = NSMenuItem(
             title: L10n.tr(ja: "ターミナルの出力を取り込む", en: "Import Terminal Output"),
             action: #selector(MemoWindowController.importTerminalOutput),

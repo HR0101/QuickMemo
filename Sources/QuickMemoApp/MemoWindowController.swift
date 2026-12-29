@@ -353,6 +353,13 @@ struct TerminalSendRequest {
     var staysInMemo: Bool
 }
 
+/// 一斉送信の送り先．
+struct BroadcastTarget: Equatable {
+    var contextID: String
+    /// Orca の端末．
+    var terminalHandle: String?
+}
+
 @MainActor
 final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     private static let headerHeight: CGFloat = 36
@@ -403,6 +410,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var appearanceObservation: NSKeyValueObservation?
     private var statusToastWorkItem: DispatchWorkItem?
     private var isSendingInstruction = false
+    private var isBroadcasting = false
     private var isReadingTerminal = false
     /// 送り終えたが，日本語の変換中で完了の印を付けていない指示．
     private var unmarkedInstructions: [SentInstruction] = []
@@ -422,6 +430,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var onSendToTerminalRequested: ((
         _ request: TerminalSendRequest, _ completion: @escaping @MainActor (TerminalSendResult) -> Void
     ) -> Void)?
+    /// クリップボードを使わずに送れる，開いているタブか．
+    var canSendDirectly: ((_ contextID: String, _ terminalHandle: String?) -> Bool)?
+    var onBroadcastRequested: ((
+        _ text: String, _ targets: [BroadcastTarget], _ submit: Bool,
+        _ completion: @escaping @MainActor (_ sent: Set<String>) -> Void
+    ) -> Void)?
+    var chooseBroadcastTabs: (BroadcastPrompt) -> BroadcastPrompt.Choice = { $0.ask() }
+    var reportBroadcastFailure: (BroadcastFailure) -> Void = { $0.makeAlert().runModal() }
     /// 元に戻しにくい操作を実行する前の確認．
     var confirmRiskySend: (SendWarning) -> SendWarning.Choice = { $0.ask() }
     /// パレットに加える，メニューバーだけにある操作．
@@ -840,6 +856,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             withTitle: L10n.tr(ja: "送信履歴…", en: "Send History…"), action: #selector(showSendHistory), keyEquivalent: "y"
         )
         historyItem.target = self
+        let broadcastItem = menu.addItem(
+            withTitle: L10n.tr(ja: "複数のタブへ送る…", en: "Send to Several Tabs…"),
+            action: #selector(broadcastToTabs),
+            keyEquivalent: ""
+        )
+        broadcastItem.target = self
         let importItem = menu.addItem(
             withTitle: L10n.tr(ja: "ターミナルの出力を取り込む", en: "Import Terminal Output"),
             action: #selector(importTerminalOutput),
@@ -2263,6 +2285,107 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return true
     }
 
+    // MARK: - 複数のタブへの一斉送信
+
+    func setAgentState(_ state: AgentActivity.State, for contextID: String) {
+        store.setAgentState(state, for: contextID)
+        onStateChanged?()
+    }
+
+    /// 選択範囲か，表示中のページを，選んだ複数のタブへ送る．
+    @objc func broadcastToTabs() {
+        guard !isBroadcasting, !textView.hasMarkedText() else { return }
+        saveCurrentSessionUIState()
+        let selection = visibleSelection
+        let payload = OutgoingText(selection.isEmpty ? textView.string : selection)
+        guard !payload.text.isEmpty else {
+            showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
+            return
+        }
+        let source = loadedContextID.flatMap { store.session(for: $0) }
+        let candidates = broadcastCandidates
+        guard !candidates.isEmpty else {
+            showStatusToast(L10n.tr(ja: "直接送れるタブがありません", en: "No tab to send to"))
+            return
+        }
+        let choice = chooseBroadcastTabs(BroadcastPrompt(text: payload.text, tabs: candidates.map {
+            BroadcastPrompt.Tab(
+                contextID: $0.contextID, name: $0.displayName, isCurrent: $0.contextID == loadedContextID,
+                progress: PromptProgress(session: $0)
+            )
+        }))
+        switch choice {
+        case .paste(let ids):
+            broadcast(payload, from: source, to: candidates.filter { ids.contains($0.contextID) }, submit: false)
+        case .submit(let ids):
+            broadcast(payload, from: source, to: candidates.filter { ids.contains($0.contextID) }, submit: true)
+        case .cancel:
+            break
+        }
+    }
+
+    /// メモを開いたことのあるタブのうち，直接送れるもの．表示中のメモのタブを先頭にする．
+    private var broadcastCandidates: [MemoSession] {
+        store.sessions.values
+            .filter { canSendDirectly?($0.contextID, $0.terminalHandle) == true }
+            .sorted { lhs, rhs in
+                if lhs.contextID == loadedContextID { return true }
+                if rhs.contextID == loadedContextID { return false }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+    }
+
+    private func broadcast(_ payload: OutgoingText, from source: MemoSession?, to targets: [MemoSession], submit: Bool) {
+        guard !targets.isEmpty else { return }
+        var submit = submit
+        if submit, AppPreferences.shared.confirmsRiskySend,
+           let warning = SendWarning(
+               text: payload.text, tabLabels: targets.flatMap { [$0.label, $0.customName].compactMap { $0 } }
+           )
+        {
+            switch confirmRiskySend(warning) {
+            case .submit: break
+            case .paste: submit = false
+            case .cancel: return
+            }
+        }
+        // 送り終える前にメモが変わることがあるため，履歴に残してよいかは先に決める．
+        let isRecordable = targets.allSatisfy { SentText.isRecordable(payload.text, source: source, target: $0) }
+        let sentStates = targets.map { ($0.contextID, captureSentState(for: $0.contextID)) }
+        isBroadcasting = true
+        onBroadcastRequested?(
+            payload.text, targets.map { BroadcastTarget(contextID: $0.contextID, terminalHandle: $0.terminalHandle) }, submit
+        ) { [weak self] sent in
+            guard let self else { return }
+            self.isBroadcasting = false
+            for (contextID, state) in sentStates where sent.contains(contextID) {
+                self.recordSentState(state, for: contextID)
+            }
+            let reached = targets.filter { sent.contains($0.contextID) }
+            if let first = reached.first, isRecordable, !self.isExcludedFromSaving([source] + reached) {
+                self.onTextSent?(SentText(
+                    sentAt: Date(), contextID: source?.contextID ?? first.contextID,
+                    tabName: reached.map(\.displayName).joined(separator: " / "), text: payload.text
+                ))
+            }
+            self.notifyBroadcastCompleted(targets: targets, sent: sent, removedCount: payload.removedCount)
+        }
+    }
+
+    private func notifyBroadcastCompleted(targets: [MemoSession], sent: Set<String>, removedCount: Int) {
+        if !sent.isEmpty {
+            finishFirstSteps()
+            showStatusToast(
+                L10n.tr(ja: "\(sent.count)個のタブへ送信", en: sent.count == 1 ? "Sent to 1 tab" : "Sent to \(sent.count) tabs")
+                    + removalNote(removedCount)
+            )
+        }
+        let failed = targets.filter { !sent.contains($0.contextID) }
+        if !failed.isEmpty {
+            reportBroadcastFailure(BroadcastFailure(tabNames: failed.map(\.displayName), sentCount: sent.count))
+        }
+    }
+
     // MARK: - 送ったときの Git の状態
 
     /// - Returns: 設定がオフのときと，送り先がタブではないときは nil．
@@ -2908,7 +3031,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
-        case #selector(renameTab), #selector(importTerminalOutput):
+        case #selector(renameTab), #selector(importTerminalOutput), #selector(broadcastToTabs):
             return loadedContextID != nil
         case #selector(openNote):
             return AppPreferences.shared.noteFolder != nil

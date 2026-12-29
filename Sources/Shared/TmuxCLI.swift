@@ -106,7 +106,8 @@ public enum TmuxCLI {
     // MARK: - 送信
 
     /// ペインに貼り付け，必要なら送信するキーを押す．ペインが見つからなければ，何も送らず false を返す．
-    public static func send(_ text: String, to pane: TmuxPane, submitKey: SubmitKey?) -> Bool {
+    /// - Parameter showsPane: 送ったペインを表示するか．
+    public static func send(_ text: String, to pane: TmuxPane, submitKey: SubmitKey?, showsPane: Bool = true) -> Bool {
         guard let details = details(of: pane), !details.isDead else { return false }
         // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
         let key = submitKey.map { $0.resolved(forCommand: TTYFolder.foregroundCommand(ttyPath: details.ttyPath)) }
@@ -115,7 +116,7 @@ public enum TmuxCLI {
             guard run(pane.server, ["copy-mode", "-q", "-t", pane.paneID], timeout: queryTimeout) != nil else { return false }
         }
         guard paste(text, to: pane) else { return false }
-        if !details.isActive {
+        if showsPane, !details.isActive {
             // 表示を切り替えられなくても，文章は届いている．
             _ = run(pane.server, ["select-window", "-t", pane.paneID], timeout: queryTimeout)
             _ = run(pane.server, ["select-pane", "-t", pane.paneID], timeout: queryTimeout)

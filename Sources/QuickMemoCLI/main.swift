@@ -149,7 +149,7 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
         return request.show == true
     case .restore, .undelete:
         return response.ok
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping:
+    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent:
         return false
     }
 }
@@ -163,7 +163,7 @@ private func formatSessionsList(_ sessions: [SessionSummary]) {
         let state = s.isOpen ? (s.isCollapsed ? "mini" : "open") : "hidden"
         let colorPart = s.colorTag == .none ? "" : "[\(s.colorTag.displayName)] "
         let pagePart = s.pageCount > 1 ? " P\(s.activePageIndex + 1)/\(s.pageCount)" : ""
-        print("\(marker) [\(state)] \(colorPart)\(s.label)\(pagePart) (\(L10n.charCount(s.charCount)))  [\(s.contextID)]")
+        print("\(marker) [\(state)] \(colorPart)\(s.label)\(pagePart) (\(s.details))  [\(s.contextID)]")
     }
 }
 
@@ -180,7 +180,7 @@ private func showsWindow(_ request: IPCRequest) -> Bool {
     switch request.command {
     case .open, .toggle, .restore, .undelete: return true
     case .clear: return request.show == true
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping: return false
+    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent: return false
     }
 }
 
@@ -255,6 +255,18 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
     }
 }
 
+/// フックの出力は AI に渡ることがあるため，うまくいったときは何も表示しない．
+private func runNotification(_ request: IPCRequest) -> Int32 {
+    do {
+        let response = try IPCClient().send(request, timeoutMs: 2500)
+        return response.ok ? 0 : reportFailure(response.message ?? "unknown error", asJSON: false, exitCode: 1)
+    } catch IPCSocketError.connectFailed {
+        return 0
+    } catch {
+        return reportFailure(error.localizedDescription, asJSON: false, exitCode: 1)
+    }
+}
+
 private func printJSON(_ makeText: () throws -> String) -> Int32 {
     do {
         print(try makeText())
@@ -279,7 +291,7 @@ private func reportFailure(_ message: String, asJSON: Bool, exitCode: Int32) -> 
 private func needsSavedMemos(_ command: MemoCommand) -> Bool {
     switch command {
     case .print, .list, .clear, .copy, .export, .archive, .search, .restore: return true
-    case .open, .toggle, .hide, .setPin, .undelete, .quit, .ping: return false
+    case .open, .toggle, .hide, .setPin, .undelete, .quit, .ping, .agent: return false
     }
 }
 
@@ -302,7 +314,9 @@ private func runCLI() -> Int32 {
             }
         )
     } catch {
-        return reportFailure(error.localizedDescription, asJSON: args.contains(CLIParser.jsonOption), exitCode: 2)
+        // 2 を返すと，AI CLI のフックでは，入力した指示や処理の終了が取り消されてしまう．
+        let exitCode: Int32 = args.first == CLIParser.agentOption ? 1 : 2
+        return reportFailure(error.localizedDescription, asJSON: args.contains(CLIParser.jsonOption), exitCode: exitCode)
     }
 
     switch action {
@@ -323,6 +337,8 @@ private func runCLI() -> Int32 {
         }
         templates.names().forEach { print($0) }
         return 0
+    case .notify(let request):
+        return runNotification(request)
     case .query(let request, let format):
         return runQuery(request, format: format)
     case .saveTemplate(let name, let overwrite, let request):
