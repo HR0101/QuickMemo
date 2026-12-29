@@ -36,6 +36,15 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 
 > **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
+### When there are more than 5 pages
+
+A tab holds up to 5 pages, not counting blank ones. When a memo doesn't fit, choose one of these. Neither loses any text.
+
+- **Append to the Last Page** (`--restore --merge`) adds the pages that don't fit to the end of page 5, separated by blank lines.
+- **Move only the pages that fit** (`--restore --keep-rest`) leaves the rest in the restored memo, so you can move them to another tab. If the tab has no room, nothing is moved.
+
+When you pick a memo from **Tab Memos**, QuickMemo asks which one you want. `!m --restore` on its own moves nothing and tells you the options.
+
 ## When a secret is found
 
 A memo that contains an API key or a private key is automatically kept from being saved. A shield appears at the top right of the memo; click it to see why.

@@ -1,5 +1,14 @@
 import AppKit
 
+extension SessionSummary {
+    /// メニューの中で，どのタブのメモかを見分けるための表示．
+    var menuTitle: String {
+        let color = colorTag == .none ? "" : "[\(colorTag.displayName)] "
+        let page = pageCount > 1 ? " [P\(activePageIndex + 1)/\(pageCount)]" : ""
+        return "\(color)\(label)\(page) (\(L10n.charCount(charCount)))"
+    }
+}
+
 /// メニューバーの「テンプレート」．
 @MainActor
 final class TemplatesMenuController: NSObject, NSMenuDelegate {

@@ -384,10 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else {
                 for summary in summaries {
                     let prefix = summary.isActive ? "● " : (summary.isOpen ? "○ " : "  ")
-                    let colorBadge = summary.colorTag == .none ? "" : "[\(summary.colorTag.displayName)] "
-                    let pageInfo = summary.pageCount > 1 ? " [P\(summary.activePageIndex + 1)/\(summary.pageCount)]" : ""
                     let item = NSMenuItem(
-                        title: "\(prefix)\(colorBadge)\(summary.label)\(pageInfo) (\(L10n.charCount(summary.charCount)))",
+                        title: prefix + summary.menuTitle,
                         action: #selector(menuSelectSession(_:)),
                         keyEquivalent: ""
                     )
@@ -544,15 +542,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func openSession(_ contextID: String) {
+        guard let windowController else { return }
         // 復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
         if MemoArchiver.isDetached(contextID),
-           let activeID = windowController?.activeContextID,
-           !MemoArchiver.isDetached(activeID),
-           windowController?.attachDetachedSession(contextID, to: activeID, label: nil, focus: true) == .attached
+           let activeID = windowController.activeContextID,
+           !MemoArchiver.isDetached(activeID)
         {
-            return
+            windowController.openDetachedSession(contextID, in: activeID)
+        } else {
+            windowController.activateSessionFromMenu(contextID: contextID)
         }
-        windowController?.activateSessionFromMenu(contextID: contextID)
     }
 
     private func handleIPCRequest(_ request: IPCRequest, reply sendReply: @escaping @Sendable (IPCResponse) -> Void) {
@@ -807,6 +806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .restore:
                 reply(Self.restore(
                     id: request.text,
+                    overflow: request.overflow ?? .refuse,
                     to: contextID,
                     label: label,
                     terminalWindowFrame: termFrame,
@@ -843,6 +843,7 @@ extension AppDelegate {
 
     private static func restore(
         id: String?,
+        overflow: PageOverflow,
         to contextID: String,
         label: String,
         terminalWindowFrame: NSRect?,
@@ -854,14 +855,33 @@ extension AppDelegate {
             return IPCResponse(ok: false, message: L10n.tr(ja: "復元できるメモはありません", en: "No memos to restore"))
         }
         let result = controller.attachDetachedSession(
-            sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus
+            sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, overflow: overflow
         )
+        if result == .tooManyPages {
+            return IPCResponse(ok: false, message: overflowMessage(freePageCount: controller.freePageCount(for: contextID)))
+        }
         return restoreResponse(
             result,
             notFound: L10n.tr(ja: "メモが見つかりません: \(sourceID)", en: "Memo not found: \(sourceID)"),
             contextID: contextID,
             label: label,
             controller: controller
+        )
+    }
+
+    private static func overflowMessage(freePageCount: Int) -> String {
+        let limit = MemoSession.maxPages
+        guard freePageCount > 0 else {
+            return L10n.tr(
+                ja: "このタブには空きのページがありません（最大\(limit)ページ）．--restore に --merge を付けると，最後のページに追記します",
+                en: "This tab has no room for more pages (up to \(limit)). Add --merge to --restore to append to the last page"
+            )
+        }
+        return L10n.tr(
+            ja: "このタブのメモと合わせて\(limit)ページを超えます．--restore に，最後のページに追記する --merge か，"
+                + "\(freePageCount)ページだけ移して残りを取っておく --keep-rest を付けてください",
+            en: "This would exceed \(limit) pages in this tab. Add --merge to --restore to append to the last page, "
+                + "or --keep-rest to move \(freePageCount) and keep the rest saved"
         )
     }
 
@@ -875,6 +895,14 @@ extension AppDelegate {
         switch result {
         case .attached:
             return IPCResponse(ok: true, visible: controller.isWindowVisible, contextID: contextID, label: label)
+        case .partlyAttached(let remaining):
+            let message = L10n.tr(
+                ja: "入り切らない\(remaining)ページは，復元前のメモに残しました．もう一度 --restore で移せます",
+                en: "\(remaining) page(s) did not fit and are still saved. Use --restore again to move them"
+            )
+            return IPCResponse(
+                ok: true, message: message, visible: controller.isWindowVisible, contextID: contextID, label: label
+            )
         case .notFound:
             return IPCResponse(ok: false, message: notFound)
         case .tooManyPages:
