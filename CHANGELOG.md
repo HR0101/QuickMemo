@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-29
 
 ### Added
 - **Send & Submit Next Item** (`⌥⌘↩` or the memo's **⋯** menu): sends the first unfinished checklist item on the page, with its indented details, and checks it off once it reaches the original tab. The memo stays in front, so you can press it again for the next item, and `⌘Z` unchecks the item.
