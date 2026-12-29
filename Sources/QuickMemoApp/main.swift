@@ -418,7 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let time = timeFormatter.string(from: memo.deletedAt)
             let count = L10n.charCount(memo.session.totalCharCount)
             let item = addItem(
-                to: submenu, title: "\(time)  \(memo.session.label) (\(count))", action: #selector(menuRestoreDeletedMemo(_:))
+                to: submenu, title: "\(time)  \(memo.session.displayName) (\(count))", action: #selector(menuRestoreDeletedMemo(_:))
             )
             item.representedObject = memo.id
         }
@@ -639,6 +639,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // この後に加える文章に含まれる場合も，許可されたものとして扱う．
                 windowController.setExcludedFromSaving(excluded, for: contextID, allowsFutureSecrets: true)
                 self?.memoSaver?.saveNow()
+            }
+            if let name = request.name {
+                windowController.renameSession(name, for: contextID)
             }
             let effectiveHandle = explicitHandle ?? watcher.terminalHandle(for: contextID)
 

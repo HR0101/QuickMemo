@@ -16,10 +16,10 @@ struct SendWarning: Equatable {
     let tabLabel: String?
 
     /// 確認が必要なければ nil．
-    init?(text: String, tabLabel: String?) {
+    init?(text: String, tabLabels: [String]) {
         command = RiskyCommand.find(in: text)
-        self.tabLabel = tabLabel.flatMap { RiskyCommand.isSensitiveTab(label: $0) ? $0 : nil }
-        if command == nil && self.tabLabel == nil {
+        tabLabel = tabLabels.first(where: RiskyCommand.isSensitiveTab)
+        if command == nil && tabLabel == nil {
             return nil
         }
     }

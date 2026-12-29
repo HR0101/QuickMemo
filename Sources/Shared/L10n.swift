@@ -16,4 +16,8 @@ public enum L10n {
     public static func charCount(_ count: Int) -> String {
         isJapanese ? "\(count)文字" : "\(count) chars"
     }
+
+    public static func lineCount(_ count: Int) -> String {
+        isJapanese ? "\(count)行" : count == 1 ? "1 line" : "\(count) lines"
+    }
 }

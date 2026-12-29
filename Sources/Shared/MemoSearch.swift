@@ -30,14 +30,14 @@ public enum MemoSearch {
             .filter { session in
                 guard session.isSavable else { return false }
                 if let updatedSince, session.updatedAt < updatedSince { return false }
-                let haystack = ([session.label] + session.pages.map(\.text)).joined(separator: "\n")
+                let haystack = ([session.label, session.customName ?? ""] + session.pages.map(\.text)).joined(separator: "\n")
                 return terms.allSatisfy { contains(haystack, $0) }
             }
             .sorted { $0.updatedAt > $1.updatedAt }
             .map {
                 MemoSearchResult(
                     contextID: $0.contextID,
-                    label: $0.label,
+                    label: $0.displayName,
                     updatedAt: $0.updatedAt,
                     snippet: snippet(in: $0, terms: terms)
                 )

@@ -94,6 +94,8 @@ struct QuickMemoTestsRunner {
             testRestoreOverflow()
             testMovingPages()
             testMovedPageSavingRules()
+            testPageTitle()
+            try testTabNames()
             testDetachSession()
             testHasTabMemo()
             testOutgoingText()
@@ -1854,6 +1856,106 @@ struct QuickMemoTestsRunner {
         expectEqual(memo.currentPage.text, "new", "the new page is shown")
     }
 
+    private mutating func testPageTitle() {
+        for (text, title) in [
+            ("# 見出し\n本文", "見出し"), ("\n\n  \n本文です\n次", "本文です"), ("- [ ] **重要**な作業", "重要な作業"),
+            ("- [x] 完了", "完了"), ("1. 手順", "手順"), ("> - 引用の項目", "引用の項目"), ("```bash\nmake test\n```", "make test"),
+            ("| 名前 | 値 |\n|---|---|\n| a | 1 |", "名前 値"), ("---\n区切りの後", "区切りの後"), ("- [ ] \n- [ ] 二つ目", "二つ目"),
+            ("[設計書](https://example.com)を読む", "設計書を読む"), ("---", "---"), ("#タグ", "#タグ"), ("    字下げ", "字下げ"),
+            (String(repeating: "あ", count: 300), String(repeating: "あ", count: 200) + "…"),
+        ] {
+            expectEqual(MemoPage(text: text).title, title, "title of \(text.prefix(20).debugDescription)")
+        }
+        for blank in ["", " \n\t\n"] {
+            expect(MemoPage(text: blank).title == nil, "a blank page has no title")
+        }
+        for (text, count) in [("", 0), ("a", 1), ("a\n", 1), ("a\nb", 2), ("a\r\n\r\nb\r\n", 3), ("\n", 1)] {
+            expectEqual(MemoPage(text: text).lineCount, count, "lines of \(text.debugDescription)")
+        }
+
+        var memo = MemoSession(contextID: "m", pages: ["1", "2", "3"].map { MemoPage(text: $0) }, activePageIndex: 1)
+        let id = memo.currentPage.id
+        expect(memo.moveCurrentPage(by: 1), "a page moves to the right")
+        expectEqual(memo.pages.map(\.text), ["1", "3", "2"], "the order changes")
+        expectEqual(memo.currentPage.id, id, "the same page is shown")
+        expect(!memo.moveCurrentPage(by: 1) && !memo.moveCurrentPage(by: 0), "the last page cannot move further")
+        expect(memo.moveCurrentPage(by: -1) && memo.moveCurrentPage(by: -1), "and to the left")
+        expectEqual(memo.pages.map(\.text), ["2", "1", "3"], "up to the first place")
+        expect(!memo.moveCurrentPage(by: -1), "but no further")
+    }
+
+    private mutating func testTabNames() throws {
+        for (raw, name) in [
+            ("  API の設計 ", "API の設計"), ("a\nb\tc", "a b c"), ("", nil), (" \n", nil),
+            (String(repeating: "x", count: 80), String(repeating: "x", count: 60)),
+        ] {
+            expectEqual(MemoSession.normalizedName(raw), name, "name from \(raw.prefix(20).debugDescription)")
+        }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let named = MemoSession(contextID: "t:1", label: "zsh", pages: [MemoPage(text: "本文")], updatedAt: now, customName: "設計")
+        expectEqual(named.displayName, "設計", "the chosen name is shown")
+        expectEqual(MemoSession(contextID: "t", label: "zsh").displayName, "zsh", "or the terminal's name")
+        expectEqual(named.markdownDocument(), "# 設計\n\n本文", "the name is the heading of an export")
+        var plain = named
+        plain.customName = nil
+        expectEqual(plain.markdownDocument(), "本文", "exports without a name are unchanged")
+        expect(NoteArchive.entry(for: named, time: "10:00").hasPrefix("## QuickMemo: 設計 (10:00)\n"), "the name is used in notes")
+        expectEqual(MemoSearch.search([named], query: "設計").first?.label, "設計", "a memo is found by its name")
+        expectEqual(MemoSearch.search([named], query: "zsh").count, 1, "and still by the terminal's name")
+
+        var store = MemoSessionStore()
+        store.updateSession(named)
+        store.ensureSession(contextID: "t:1", label: "claude")
+        expectEqual(store.session(for: "t:1")?.displayName, "設計", "the terminal cannot replace the name")
+        expectEqual(store.summaries().first?.label, "設計", "the name is shown in lists")
+        store.clearSession(for: "t:1")
+        store.resetSession("t:1")
+        expectEqual(store.session(for: "t:1")?.customName, "設計", "the name stays after clearing")
+
+        let owner = TerminalOwner(bundleID: "x", pid: getpid())
+        func restored(_ session: MemoSession, isRunning: Bool = true) throws -> MemoSession? {
+            let saved = MemoArchiver.savedMemos(from: [session], retention: .sevenDays, now: now, terminal: { _ in owner })
+            let decoded = try JSONDecoder().decode([SavedMemo].self, from: JSONEncoder().encode(saved))
+            return MemoArchiver.restoredMemos(from: decoded, retention: .sevenDays, now: now, isRunning: { _ in isRunning })
+                .first?.session
+        }
+        var empty = named
+        empty.pages = [MemoPage()]
+        expectEqual(try restored(named)?.customName, "設計", "the name is saved")
+        expectEqual(try restored(named, isRunning: false)?.customName, "設計", "even when the terminal is gone")
+        expectEqual(try restored(empty)?.customName, "設計", "a name is saved without text")
+        expectEqual(try restored(empty, isRunning: false)?.contextID, nil, "but not when its tab is gone")
+        empty.isExcludedFromSaving = true
+        expectEqual(try restored(empty)?.contextID, nil, "a name is not saved for a never-save memo")
+        empty.isExcludedFromSaving = false
+        empty.customName = nil
+        expectEqual(try restored(empty)?.contextID, nil, "empty memos without a name are not saved")
+
+        for targetName in [nil, "別の名前"] as [String?] {
+            store = MemoSessionStore()
+            store.updateSession(named)
+            let detached = store.detachSession("t:1")
+            expectEqual(detached.flatMap { store.session(for: $0) }?.customName, "設計", "the name survives closing the terminal")
+            store.updateSession(MemoSession(contextID: "t:2", label: "zsh", customName: targetName))
+            _ = store.attachDetachedSession(detached ?? "", to: "t:2")
+            expectEqual(store.session(for: "t:2")?.customName, targetName ?? "設計", "a tab's own name is kept")
+            var history = DeletedMemoHistory()
+            history.record(named)
+            store.updateSession(MemoSession(contextID: "t:3", label: "zsh", customName: targetName))
+            _ = store.restoreDeletedMemo(history.items[0], to: "t:3")
+            expectEqual(store.session(for: "t:3")?.customName, targetName ?? "設計", "also for a deleted memo")
+        }
+
+        var tracker = CloudMemoTracker()
+        let first = tracker.changes(for: [plain], now: now)
+        guard case .write(let oldName, _)? = first.operations.first else { return expect(false, "a file is written") }
+        let renamed = tracker.changes(for: [named], now: now)
+        guard case .write(let newName, let text)? = renamed.operations.first else { return expect(false, "a new file is written") }
+        expect(newName.contains("設計") && text.hasPrefix("# 設計"), "the copy in iCloud Drive uses the name")
+        expectEqual(renamed.operations.dropFirst(), [.remove(name: oldName)], "the old copy is removed after that")
+    }
+
     /// 移したページと一緒に，保存しない指定が引き継がれるか．
     private mutating func testMovedPageSavingRules() {
         let secret = Self.fakeSecret("gh" + "p_", 36)
@@ -2299,6 +2401,12 @@ struct QuickMemoTestsRunner {
         )
         expectEqual(try parse("--restore"), .request(IPCRequest(command: .restore)), "--restore without an ID")
         expectEqual(try parse("--restore", "ab12"), .request(IPCRequest(command: .restore, text: "ab12")), "--restore with an ID")
+        expectEqual(
+            try parse("--name", "API 設計", "text"), .request(IPCRequest(command: .open, text: "text", name: "API 設計")), "--name"
+        )
+        expectEqual(try parse("--name=x", "-t"), .request(IPCRequest(command: .toggle, name: "x")), "--name=")
+        expectEqual(try parse("--name", "", "--pin"), .request(IPCRequest(command: .open, pin: true, name: "")), "--name with no text")
+        expect((try? parse("--name")) == nil && (try? parse("--name", "--pin")) == nil, "--name needs a name")
         for (option, overflow) in [("--merge", PageOverflow.merge), ("--keep-rest", .keepRest)] {
             expectEqual(
                 try parse("--restore", "ab12", option),
