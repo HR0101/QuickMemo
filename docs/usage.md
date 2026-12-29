@@ -85,6 +85,7 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 | | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
 | | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and press Enter |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
+| **Search** | `⇧⌘P` | [Search every memo and command](#searching-memos-and-commands) |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
 | | `⇧⌘L` | Move [completed items](#tidying-completed-items) to the end of their list |
 | | `⌘B` / `⌘I` | Add or remove bold / italic |
@@ -109,6 +110,23 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 | | `⇧⌘D` | Append to notes and clear |
 | | `⌘,` | Open Settings |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
+
+## Searching memos and commands
+
+Press `⇧⌘P` in a memo to open the search window. **Search Memos and Commands…** in the memo's **⋯** menu opens it too.
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` | Select |
+| `↩` | Open the memo / run the command |
+| `⌘↩` | Paste the page into this tab's terminal without opening it |
+| `⇧⌘↩` | The same, then press Enter |
+| `Esc` / `⇧⌘P` | Close |
+
+- **What is searched**: every page of the memos in all open tabs and of restored memos (`saved:`). Tab names match too. Separate words with spaces to find pages that contain all of them.
+- **Commands**: run pinning, view mode, exports, templates, and more by name. Start with `>` to list only commands.
+- **Restored memos** [move into the current tab](saving.md#saving-on-your-mac) when you open them.
+- **Memos that are not saved** are included, because results are only shown on screen. `!m --find` does not find them.
 
 ## Sending instructions one at a time
 

@@ -60,6 +60,17 @@ final class TemplatesMenuController: NSObject, NSMenuDelegate {
         openItem.target = self
     }
 
+    func paletteCommands() -> [PaletteCommand] {
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
+        return menu.items.compactMap { item in
+            if item.representedObject is String {
+                item.title = L10n.tr(ja: "テンプレートを挿入: \(item.title)", en: "Insert Template: \(item.title)")
+            }
+            return PaletteCommand(item)
+        }
+    }
+
     @objc private func insertTemplate(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         do {

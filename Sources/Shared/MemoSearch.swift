@@ -25,7 +25,7 @@ public enum MemoSearch {
         query: String,
         updatedSince: Date? = nil
     ) -> [MemoSearchResult] {
-        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let terms = terms(in: query)
         return sessions
             .filter { session in
                 guard session.isSavable else { return false }
@@ -39,18 +39,28 @@ public enum MemoSearch {
                     contextID: $0.contextID,
                     label: $0.displayName,
                     updatedAt: $0.updatedAt,
-                    snippet: snippet(in: $0, terms: terms)
+                    snippet: snippet(in: $0.pages.map(\.text), terms: terms)
                 )
             }
     }
 
-    private static func contains(_ text: String, _ term: String) -> Bool {
+    static func terms(in query: String) -> [String] {
+        query.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    static func contains(_ text: String, _ term: String) -> Bool {
         text.range(of: term, options: [.caseInsensitive, .widthInsensitive]) != nil
     }
 
-    private static func snippet(in session: MemoSession, terms: [String]) -> String {
-        let lines = session.pages
-            .flatMap { $0.text.split(whereSeparator: \.isNewline) }
+    static func hasPrefix(_ text: String, _ term: String) -> Bool {
+        text.range(of: term, options: [.caseInsensitive, .widthInsensitive, .anchored]) != nil
+    }
+
+    /// 語を含む最初の行．なければ最初の行．
+    static func snippet(in texts: [String], terms: [String]) -> String {
+        // 長いメモでは，見つかった行より後ろを調べない．
+        let lines = texts.lazy
+            .flatMap { $0.split(whereSeparator: \.isNewline) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let match = lines.first { line in terms.contains { contains(line, $0) } } ?? lines.first ?? ""

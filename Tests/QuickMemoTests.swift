@@ -103,6 +103,7 @@ struct QuickMemoTestsRunner {
             testDeletedMemoHistory()
             testRestoreDeletedMemo()
             testMemoSearch()
+            testPageSearch()
             testSecretDetector()
             testSecretBlocksSaving()
             testSecretPermission()
@@ -2301,6 +2302,41 @@ struct QuickMemoTestsRunner {
             store.applyText(secret, replace: true, for: "t")
             expectEqual(store.session(for: "t")?.isSavable, false, "clearing a memo forgets the permission")
         }
+    }
+
+    private mutating func testPageSearch() {
+        func memo(_ id: String, _ label: String, _ texts: [String], _ time: TimeInterval, name: String? = nil) -> MemoSession {
+            MemoSession(
+                contextID: id, label: label, pages: texts.map { MemoPage(text: $0) },
+                updatedAt: Date(timeIntervalSince1970: time), isExcludedFromSaving: id == "t:2", customName: name
+            )
+        }
+        let sessions = [
+            memo("t:1", "zsh", ["# 設計\nAPI の方針", "", "メモ\n設計の続き"], 100),
+            memo("t:2", "claude", ["レビュー\n- [ ] ＡＰＩを直す"], 300, name: "設計チーム"),
+            memo("saved:1", "vim", ["古いメモ\nデータベース"], 200),
+        ]
+        let search = PageSearch(sessions, shownPageID: sessions[1].pages[0].id)
+        func titles(_ query: String) -> [String] { search.results(for: query).map(\.title) }
+
+        expectEqual(titles(""), ["古いメモ", "設計", "メモ"], "recent pages come first, without blank pages and the shown page")
+        expectEqual(titles("設計"), ["設計", "レビュー", "メモ"], "titles come before tab names and text")
+        expectEqual(titles("api"), ["レビュー", "設計"], "width and case are ignored, and never-save memos are found")
+        expectEqual(titles("データ 古い"), ["古いメモ"], "all words must match, and restored memos are found")
+        expectEqual(titles("claude"), ["レビュー"], "the terminal's own tab name is searched")
+        expectEqual(titles("claude データ"), [], "words are not matched across memos")
+        let result = search.results(for: "続き").first
+        expectEqual(result.flatMap { search.snippet(for: $0, query: "続き") }, "設計の続き", "the matching line is shown")
+        expectEqual(result?.pageNumber, 3, "the page number counts blank pages")
+        expectEqual(result?.pageID, sessions[0].pages[2].id, "the page can be opened")
+        expectEqual(
+            search.results(for: "設計").map { search.snippet(for: $0, query: "設計") }, [nil, nil, "設計の続き"],
+            "only text matches need a line"
+        )
+        expectEqual(
+            search.results(for: "設計チーム api").first.flatMap { search.snippet(for: $0, query: "設計チーム api") },
+            "- [ ] ＡＰＩを直す", "the line has the word not in the names"
+        )
     }
 
     private mutating func testMemoSearch() {

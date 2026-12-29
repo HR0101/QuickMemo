@@ -132,7 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
         self.memoSaver = saver
-        self.templatesMenuController = TemplatesMenuController(controller: controller)
+        let templates = TemplatesMenuController(controller: controller)
+        self.templatesMenuController = templates
+        controller.onPaletteCommandsRequested = { [weak templates] in
+            templates?.paletteCommands() ?? []
+        }
 
         let archiver = NoteArchiver(controller: controller, watcher: contextWatcher)
         archiver.onMemoRemoved = { [weak saver] in
@@ -542,16 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func openSession(_ contextID: String) {
-        guard let windowController else { return }
-        // 復元したメモはタブに結び付いていないため，現在のタブへ移して開く．
-        if MemoArchiver.isDetached(contextID),
-           let activeID = windowController.activeContextID,
-           !MemoArchiver.isDetached(activeID)
-        {
-            windowController.openDetachedSession(contextID, in: activeID)
-        } else {
-            windowController.activateSessionFromMenu(contextID: contextID)
-        }
+        windowController?.openSessionFromList(contextID)
     }
 
     private func handleIPCRequest(_ request: IPCRequest, reply sendReply: @escaping @Sendable (IPCResponse) -> Void) {
