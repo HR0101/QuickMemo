@@ -38,6 +38,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MarkdownBlocks.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
   "$ROOT_DIR/Sources/Shared/MemoReport.swift"
+  "$ROOT_DIR/Sources/Shared/Diagnostics.swift"
   "$ROOT_DIR/Sources/Shared/SendQueue.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistTidy.swift"
   "$ROOT_DIR/Sources/Shared/MarkdownEditing.swift"
@@ -56,6 +57,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/QuickMemoApp/CodeBlockHeader.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownPreview.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalClipboard.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/AutomationAccess.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/TerminalContextWatcher.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/SendWarning.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/PageOverflowPrompt.swift"
@@ -81,6 +83,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/MarkdownBlocks.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
   "$ROOT_DIR/Sources/Shared/MemoReport.swift"
+  "$ROOT_DIR/Sources/Shared/Diagnostics.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/GitReader.swift"
   "$ROOT_DIR/Sources/Shared/GitLocation.swift"
@@ -88,6 +91,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/TemplateVariables.swift"
   "$ROOT_DIR/Sources/Shared/ProcessRunner.swift"
   "$ROOT_DIR/Sources/Shared/TerminalContext.swift"
+  "$ROOT_DIR/Sources/QuickMemoCLI/Doctor.swift"
   "$ROOT_DIR/Sources/QuickMemoCLI/main.swift"
 )
 
@@ -117,6 +121,7 @@ compile_cli_slice() {
     -swift-version 6 \
     -target "$target" \
     -framework Foundation \
+    -framework Security \
     "${CLI_SOURCES[@]}" \
     -o "$out"
 }

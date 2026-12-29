@@ -95,6 +95,8 @@ struct QuickMemoTestsRunner {
             testSentStateInMemo()
             try testQueryOptions()
             try testMemoReport()
+            try testDoctorOptions()
+            testDiagnosticReport()
             testClosedTabDetector()
             testResetSession()
             testContextFallback()
@@ -2282,6 +2284,75 @@ struct QuickMemoTestsRunner {
             #"{"isRunning":true,"results":[{"id":"x","name":"n","snippet":"s","updatedAt":"2027-01-15T08:00:00Z"}],"schemaVersion":1}"#,
             "search results"
         )
+    }
+
+    private mutating func testDoctorOptions() throws {
+        func parse(_ arguments: String...) throws -> CLIAction { try CLIParser.parse(arguments: arguments) }
+        expectEqual(try parse("doctor"), .diagnose(copies: false), "doctor alone is a command")
+        expectEqual(try parse("doctor", "--copy"), .diagnose(copies: true), "doctor --copy")
+        expectEqual(try parse("--", "doctor"), .request(IPCRequest(command: .open, text: "doctor")), "-- keeps it as text")
+        expectEqual(try parse("doctor", "予約"), .request(IPCRequest(command: .open, text: "doctor 予約")), "more words make it text")
+        expectEqual(try parse("call", "doctor"), .request(IPCRequest(command: .open, text: "call doctor")), "not the first word")
+        let old = #"{"ok":true,"visible":false}"#
+        expectEqual(
+            try JSONDecoder().decode(IPCResponse.self, from: Data(old.utf8)).diagnostics, nil, "an older app has no diagnosis"
+        )
+    }
+
+    private mutating func testDiagnosticReport() {
+        let home = "/Users/taro"
+        func lines(_ facts: DiagnosticFacts, isAnonymous: Bool = false) -> String {
+            DiagnosticReport(facts).text(isAnonymous: isAnonymous, home: home)
+        }
+        func item(_ mode: mode_t, isOwnedByUser: Bool = true, isDirectory: Bool = false) -> DiagnosticFacts.PrivateItem {
+            .init(name: "memos", path: home + "/data/secret", mode: mode, isOwnedByUser: isOwnedByUser, isDirectory: isDirectory)
+        }
+        var facts = DiagnosticFacts()
+        facts.systemVersion = "26.0.0"
+        facts.app = .init(path: home + "/Applications/QuickMemo.app", version: CLIParser.versionString, signature: .adHoc, isQuarantined: false)
+        facts.connection = .connected(AppDiagnostics(
+            version: CLIParser.versionString, savesMemos: true,
+            terminals: [
+                .init(bundleID: TerminalBundleID.ghostty, name: "Ghostty", permission: .allowed),
+                .init(bundleID: TerminalBundleID.iTerm2, name: "iTerm2", permission: .notRunning),
+            ]
+        ))
+        facts.privateItems = [item(0o600), item(0o700, isDirectory: true)]
+        facts.terminal = TerminalContextHint(terminalKind: .ghostty, fallbackContextID: "ghostty:tab-1234")
+        expect(!DiagnosticReport(facts).hasProblem, "a healthy setup has no problem")
+        let shown = lines(facts)
+        expect(shown.contains("~/Applications/QuickMemo.app") && shown.contains("ghostty:tab-1234"), "paths and the tab ID are shown")
+        expect(!shown.contains("iTerm2"), "a terminal that is not running is left out")
+        let copied = lines(facts, isAnonymous: true)
+        for secret in ["taro", "secret", "Applications", "tab-1234"] {
+            expect(!copied.contains(secret), "the copy has no \(secret)")
+        }
+        expect(copied.contains("Ghostty") && copied.contains("600"), "but keeps the terminal and the permissions")
+
+        func hasProblem(_ change: (inout DiagnosticFacts) -> Void) -> Bool {
+            var changed = facts
+            change(&changed)
+            return DiagnosticReport(changed).hasProblem
+        }
+        expect(hasProblem { $0.privateItems = [item(0o644)] }, "a file others can read is a problem")
+        expect(hasProblem { $0.privateItems = [item(0o600, isOwnedByUser: false)] }, "so is one owned by someone else")
+        expect(hasProblem { $0.app = nil }, "a missing app is a problem")
+        expect(hasProblem { $0.app?.version = "0.0.1" }, "so is an app of another version")
+        expect(hasProblem { $0.app?.signature = .invalid }, "and a broken signature")
+        expect(hasProblem { $0.connection = .outdated }, "and an old app that is still running")
+        expect(hasProblem { $0.connection = .failed("x") }, "and a failed connection")
+        expect(!hasProblem { $0.connection = .notRunning }, "not running is not a problem")
+        expect(!hasProblem { $0.app?.isQuarantined = true }, "quarantine does not matter once the app runs")
+        expect(hasProblem { $0.app?.isQuarantined = true; $0.connection = .notRunning }, "it does when the app is not running")
+
+        facts.connection = .connected(AppDiagnostics(
+            version: CLIParser.versionString, savesMemos: false,
+            terminals: [.init(bundleID: TerminalBundleID.ghostty, name: "Ghostty", permission: .denied)]
+        ))
+        expect(DiagnosticReport(facts).hasProblem, "a denied permission is a problem")
+        expect(lines(facts).contains("-1743") && lines(facts).contains(AutomationPermission.resetCommand), "with the way to fix it")
+        facts.connection = .failed("open /Users/hanako/x failed")
+        expect(!lines(facts, isAnonymous: true).contains("hanako"), "a user name in an error is hidden too")
     }
 
     private mutating func testAttachDetachedSession() {

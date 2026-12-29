@@ -465,6 +465,8 @@ final class TerminalContextWatcher {
 
     var onObservation: ((TerminalObservation) -> Void)?
     var onLabelUpdated: ((String, String) -> Void)?
+    /// オートメーションの許可がないため，文章を送れなかったことを知らせる．
+    var onSendDenied: ((String) -> Void)?
     /// ターミナルが終了し，タブ ID が無効になったメモを知らせる．
     var onTabsInvalidated: (([String]) -> Void)?
 
@@ -581,7 +583,7 @@ final class TerminalContextWatcher {
 
         // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
         func finish(bundleID: String) -> @Sendable (Bool) -> Void {
-            { ok in
+            { [weak self] ok in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         let result: TerminalSendResult = ok
@@ -592,6 +594,9 @@ final class TerminalContextWatcher {
                             Self.activate(bundleID: bundleID)
                         }
                         completion(result)
+                        if !ok {
+                            AutomationAccess.checkDenial(bundleID: bundleID) { self?.onSendDenied?($0) }
+                        }
                     }
                 }
             }

@@ -30,11 +30,32 @@
 
 ## Permissions
 
-- **Automation** is needed for Ghostty, iTerm2, and Terminal.app to tell tabs apart, send text, and [import output](usage.md#importing-terminal-output). QuickMemo reads the text shown in a terminal only when you import it. The first time, macOS shows a message such as *"QuickMemo" wants access to control "Ghostty"*. Choose **Allow**. If you denied it, turn it on under **System Settings → Privacy & Security → Automation → QuickMemo**.
+- **Automation** is needed for Ghostty, iTerm2, and Terminal.app to tell tabs apart, send text, and [import output](usage.md#importing-terminal-output). QuickMemo reads the text shown in a terminal only when you import it. The first time, macOS shows a message such as *"QuickMemo" wants access to control "Ghostty"*. Choose **Allow**. If you denied it, turn it on under **System Settings → Privacy & Security → Automation → QuickMemo**. While permission is missing, QuickMemo in the menu bar shows "⚠️ Not Allowed to Control …", which explains how to fix it. If QuickMemo is not listed or that does not help, export the memos you need, quit QuickMemo, run `tccutil reset AppleEvents io.github.hr0101.quickmemo`, and open it again.
 - **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`). Both ends refuse a connection from another macOS user.
+
+## Checking your setup
+
+When something does not work, run this in the terminal you use. It also says how to fix any problem it finds.
+
+```bash
+quick-memo doctor          # m doctor does the same
+quick-memo doctor --copy   # Also copies the result, for an issue report
+```
+
+| Checked | Details |
+| --- | --- |
+| Versions and signature | Whether the CLI, the app, and the running app match. The kind of signature and the quarantine attribute |
+| Connection and files | Whether the running QuickMemo answers, and whether only you can read its socket and saved memos |
+| Terminal | The detected terminal and tab ID, and Automation permission for Ghostty, iTerm2, and Terminal.app if they are running |
+
+- **It only checks.** It does not change settings or files, start QuickMemo, or ask for permission.
+- **`--copy`** leaves out file paths, your user name, and tab IDs. Read the result before you paste it anywhere.
+- If you run `!m doctor` in an AI CLI, the AI also sees the paths and the tab ID. Use a normal shell if you do not want that.
+- To write just the word "doctor" in a memo, use `m -- doctor`.
 
 ## Troubleshooting
 
 - **`!m` doesn't open a memo**: if the AI is working, use `⌃⌥M` instead ([details](usage.md#opening-a-memo-while-the-ai-is-working)). Memos also stay hidden while Privacy Mode is on.
+- **You are not sure why**: run [`m doctor`](#checking-your-setup).
 - **The memo doesn't change when you switch tabs**: check the Automation permission above. You may need to allow it again after an upgrade.
-- **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. Go to the tab you want and press `⌘V`. The text is marked so that clipboard managers can skip it, though not every app honors the mark. If it contains a secret such as an API key, it is removed after 30 seconds.
+- **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. "Not allowed. Copied" means that Automation permission is missing. Go to the tab you want and press `⌘V`. The text is marked so that clipboard managers can skip it, though not every app honors the mark. If it contains a secret such as an API key, it is removed after 30 seconds.

@@ -75,6 +75,7 @@ final class AppPreferences {
         static let confirmsRiskySend = "QuickMemo.confirmsRiskySend"
         static let submitKey = "QuickMemo.submitKey"
         static let showsSentState = "QuickMemo.showsSentState"
+        static let hasSentText = "QuickMemo.hasSentText"
     }
 
     private let defaults = UserDefaults.standard
@@ -132,6 +133,12 @@ final class AppPreferences {
     var showsSentState: Bool {
         get { defaults.object(forKey: Keys.showsSentState) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.showsSentState) }
+    }
+
+    /// メモから文章を送ったことがあるか．初めて送るまで，空のメモに使い方を表示する．
+    var hasSentText: Bool {
+        get { defaults.bool(forKey: Keys.hasSentText) }
+        set { defaults.set(newValue, forKey: Keys.hasSentText) }
     }
 
     /// Claude Code で送信に使うキー．
