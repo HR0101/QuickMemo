@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.0] - 2026-12-29
 
 ### Added
 - **Restore Deleted Memo** (`⇧⌘T`, the memo's **⋯** menu, **Tab Memos** in the menu bar, or `!m --undelete`): brings back the last 10 memos or pages you cleared or closed, including memos deleted with their tab or by clearing every tab. They are kept in memory only and are gone when QuickMemo quits.
