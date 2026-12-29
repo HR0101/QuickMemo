@@ -116,6 +116,7 @@ A theme changes the lettering as well as the paper. Choose one under **Settings�
 | **Open the memo while the AI is working** | **`⌃⌥M`** |
 | Add text and open the memo | `!m check the API error types` |
 | Paste into the original tab / paste and submit | `⌘↩` / `⇧⌘↩` |
+| [Submit unfinished checklist items one at a time](docs/usage.md#sending-instructions-one-at-a-time) | `⌥⌘↩` |
 | Make or toggle a checklist item | `⌘L` or click |
 | Switch to view mode | `⌘E` |
 | Add a page | `⌘T` |
