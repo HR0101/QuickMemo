@@ -9,6 +9,28 @@ public enum TerminalSendRoute: Sendable, Equatable {
     case clipboard(activateBundleID: String?)
 }
 
+/// 送信して実行するときに，ターミナルで押すキー．
+public enum SubmitKey: String, CaseIterable, Sendable {
+    case enter
+    case controlEnter = "control_enter"
+
+    private static let claudeCodeCommand = "claude"
+
+    public var displayName: String {
+        switch self {
+        case .enter: return "Enter"
+        case .controlEnter: return "⌃Enter"
+        }
+    }
+
+    /// 選んだキーは Claude Code だけに使う．シェルなどは，Enter でないと実行しない．
+    /// - Parameter command: 送信先で動いているプログラムの名前かパス．調べられなければ nil．
+    public func resolved(forCommand command: String?) -> SubmitKey {
+        let name = command.map { ($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent }
+        return name == Self.claudeCodeCommand ? self : .enter
+    }
+}
+
 public enum TerminalSendRouter {
     /// - Parameter knownBundleID: contextID から分からない場合に使う，メモを開いたターミナルの Bundle ID．
     public static func route(
@@ -179,13 +201,19 @@ public enum TerminalScripts {
     }
 
     /// 指定したタブへ送信する．タブが見つからなければ何も送らず false を返す．
-    /// - Parameter activates: Ghostty を前面に出すか．
-    public static func ghosttySend(text: String, tabID: String, submit: Bool, activates: Bool = true) -> String {
+    /// - Parameters:
+    ///   - submitKey: 貼り付けた後に押すキー．貼り付けるだけなら nil．
+    ///   - activates: Ghostty を前面に出すか．
+    public static func ghosttySend(
+        text: String, tabID: String, submitKey: SubmitKey?, activates: Bool = true
+    ) -> String {
         let activatePart = activates ? "activate window w" : ""
-        let submitPart = submit ? """
+        let submitPart = submitKey.map { key in
+            """
             delay 0.05
-                            send key "enter" to targetTerm
-            """ : ""
+                            \(ghosttyPress(key))
+            """
+        } ?? ""
         return """
         with timeout of \(timeoutSeconds) seconds
             tell application "Ghostty"
@@ -203,6 +231,34 @@ public enum TerminalScripts {
                     end repeat
                 end repeat
                 return false
+            end tell
+        end timeout
+        """
+    }
+
+    private static func ghosttyPress(_ key: SubmitKey) -> String {
+        switch key {
+        case .enter:
+            return "send key \"enter\" to targetTerm"
+        case .controlEnter:
+            // `send key` では Ghostty のショートカット（全画面表示など）が働くことがあるため，キーを表す文字列を直接送る．
+            return "perform action \"csi:13;5u\" on targetTerm"
+        }
+    }
+
+    /// 指定したタブで動いているプログラムのプロセス ID を返す．タブが見つからなければ 0．
+    /// `pid` プロパティがない古い Ghostty ではエラーになる．
+    public static func ghosttyForegroundProcess(tabID: String) -> String {
+        """
+        with timeout of \(queryTimeoutSeconds) seconds
+            tell application "Ghostty"
+                set wantedTabID to \(EditorTextHelpers.appleScriptStringLiteral(tabID))
+                repeat with w in windows
+                    repeat with t in tabs of w
+                        if (id of t) is wantedTabID then return pid of focused terminal of t
+                    end repeat
+                end repeat
+                return 0
             end tell
         end timeout
         """

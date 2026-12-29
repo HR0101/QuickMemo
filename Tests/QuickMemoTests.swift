@@ -619,17 +619,32 @@ struct QuickMemoTestsRunner {
             .executeAndReturnError(&error)
         expectEqual(evaluated?.stringValue, hostile, "AppleScript literal round-trips quotes, backslashes and newlines")
 
-        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submit: true)
+        let ghostty = TerminalScripts.ghosttySend(text: hostile, tabID: "tab-1", submitKey: .enter)
         expect(ghostty.contains("send key \"enter\""), "submit presses Enter")
         expect(!ghostty.contains("front window"), "Ghostty send never falls back to the front window")
         expect(ghostty.contains("activate window"), "sending shows the terminal")
-        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submit: true, activates: false)
+        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, activates: false)
         expect(!quiet.contains("activate"), "sending item by item keeps the memo in front")
         expect(quiet.contains("select tab") && quiet.contains("send key"), "the tab is still selected and Enter is pressed")
+        let pasteOnly = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: nil)
+        expect(!pasteOnly.contains("send key") && !pasteOnly.contains("perform action"), "paste-only does not press a key")
+        let controlEnter = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .controlEnter)
+        expect(controlEnter.contains("perform action \"csi:13;5u\" on targetTerm"), "Control-Enter is sent as its key code")
+        expect(!controlEnter.contains("send key"), "Control-Enter does not trigger a Ghostty shortcut or press Enter")
         expect(
-            !TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submit: false).contains("send key"),
-            "paste-only does not press Enter"
+            TerminalScripts.ghosttyForegroundProcess(tabID: hostile)
+                .contains(EditorTextHelpers.appleScriptStringLiteral(hostile)),
+            "the tab ID is escaped when looking up its process"
         )
+
+        // 選んだキーは Claude Code だけに使い，分からないときは Enter を押す．
+        for command in ["claude", "claude\n", "/Users/me/.local/bin/claude"] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .controlEnter, "\(command) gets the chosen key")
+        }
+        for command in ["-/bin/zsh", "zsh", "ssh", "tmux", "codex", "node", "claude-helper", "", nil] {
+            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .enter, "\(command ?? "nil") gets Enter")
+        }
+        expectEqual(SubmitKey.enter.resolved(forCommand: "claude"), .enter, "Enter stays the default for Claude Code")
 
         let iTerm = TerminalScripts.iTerm2Send(text: "x", sessionID: "UUID-1", submit: false)
         expect(iTerm.contains("\"UUID-1\"") && iTerm.contains("newline NO"), "iTerm2 send targets a session without Enter")
