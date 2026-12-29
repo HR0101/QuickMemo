@@ -423,7 +423,7 @@ public enum MarkdownEditing {
     private static func isInCodeBlock(_ blocks: [MarkdownBlock]) -> Bool {
         blocks.contains { block in
             switch block {
-            case .code(let lines): return lines.contains { $0.contains(placeholder) }
+            case .code(_, let lines): return lines.contains { $0.contains(placeholder) }
             case .quote(let inner): return isInCodeBlock(inner)
             default: return false
             }

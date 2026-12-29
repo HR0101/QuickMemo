@@ -78,8 +78,10 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
 | | `⌘↩` | Paste selection (or full page) into originating terminal |
 | | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
+| | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and press Enter |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
 | **Editing** | `⌘L` / click `[ ]` | Toggle checklist item (`- [ ]` ↔ `- [x]`) |
+| | `⇧⌘L` | Move [completed items](#tidying-completed-items) to the end of their list |
 | | `⌘B` / `⌘I` | Add or remove bold / italic |
 | | `⇧⌘X` / `⌥⌘C` | Add or remove strikethrough / code |
 | | `⌥↑` / `⌥↓` | Move lines up / down |
@@ -103,6 +105,21 @@ If `⌃⌥M` conflicts with another app, change it to `⌥Space`, `⌃Space`, or
 | | `⌘,` | Open Settings |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 
+## Sending instructions one at a time
+
+Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and run them one by one from the top.
+
+```markdown
+- [ ] Add tests for the login screen
+  - Cover the error message too
+- [ ] Update the steps in the README
+```
+
+- **What is sent**: the first unfinished item on the page and the details indented under it, without `- [ ]`. Indented checkboxes are separate instructions and are sent later. Checkboxes in quotes and code are ignored.
+- **After sending**: an item that reached the original tab is checked off automatically (`⌘Z` undoes it). The cursor stays in the memo, so press `⌥⌘↩` again for the next item.
+- **When it is not checked off**: if the text was copied to the clipboard because it could not be sent, or if you chose **Paste Only** in the confirmation.
+- **If Enter inserts a newline in your AI CLI**: like `⇧⌘↩`, this presses Enter last, so the text stays in the input box instead of running. The item is still checked off. With Claude Code in Ghostty, you can [change the submit key](terminals.md#how-sending-works).
+
 ## Edit mode and view mode
 
 Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
@@ -111,8 +128,17 @@ Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo rememb
   - Bold and the other marks apply to the selected text. With nothing selected, an empty pair is inserted around the cursor. With several lines selected, each line is marked after its list or heading marks.
   - A URL pasted onto text in code or in an existing link replaces the text instead of making a link.
 - **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
+  - Each code block has its language (such as `bash`, written after the opening fence) and a copy button at the top right. Only the code is copied. The last line break is left out, so a one-line command pasted into a terminal waits until you press `Enter`.
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
 - **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
+
+## Tidying completed items
+
+**Completed Items** in the memo's **⋯** menu tidies every checklist on the page. It works in both modes, and one `⌘Z` undoes it.
+
+- **Move to End** (`⇧⌘L`) moves completed items to the end of their own list. Lists separated by a blank line, a heading, or text are sorted separately.
+- **Delete** removes completed items.
+- **Indented details and sub-items** stay with their parent. An item with unfinished sub-items does not count as completed, even if the item itself is checked.
 
 ## Pages, colors, and display
 

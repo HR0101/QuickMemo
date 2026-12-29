@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **Send & Submit Next Item** (`⌥⌘↩` or the memo's **⋯** menu): sends the first unfinished checklist item on the page, with its indented details, and checks it off once it reaches the original tab. The memo stays in front, so you can press it again for the next item, and `⌘Z` unchecks the item.
+- **Submit Key for Claude Code** under Settings > General (Enter by default): choose `⌃Enter` if you have remapped Enter to insert a newline in Claude Code, so that `⇧⌘↩` and `⌥⌘↩` submit the text. Works in Ghostty. Tabs running anything else still get Enter.
+- **Tidy completed items** (**Completed Items** in the memo's **⋯** menu): **Move to End** (`⇧⌘L`) moves finished checklist items to the end of their list, and **Delete** removes them. Indented details and sub-items move together, unfinished sub-items are never deleted, and one `⌘Z` undoes it.
+- **Copy button on code blocks** in view mode: one click copies the code without the fence lines or the last line break. The language written after the fence (such as `bash`) is shown next to the button.
 - **Markdown shortcuts** in edit mode: `⌘B` bold, `⌘I` italic, `⇧⌘X` strikethrough, and `⌥⌘C` inline code. They mark the selection, or remove the marks if they are already there. With several lines selected, each line is marked after its list, heading, or quote marks.
 - **Move and duplicate lines**: `⌥↑` / `⌥↓` move the current or selected lines, and `⇧⌥↑` / `⇧⌥↓` duplicate them.
 - **Paste a URL onto selected text** to turn the text into a link (`[text](URL)`). Text in code, existing links, and selected URLs are replaced as before.
