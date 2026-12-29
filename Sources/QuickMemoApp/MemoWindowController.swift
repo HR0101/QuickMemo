@@ -269,6 +269,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         setPrivacyMode(true)
     }
 
+    /// 席を離れたときに，設定されていればメモを隠す．戻っても，利用者が解除するまでは表示しない．
+    func hideOnLock() {
+        guard AppPreferences.shared.hidesOnLock, !isPrivacyModeOn else { return }
+        setPrivacyMode(true)
+    }
+
     func setExcludedFromCapture(_ isExcluded: Bool) {
         AppPreferences.shared.isExcludedFromCapture = isExcluded
         applyCaptureExclusion()

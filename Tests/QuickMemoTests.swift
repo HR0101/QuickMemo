@@ -83,6 +83,7 @@ struct QuickMemoTestsRunner {
             try testIPCRoundTrip()
             try testIPCMalformedRequests()
             try testIPCSocketSafety()
+            try testIPCPeerCheck()
         } catch {
             failures.append("Uncaught error: \(error)")
         }
@@ -1755,6 +1756,43 @@ struct QuickMemoTestsRunner {
         _ = sendRaw(Data([0xFF, 0x00, 0xFE]), toSocket: sock)
         _ = sendRaw(Data(), toSocket: sock)
         expect(IPCClient(socketPath: sock).isServerReachable(), "the server keeps running after malformed requests")
+    }
+
+    private mutating func testIPCPeerCheck() throws {
+        let base = "/tmp/qm-test-peer-\(getpid())"
+        defer { _ = Darwin.rmdir(base) }
+        // 実際に別のユーザを用意できないため，信頼するユーザの方を変えて確かめる．
+        let otherUID = getuid() + 1
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var value: Int { lock.withLock { count } }
+            func increment() { lock.withLock { count += 1 } }
+        }
+
+        func serverCalls(serverTrusts serverUID: uid_t, clientTrusts clientUID: uid_t) throws -> (ok: Bool, calls: Int) {
+            let sock = "\(base)/ipc.sock"
+            let calls = Counter()
+            let server = IPCServer(socketPath: sock, trustedUID: serverUID) { _, reply in
+                calls.increment()
+                reply(IPCResponse(ok: true))
+            }
+            try server.start()
+            defer {
+                server.stop()
+                _ = Darwin.unlink(sock)
+            }
+            let response = try? IPCClient(socketPath: sock, trustedUID: clientUID)
+                .send(IPCRequest(command: .open, text: "secret"), timeoutMs: 1_000)
+            return (response?.ok == true, calls.value)
+        }
+
+        let same = try serverCalls(serverTrusts: getuid(), clientTrusts: getuid())
+        expect(same.ok && same.calls == 1, "the same user can connect")
+        let stranger = try serverCalls(serverTrusts: otherUID, clientTrusts: getuid())
+        expect(!stranger.ok && stranger.calls == 0, "the app ignores another user's request")
+        let impostor = try serverCalls(serverTrusts: getuid(), clientTrusts: otherUID)
+        expect(!impostor.ok && impostor.calls == 0, "the command does not send a memo to another user's app")
     }
 
     private mutating func testIPCSocketSafety() throws {

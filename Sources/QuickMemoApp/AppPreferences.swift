@@ -76,6 +76,7 @@ final class AppPreferences {
         static let quickExportDirectory = "QuickMemo.quickExportDirectory"
         static let memoRetentionDays = "QuickMemo.memoRetentionDays"
         static let privacyMode = "QuickMemo.privacyMode"
+        static let hidesOnLock = "QuickMemo.hidesOnLock"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
         static let noteFolder = "QuickMemo.noteFolder"
         /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
@@ -119,6 +120,12 @@ final class AppPreferences {
     var isPrivacyModeOn: Bool {
         get { defaults.bool(forKey: Keys.privacyMode) }
         set { defaults.set(newValue, forKey: Keys.privacyMode) }
+    }
+
+    /// 画面のロックやスリープのときに，プライバシーモードをオンにする．
+    var hidesOnLock: Bool {
+        get { defaults.bool(forKey: Keys.hidesOnLock) }
+        set { defaults.set(newValue, forKey: Keys.hidesOnLock) }
     }
 
     /// 自分の画面には表示したまま，画面共有や録画には映さない．

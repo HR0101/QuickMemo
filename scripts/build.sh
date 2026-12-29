@@ -31,6 +31,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/TerminalDelivery.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/AppPreferences.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/GlobalHotkeyManager.swift"
+  "$ROOT_DIR/Sources/QuickMemoApp/LockObserver.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MemoTheme.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownHighlighter.swift"
   "$ROOT_DIR/Sources/QuickMemoApp/MarkdownPreview.swift"

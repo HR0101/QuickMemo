@@ -30,7 +30,7 @@
 ## Permissions
 
 - **Automation** is needed for Ghostty, iTerm2, and Terminal.app. The first time, macOS shows a message such as *"QuickMemo" wants access to control "Ghostty"*. Choose **Allow**. If you denied it, turn it on under **System Settings → Privacy & Security → Automation → QuickMemo**.
-- **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`).
+- **Accessibility and Input Monitoring** are not required. macOS may ask for access to a folder, depending on where you save or append memos. The global shortcut uses Carbon's `RegisterEventHotKey`, and the CLI talks to the app over a Unix domain socket that only you can access (`/tmp/quick-memo-$UID/ipc.sock`). Both ends refuse a connection from another macOS user.
 
 ## Troubleshooting
 

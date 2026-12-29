@@ -85,6 +85,7 @@ Choose a folder under **Settings > Saving > Notes Folder**. Then use **Done** in
 ## Hiding memos while screen sharing
 
 - **Privacy Mode** (`⇧⌘H`, the memo's **⋯** menu, or the menu bar): hides every memo at once and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.
+- **Hide Memos When the Screen Locks or the Mac Sleeps** (under **Settings > General**, off by default): turns on Privacy Mode when you lock the screen, the Mac sleeps, or you switch to another macOS user, so memos do not appear if you come back and share your screen. Choose **Privacy Mode** in the menu bar to show them again.
 - **Exclude Memos from Screen Sharing and Recording** (under **Settings > General**, off by default): memos stay on your own screen but do not appear in captures. Checked on macOS 26.7 with live ScreenCaptureKit capture; other versions and meeting apps have not been tested.
 
 > The exclusion setting covers only the memo window. Menus and dialogs, including the tab names in **Tab Memos**, can still be captured. Use Privacy Mode when a memo must not be seen, and check with a test recording before you rely on the exclusion.

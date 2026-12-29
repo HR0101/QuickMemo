@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitMenuItem: NSMenuItem?
     private var templatesMenuController: TemplatesMenuController?
     private var noteArchiver: NoteArchiver?
+    private var lockObserver: LockObserver?
     private var settingsWindowController: SettingsWindowController?
     /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
     private var isHotkeyPending = false
@@ -147,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         archiver.onErrorChanged = showErrorChange
         archiver.updateTimer()
 
+        lockObserver = LockObserver { [weak controller] in
+            controller?.hideOnLock()
+        }
+
         setupStatusItem()
         saver.restore()
         updateTabTracking()
@@ -218,6 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         memoSaver?.saveBeforeQuit()
         hotkeyManager?.unregisterAll()
+        lockObserver?.stop()
         watcher?.stop()
         ipcServer?.stop()
     }
