@@ -23,7 +23,7 @@ public struct GlobalHotkey: Sendable, Equatable {
         case needsModifier
         /// ⌘C など，どのアプリでも使う操作ができなくなる．
         case commandOnly
-        /// ⌥← など，文字を編集するときの操作ができなくなる．
+        /// ⌥← や ⇧⌘← など，文字を編集するときの操作ができなくなる．
         case textEditing
         /// メモを送る ⇧⌘↩ などと重なる．
         case sending
@@ -58,7 +58,8 @@ public struct GlobalHotkey: Sendable, Equatable {
         switch modifiers.subtracting(.shift) {
         case []: return .needsModifier
         case .command where !modifiers.contains(.shift): return .commandOnly
-        case .option where Self.editingKeyCodes.contains(keyCode): return .textEditing
+        case .option, .command:
+            return Self.editingKeyCodes.contains(keyCode) ? .textEditing : nil
         default: return nil
         }
     }

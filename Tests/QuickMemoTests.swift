@@ -249,6 +249,7 @@ struct QuickMemoTestsRunner {
             (letter, .command, .commandOnly), (letter, [.command, .shift], nil), (letter, .control, nil), (letter, .option, nil),
             (function5, [], nil), (function5, .shift, nil), (function5, .command, nil),
             (leftArrow, .option, .textEditing), (leftArrow, [.option, .shift], .textEditing), (leftArrow, [.control, .option], nil),
+            (leftArrow, [.command, .shift], .textEditing), (leftArrow, [.command, .option], nil),
             (returnKey, [.command, .shift], .sending), (returnKey, [.command, .option], .sending), (returnKey, .control, nil),
         ]
         for (keyCode, modifiers, expected) in problems {
