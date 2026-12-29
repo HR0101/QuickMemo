@@ -2162,6 +2162,11 @@ struct QuickMemoTestsRunner {
         expectEqual(state(base.appendingPathComponent("linked"), protected), nil, "nor when only the Git data is there")
         run("init", "-q", "-b", "main", home.path)
         expectEqual(state(home, protected), GitState(root: home.path, branch: "main"), "a home folder under Git is not searched")
+        let plain = documents.appendingPathComponent("plain")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        expect(state(plain)?.root == home.path, "a folder of the home repository")
+        expectEqual(state(plain, protected), nil, "is not read inside a protected folder")
+        expectEqual(state(documents, protected), nil, "nor is the protected folder itself")
     }
 
     private mutating func testSentStateInMemo() {

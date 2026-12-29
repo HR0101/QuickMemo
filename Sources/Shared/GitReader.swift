@@ -106,7 +106,8 @@ public struct GitReader: Sendable {
 
     /// 利用者の操作を待たずに調べるための状態．Git で管理していないフォルダと，macOS の許可が必要になりうるフォルダでは nil．
     public func state(in folder: String, protected: ProtectedFolders = ProtectedFolders()) -> GitState? {
-        guard let root = Self.repositoryRoot(of: folder), !protected.contain(root),
+        // ホームフォルダ自体を Git で管理していると，作業フォルダだけが対象のフォルダの中にあることがある．
+        guard !protected.contain(folder), let root = Self.repositoryRoot(of: folder), !protected.contain(root),
               !protected.contain(GitLocation.gitDirectory(of: URL(fileURLWithPath: root, isDirectory: true)).path),
               case .success(let head) = head(in: folder)
         else { return nil }
