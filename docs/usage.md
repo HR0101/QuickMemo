@@ -81,13 +81,14 @@ Type `m --co` and press Tab to complete options, colors, template names, and mor
 | bash | `eval "$(quick-memo --completions bash)"` in `~/.bash_profile` |
 | fish | `quick-memo --completions fish \| source` in `~/.config/fish/config.fish` |
 
-### Commands that arrive while you are writing
+### Commands from a tab you are not viewing, or while you are writing
 
-If an AI or a script runs `m` while you are using QuickMemo, the memo on screen and your cursor stay where they are.
+If an AI or a script runs `m` in a tab you are not viewing, QuickMemo does not come to the front. While you are using QuickMemo, the memo on screen and your cursor also stay where they are.
 
-- **From another tab**: the text is added to that tab's memo, which is shown when you go there.
+- **From another tab**: the text is added to that tab's memo, which is shown when you go there. The same applies while you are using another app, or when the command runs in a tmux pane that no terminal is showing.
 - **To the memo on screen**: the text is added at the end. If you are composing Japanese or other text with an input method, it is added after you confirm it.
-- **When you run `!m` in a terminal**: that tab's memo is shown, as before.
+- **When you run `!m` in the tab you are viewing**: that tab's memo is shown, ready for typing.
+- **When QuickMemo cannot tell which tab you are viewing**: the memo is shown. In Warp and other [terminals](terminals.md) whose tabs cannot be told apart, every tab counts as viewed while the app is in front. For scripts that should not interrupt you, add `--no-focus`: the memo appears, but typing stays in the terminal.
 
 ### When a command fails
 

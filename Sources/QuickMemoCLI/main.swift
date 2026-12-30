@@ -167,6 +167,12 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
     }
 }
 
+/// バックグラウンドのアプリは自分では前面に出られないことがあるため，利用者が実行した CLI から前面に出す．
+private func activateIfNeeded(after response: IPCResponse, to request: IPCRequest, appURL: URL?) {
+    guard shouldActivateAfterResponse(request, response), let appURL else { return }
+    _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
+}
+
 private func formatSessionsList(_ sessions: [SessionSummary]) {
     if sessions.isEmpty {
         return
@@ -186,14 +192,6 @@ private func formatSearchResults(_ results: [MemoSearchResult]) {
     for result in results {
         print("\(formatter.string(from: result.updatedAt))  \(result.label)  [\(result.contextID)]")
         print("    \(result.snippet)")
-    }
-}
-
-private func showsWindow(_ request: IPCRequest) -> Bool {
-    switch request.command {
-    case .open, .toggle, .restore, .undelete: return true
-    case .clear: return request.show == true
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent, .readForAI: return false
     }
 }
 
@@ -223,16 +221,17 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     default:
         if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
     }
-    if response.ok, response.hiddenForPrivacy == true, showsWindow(request) {
+    if response.ok, response.hiddenForPrivacy == true, request.command.showsMemo(show: request.show) {
         let message = L10n.tr(
             ja: "プライバシーモードのため，メモは表示していません．メニューバーの QuickMemo から解除できます",
             en: "The memo is hidden by Privacy Mode. Turn it off from QuickMemo in the menu bar"
         )
         fputs("\(message)\n", stderr)
     } else if response.ok, response.keptInBackground == true, request.focus {
+        // 使用中か，見ていないタブで実行したときに，メモが出ない理由を伝える．
         let message = L10n.tr(
-            ja: "QuickMemo を使用中のため，表示とカーソルを変えずに反映しました",
-            en: "QuickMemo is in use, so this was applied without moving the screen or the cursor"
+            ja: "ほかの作業を妨げないように，画面を変えず，このタブのメモに反映しました",
+            en: "Applied to this tab's memo without changing the screen, so as not to interrupt other work"
         )
         fputs("\(message)\n", stderr)
     }
@@ -469,9 +468,7 @@ private func runCLI() -> Int32 {
         if alreadyRunning {
             do {
                 let response = try client.send(request, timeoutMs: responseTimeoutMs)
-                if shouldActivateAfterResponse(request, response), let appURL = resolveAppBundleURL() {
-                    _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
-                }
+                activateIfNeeded(after: response, to: request, appURL: resolveAppBundleURL())
                 return report(response, for: request)
             } catch {
                 return reportCommunicationFailure(error, for: request)
@@ -483,9 +480,8 @@ private func runCLI() -> Int32 {
             return 1
         }
 
-        let launched = launchViaOpen(
-            appBundleURL: appURL, focus: request.focus && !needsSavedMemos(request.command), waitForIPC: true
-        )
+        // 見ていないタブで実行したかどうかは，アプリが調べるまで分からない．前面に出すのは，返事を受け取ってからにする．
+        let launched = launchViaOpen(appBundleURL: appURL, focus: false, waitForIPC: true)
             || launchDirectDetached(appBundleURL: appURL, waitForIPC: true)
         guard launched else {
             fputs("Error: Failed to launch QuickMemo.app at \(appURL.path)\n", stderr)
@@ -496,6 +492,7 @@ private func runCLI() -> Int32 {
             let response = try client.sendWhenReady(
                 request, readyTimeout: readyTimeout, responseTimeoutMs: firstResponseTimeoutMs
             )
+            activateIfNeeded(after: response, to: request, appURL: appURL)
             return report(response, for: request)
         } catch {
             guard (error as? IPCSocketError)?.isNotRunning == true else {

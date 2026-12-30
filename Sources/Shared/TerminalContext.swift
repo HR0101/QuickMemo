@@ -54,6 +54,47 @@ public enum TerminalContextID {
     }
 }
 
+/// コマンドを実行したタブを，利用者が今見ているかの判断．
+///
+/// 分からないときは，見ているとみなす．`!m` を実行したのにメモが出ないほうが，AI のコマンドで前面に出るより困るため．
+struct ViewedTabCheck: Equatable {
+    enum Step: Equatable {
+        case answer(Bool)
+        /// 前面のターミナルに，選ばれているタブを問い合わせる．
+        case askTerminal
+    }
+
+    var contextID: String
+    /// コマンドを実行したターミナルのアプリ．
+    var terminal: String?
+    var frontmostApp: String?
+    /// 利用者が，QuickMemo の設定などのウインドウを操作しているか．
+    var isUsingQuickMemo = false
+    /// 前面のアプリにならない，ドロップダウン型のウインドウを出しているか．
+    var hasFloatingTerminal = false
+
+    func firstStep(ownBundleID: String?, canAsk: (String) -> Bool) -> Step {
+        guard let frontmostApp, let terminal else { return .answer(true) }
+        if frontmostApp == ownBundleID { return .answer(!isUsingQuickMemo) }
+        guard frontmostApp == terminal else { return .answer(hasFloatingTerminal) }
+        // Orca がタブではなく端末の ID だけを教えたときは，選ばれているタブと比べられない．
+        let isComparable = !contextID.hasPrefix(TerminalContextID.orcaTerminalPrefix)
+        return isComparable && canAsk(frontmostApp) ? .askTerminal : .answer(true)
+    }
+
+    /// - Parameter activeTab: 選ばれているタブ．分からなければ nil．
+    func answer(activeTab: String?) -> Bool {
+        activeTab == nil || activeTab == contextID
+    }
+}
+
+extension TerminalContextHint {
+    /// タブを特定できず，端末などから作った代わりの ID を使っているか．
+    func isSubstitute(_ contextID: String) -> Bool {
+        tmuxPane == nil && contextID != explicitContextID && contextID == fallbackContextID
+    }
+}
+
 /// 環境変数と TTY から，CLI を実行したターミナルを判定する．
 public enum TerminalEnvironmentDetector {
     private static let multiplexerPrograms: Set<String> = ["tmux", "screen"]

@@ -135,6 +135,7 @@ struct QuickMemoTestsRunner {
             try testTabNames()
             testDetachSession()
             testHasTabMemo()
+            testViewedTabCheck()
             testMarkdownSpans()
             testLineMarkup()
             testChangedPart()
@@ -3654,6 +3655,35 @@ struct QuickMemoTestsRunner {
             store.updateSession(MemoSession(contextID: "ghostty:a", isOpen: true))
             expect(store.hasTabMemo, "\(independent): a tab's memo is still followed")
         }
+    }
+
+    /// 見ていないと分かるときだけ，メモを前面に出さない．
+    private mutating func testViewedTabCheck() {
+        func step(
+            _ contextID: String = "ghostty:1", terminal: String?, front: String?, usesQuickMemo: Bool = false, floating: Bool = false
+        ) -> ViewedTabCheck.Step {
+            ViewedTabCheck(
+                contextID: contextID, terminal: terminal, frontmostApp: front, isUsingQuickMemo: usesQuickMemo,
+                hasFloatingTerminal: floating
+            ).firstStep(ownBundleID: "own") { $0 == "ghostty" || $0 == "orca" }
+        }
+        expectEqual(step(terminal: "ghostty", front: "ghostty"), .askTerminal, "the selected tab decides")
+        expectEqual(step(terminal: "ghostty", front: "browser"), .answer(false), "another app is in front")
+        expectEqual(step(terminal: "ghostty", front: "browser", floating: true), .answer(true), "a drop-down terminal does not become the front app")
+        expectEqual(step(terminal: "editor", front: "editor"), .answer(true), "tabs of this terminal are unknown")
+        expectEqual(step(terminal: "editor", front: "ghostty"), .answer(false), "a terminal behind another one")
+        expectEqual(step(terminal: nil, front: "browser"), .answer(true), "the terminal is unknown")
+        expectEqual(step(terminal: "ghostty", front: "own"), .answer(true), "QuickMemo has just been launched")
+        expectEqual(step(terminal: "ghostty", front: "own", usesQuickMemo: true), .answer(false), "the settings are in use")
+        expectEqual(step("orca-term:x", terminal: "orca", front: "orca"), .answer(true), "a handle cannot be compared with a tab")
+
+        let check = ViewedTabCheck(contextID: "ghostty:1")
+        expect(check.answer(activeTab: "ghostty:1") && check.answer(activeTab: nil) && !check.answer(activeTab: "ghostty:2"), "only a known different tab counts")
+
+        let ghostty = TerminalContextHint(terminalKind: .ghostty, fallbackContextID: "tty:/dev/ttys1")
+        expect(ghostty.isSubstitute("tty:/dev/ttys1") && !ghostty.isSubstitute("ghostty:1"), "an unresolved tab uses a substitute")
+        let terminalApp = TerminalContextHint(terminalKind: .terminalApp, explicitContextID: "tty:/dev/ttys1", fallbackContextID: "tty:/dev/ttys1")
+        expect(!terminalApp.isSubstitute("tty:/dev/ttys1"), "a tab identified by its device is not a substitute")
     }
 
     /// 編集画面の装飾が，閲覧モードと同じ文字に付く．

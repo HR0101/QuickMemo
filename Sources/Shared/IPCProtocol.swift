@@ -170,6 +170,15 @@ public enum MemoCommand: String, Codable, Sendable {
         }
     }
 
+    /// 実行すると，メモを画面に出すか．`clear` は `--show` を付けたときだけ出す．
+    public func showsMemo(show: Bool?) -> Bool {
+        switch self {
+        case .open, .toggle, .restore, .undelete: return true
+        case .clear: return show == true
+        case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent, .readForAI: return false
+        }
+    }
+
     /// `--page` で，すでにあるページだけを指定できるか．`open` などは，なければページを作る．
     public var needsExistingPage: Bool {
         switch self {

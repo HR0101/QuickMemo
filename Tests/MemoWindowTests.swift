@@ -47,6 +47,8 @@ final class MemoWindowTestsRunner {
             testCommandsWhileNotInUse()
             testCommandsForAnotherTabWhileInUse()
             testAppendingWhileInUse()
+            testCommandsFromTabsNotViewed()
+            testRestoringFromTabsNotViewed()
             testAppendingInViewMode()
             testAppendingWhileComposing()
             testRememberedSizes()
@@ -111,11 +113,11 @@ final class MemoWindowTestsRunner {
 
     private func send(
         _ text: String?, to contextID: String, in controller: MemoWindowController,
-        replace: Bool = false, page: Int? = nil, color: MemoColorTag? = nil
+        replace: Bool = false, page: Int? = nil, color: MemoColorTag? = nil, isTabViewed: Bool = true
     ) -> Bool {
         controller.openSessionFromCommand(
             contextID: contextID, label: contextID, terminalWindowFrame: nil, text: text, replace: replace,
-            pageIndexOneBased: page, colorTag: color, focus: false
+            pageIndexOneBased: page, colorTag: color, focus: false, isTabViewed: isTabViewed
         )
     }
 
@@ -161,6 +163,60 @@ final class MemoWindowTestsRunner {
 
     /// 本物の形式に似せた，使えないキー．公開しても，鍵の検査に引っかからないように組み立てる．
     private static let fakeSecret = ["gh", "p_", String(repeating: "a1B2", count: 9)].joined()
+
+    // MARK: - 見ていないタブからのコマンド
+
+    private func testCommandsFromTabsNotViewed() {
+        for isShown in [true, false] {
+            let name = isShown ? "a memo is on screen" : "no memo is on screen"
+            let controller = makeController()
+            let editor = find(MemoTextView.self, in: controller)
+            open("viewed", "見ているメモ", in: controller)
+            if !isShown { controller.hideTemporarily() }
+            expect(send("裏の文章", to: "hidden", in: controller, isTabViewed: false), "the caller is told, \(name)")
+            expectEqual(controller.isWindowVisible, isShown, "the window stays as it was, \(name)")
+            expectEqual(editor.string, "見ているメモ", "the memo on screen does not change, \(name)")
+            expectEqual(controller.activeContextID, "viewed", "the current tab does not change, \(name)")
+            expectEqual(texts("hidden", in: controller), ["裏の文章"], "the text is in the other memo, \(name)")
+
+            controller.switchToTerminalContext(contextID: "hidden", label: "hidden", terminalWindowFrame: nil)
+            expect(controller.isWindowVisible && editor.string == "裏の文章", "it is shown when the user goes there, \(name)")
+            close(controller)
+        }
+
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        open("tab", "元の文章", in: controller)
+        controller.hideTemporarily()
+        expect(send("追記", to: "tab", in: controller, isTabViewed: false) && !controller.isWindowVisible, "the last memo stays hidden")
+        expectEqual(texts("tab", in: controller), ["元の文章\n追記"], "and gets the text")
+        let isKept = controller.toggleSession(contextID: "tab", label: "tab", terminalWindowFrame: nil, focus: true, isTabViewed: false)
+        expect(isKept && !controller.isWindowVisible, "opening it does not show it either")
+        let isCleared = controller.clearSession(
+            contextID: "tab", showWindow: true, focus: true, label: "tab", terminalWindowFrame: nil, isTabViewed: false
+        )
+        expect(isCleared && !controller.isWindowVisible && editor.string.isEmpty, "clear with --show does not show it")
+        expect(!send("見ている", to: "tab", in: controller) && controller.isWindowVisible, "from the viewed tab, it is shown as before")
+        close(controller)
+    }
+
+    private func testRestoringFromTabsNotViewed() {
+        for target in ["tab", "viewed"] {
+            let controller = makeController(isInUse: true)
+            let editor = find(MemoTextView.self, in: controller)
+            open("viewed", "見ているメモ", in: controller)
+            open("old", "消したメモ", in: controller)
+            clear("old", in: controller)
+            open("viewed", "見ているメモ", in: controller)
+            let result = controller.restoreDeletedMemo(to: target, label: target, focus: true, inBackground: true)
+            expect(result == .attached && controller.activeContextID == "viewed", "restored to \(target) without moving there")
+            expect(texts(target, in: controller)?.contains("消したメモ") == true, "the memo is in \(target)")
+            type("，続き", in: editor)
+            expect(texts(target, in: controller)?.contains("消したメモ") == true, "and typing does not bring back the old contents")
+            expect(texts("viewed", in: controller)?.contains { $0.hasSuffix("，続き") } == true, "typing still goes to the memo on screen")
+            close(controller)
+        }
+    }
 
     // MARK: - 秘密の情報
 

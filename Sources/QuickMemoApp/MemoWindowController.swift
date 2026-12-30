@@ -497,6 +497,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isAppActive() && panel.isVisible
     }
 
+    /// コマンドを受け取っても，画面を変えないか．
+    /// - Parameter isTabViewed: コマンドを実行したタブを，利用者が見ているか．
+    func keepsScreen(isTabViewed: Bool) -> Bool {
+        isUserWorkingHere || !isTabViewed
+    }
+
     /// 利用者がメモを操作しているか．
     private var isMemoFocused: Bool {
         NSApp.isActive && panel.isVisible && !isOtherWindowKey
@@ -640,9 +646,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         to contextID: String,
         label: String? = nil,
         terminalWindowFrame: NSRect? = nil,
-        focus: Bool
+        focus: Bool,
+        inBackground: Bool = false
     ) -> MemoSessionStore.AttachResult {
         saveCurrentSessionUIState()
+        let shownPageID = loadedPageID
         guard let memo = deletedMemos.items.first(where: { id == nil || $0.id == id }) else { return .notFound }
         let result = store.restoreDeletedMemo(memo, to: contextID)
         guard result == .attached else { return result }
@@ -652,8 +660,38 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             loadedContextID = nil
             loadedPageID = nil
         }
-        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        showMovedMemo(
+            contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, shownPageID: shownPageID,
+            inBackground: inBackground
+        )
         return result
+    }
+
+    /// 戻したメモを表示する．画面を変えないときは，そのタブへ移ったときに表示する．
+    private func showMovedMemo(
+        _ contextID: String, label: String?, terminalWindowFrame: NSRect?, focus: Bool, shownPageID: UUID?, inBackground: Bool
+    ) {
+        guard inBackground else {
+            openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+            return
+        }
+        var session = store.ensureSession(contextID: contextID, label: label)
+        session.isOpen = true
+        // 利用者が見ているページは，戻したページに切り替えない．
+        if let shownIndex = session.pages.firstIndex(where: { $0.id == shownPageID }) {
+            session.activePageIndex = shownIndex
+        }
+        session.updatedAt = Date()
+        store.updateSession(session)
+        // 表示中のメモに戻したときは，その場で内容だけを入れ替える．
+        if loadedContextID == nil, panel.isVisible {
+            if let shown = store.activeContextID.flatMap({ store.session(for: $0) }) {
+                loadSessionIntoUI(shown, terminalWindowFrame: terminalWindowFrame, moveCursorToEnd: false)
+            } else {
+                panel.orderOut(nil)
+            }
+        }
+        onStateChanged?()
     }
 
     @objc func restoreLastDeletedMemo() {
@@ -1190,9 +1228,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         label: String?,
         terminalWindowFrame: NSRect? = nil,
         focus: Bool,
-        overflow: PageOverflow = .refuse
+        overflow: PageOverflow = .refuse,
+        inBackground: Bool = false
     ) -> MemoSessionStore.AttachResult {
         saveCurrentSessionUIState()
+        let shownPageID = loadedPageID
         let previous = store.session(for: contextID)
         let result = store.attachDetachedSession(detachedID, to: contextID, overflow: overflow)
         guard result.isAttached else { return result }
@@ -1202,7 +1242,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             loadedContextID = nil
             loadedPageID = nil
         }
-        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        showMovedMemo(
+            contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, shownPageID: shownPageID,
+            inBackground: inBackground
+        )
         return result
     }
 
@@ -1969,7 +2012,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
-    /// コマンドの内容をメモに加える．利用者が QuickMemo を使っている間は，表示中のメモとカーソルを変えない．
+    /// コマンドの内容をメモに加える．利用者が QuickMemo を使っている間と，コマンドを実行したタブを見ていないときは，
+    /// 表示中のメモとカーソルを変えない．
     /// - Returns: 画面を変えずに加えたときは true．
     @discardableResult
     func openSessionFromCommand(
@@ -1983,9 +2027,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
         cursorOffset: Int? = nil,
-        focus: Bool = true
+        focus: Bool = true,
+        isTabViewed: Bool = true
     ) -> Bool {
-        guard isUserWorkingHere else {
+        guard keepsScreen(isTabViewed: isTabViewed) else {
             openSession(
                 contextID: contextID,
                 label: label,
@@ -2146,7 +2191,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
         cursorOffset: Int? = nil,
-        focus: Bool = true
+        focus: Bool = true,
+        isTabViewed: Bool = true
     ) -> Bool {
         if contextID == store.activeContextID && panel.isVisible && (text?.isEmpty ?? true) {
             closeCurrentSession()
@@ -2163,7 +2209,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 pageIndexOneBased: pageIndexOneBased,
                 colorTag: colorTag,
                 cursorOffset: cursorOffset,
-                focus: focus
+                focus: focus,
+                isTabViewed: isTabViewed
             )
         }
     }
@@ -2214,7 +2261,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         showWindow: Bool,
         focus: Bool,
         label: String?,
-        terminalWindowFrame: NSRect?
+        terminalWindowFrame: NSRect?,
+        isTabViewed: Bool = true
     ) -> Bool {
         saveCurrentSessionUIState()
         var isKeptInBackground = false
@@ -2252,7 +2300,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 label: label,
                 terminalWindowFrame: terminalWindowFrame,
                 pageIndexOneBased: pageIndexOneBased,
-                focus: focus
+                focus: focus,
+                isTabViewed: isTabViewed
             )
         }
         onStateChanged?()

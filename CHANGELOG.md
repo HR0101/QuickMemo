@@ -10,6 +10,7 @@
 - `terraform destroy`, `kubectl delete`, `gh repo delete`, `git branch -D`, `docker system prune`, `find -delete`, `aws s3 rm --recursive`, and similar commands are confirmed before they are run.
 
 ### Changed
+- When `m` runs in a tab you are not viewing, or while you are using another app, QuickMemo no longer comes to the front. The text is added to that tab's memo and shown when you go there. If QuickMemo cannot tell which tab you are viewing, it shows the memo as before.
 - Typing in a long memo is much faster: only the lines that changed are redrawn.
 - `⌘Z` after `Return`, `Tab`, or `⌘L` undoes only that change, near the cursor.
 

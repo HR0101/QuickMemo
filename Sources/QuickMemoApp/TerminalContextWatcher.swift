@@ -446,6 +446,8 @@ final class TerminalContextWatcher {
     private let tmuxWorker = TmuxWorker()
 
     private static let finderBundleID = "com.apple.finder"
+    /// 見ているタブを調べるときに，ターミナルの返事を待つ時間（秒）．
+    private static let viewCheckTimeout: TimeInterval = 1
     /// タブを調べる方法がないアプリを表す，内部だけで使う ID の接頭辞．
     private static let appPrefix = "app:"
 
@@ -1045,6 +1047,77 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// コマンドを実行したタブを，利用者が今見ているかを調べる．`resolveCLIContext` で特定した後に使う．
+    /// - Parameter bundleID: コマンドを実行したターミナル．分からなければ，端末を使っているプロセスから探す．
+    func checkIsViewed(
+        contextID: String, bundleID: String?, hint: TerminalContextHint?, completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard let hint, !hint.isSubstitute(contextID), let front = NSWorkspace.shared.frontmostApplication else {
+            completion(true)
+            return
+        }
+        let terminal = bundleID ?? hint.ttyPath.flatMap(Self.application(onTTY:))?.bundleIdentifier
+        if terminal == nil, let pane = hint.tmuxPane {
+            // どのターミナルにもつながっていない tmux のペインは，誰も見ていない．
+            tmuxWorker.queryState(of: pane) { state in
+                let isAttached = state == nil || state?.clientPID != nil
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { completion(isAttached) }
+                }
+            }
+            return
+        }
+        let check = ViewedTabCheck(
+            contextID: contextID,
+            terminal: terminal,
+            frontmostApp: front.bundleIdentifier,
+            isUsingQuickMemo: NSApp.keyWindow != nil,
+            hasFloatingTerminal: terminal.map(Self.hasFloatingWindow(ofApp:)) ?? false
+        )
+        switch check.firstStep(ownBundleID: Bundle.main.bundleIdentifier, canAsk: canFollow) {
+        case .answer(let isViewed):
+            completion(isViewed)
+        case .askTerminal:
+            guard let bundleID = front.bundleIdentifier else { return completion(true) }
+            // 許可の画面が出ているときなどに，メモを開くまで待たせない．
+            let answer = FirstAnswer(completion)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.viewCheckTimeout) { answer.send(true) }
+            queryActiveTab(bundleID: bundleID, app: front) { result in
+                guard case .resolved(let activeTab, _, _) = result, !activeTab.hasPrefix(Self.appPrefix) else {
+                    answer.send(true)
+                    return
+                }
+                answer.send(check.answer(activeTab: activeTab))
+            }
+        }
+    }
+
+    /// 最初の答えだけを渡す．
+    @MainActor
+    private final class FirstAnswer {
+        private var completion: (@MainActor (Bool) -> Void)?
+
+        init(_ completion: @escaping @MainActor (Bool) -> Void) {
+            self.completion = completion
+        }
+
+        func send(_ value: Bool) {
+            completion?(value)
+            completion = nil
+        }
+    }
+
+    private static func application(onTTY ttyPath: String) -> NSRunningApplication? {
+        TTYFolder.foregroundProgram(ttyPath: ttyPath).flatMap { TmuxHost.application(ofClient: $0.pid) }
+    }
+
+    /// ショートカットで出すドロップダウン型のターミナルは，前面のアプリにならずに入力を受けることがある．
+    private static func hasFloatingWindow(ofApp bundleID: String) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { app in
+            frontmostWindowFrame(forPID: app.processIdentifier) { $0 > 0 } != nil
+        }
+    }
+
     /// AI CLI のフックを実行したタブ．裏のタブであることが多いため，特定できないときは，前面のタブで代用せず nil を返す．
     func identifyTab(of hint: TerminalContextHint?, completion: @escaping @MainActor (String?) -> Void) {
         guard let hint else {
@@ -1396,7 +1469,8 @@ final class TerminalContextWatcher {
         return .resolved(contextID: contextID, label: active.title)
     }
 
-    static func frontmostWindowFrame(forPID pid: pid_t) -> NSRect? {
+    /// - Parameter isIncluded: 対象にするウインドウの重なりの層．通常のウインドウは 0．
+    static func frontmostWindowFrame(forPID pid: pid_t, layer isIncluded: (Int) -> Bool = { $0 == 0 }) -> NSRect? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]]
         else {
@@ -1411,7 +1485,7 @@ final class TerminalContextWatcher {
                 let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
                 ownerPID == pid,
                 let layer = info[kCGWindowLayer as String] as? Int,
-                layer == 0,
+                isIncluded(layer),
                 let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                 let qRect = CGRect(dictionaryRepresentation: boundsDict),
                 qRect.width >= 150,
