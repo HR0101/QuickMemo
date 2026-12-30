@@ -169,6 +169,15 @@ public enum MemoCommand: String, Codable, Sendable {
         case .open, .toggle, .hide, .clear, .setPin, .list, .search, .restore, .undelete, .quit, .ping, .agent: return false
         }
     }
+
+    /// `--page` で，すでにあるページだけを指定できるか．`open` などは，なければページを作る．
+    public var needsExistingPage: Bool {
+        switch self {
+        case .print, .copy, .export, .clear: return true
+        case .open, .toggle, .hide, .setPin, .list, .archive, .search, .restore, .undelete, .quit, .ping, .agent, .readForAI:
+            return false
+        }
+    }
 }
 
 /// 復元するメモが，タブの最大のページ数に入り切らないときの扱い．
@@ -271,6 +280,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var diagnostics: AppDiagnostics?
     /// プライバシーモードのため，メモを画面に出していない．
     public var hiddenForPrivacy: Bool?
+    /// 利用者が QuickMemo を使っているため，画面を変えずにメモへ加えた．
+    public var keptInBackground: Bool?
 
     public init(
         ok: Bool,
@@ -286,7 +297,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         searchResults: [MemoSearchResult]? = nil,
         tabs: [TabReport]? = nil,
         diagnostics: AppDiagnostics? = nil,
-        hiddenForPrivacy: Bool? = nil
+        hiddenForPrivacy: Bool? = nil,
+        keptInBackground: Bool? = nil
     ) {
         self.ok = ok
         self.message = message
@@ -302,6 +314,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.tabs = tabs
         self.diagnostics = diagnostics
         self.hiddenForPrivacy = hiddenForPrivacy
+        self.keptInBackground = keptInBackground
     }
 }
 
@@ -540,7 +553,11 @@ public struct MemoSession: Sendable, Equatable {
         return removed.id
     }
 
-    public func markdownDocument() -> String {
+    /// - Parameter pageNumber: 1 から数えたページ．省略すると，すべてのページ．
+    public func markdownDocument(pageNumber: Int? = nil) -> String {
+        if let pageNumber {
+            return pages.indices.contains(pageNumber - 1) ? pages[pageNumber - 1].text : ""
+        }
         let body = pages.count == 1 ? pages[0].text : pages.enumerated().map { idx, page in
             "## Page \(idx + 1)\n\n\(page.text)"
         }.joined(separator: "\n\n")
@@ -1261,6 +1278,9 @@ public enum CLIParser {
             return .request(IPCRequest(command: .archive, focus: false, context: context))
         }
         if shouldExport {
+            guard !allTabs || pageIndex == nil else {
+                throw CLIParseError("--page cannot be combined with --export --all.")
+            }
             return .request(
                 IPCRequest(
                     command: .export, all: allTabs ? true : nil, pageIndex: pageIndex, exportPath: exportPath, context: context

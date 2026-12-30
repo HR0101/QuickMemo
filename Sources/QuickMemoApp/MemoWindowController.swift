@@ -407,7 +407,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var undoManagers: [UUID: UndoManager] = [:]
     private var deletedMemos = DeletedMemoHistory()
     private var isApplyingProgrammaticState = false
-    private var fontSize: CGFloat = 14.0
+    private var fontSize = CGFloat(AppPreferences.shared.fontSize)
+    /// 変換中に届き，確定を待っている，表示中のページへの文章．
+    private var pendingCommandTexts: [CommandText] = []
     private static let newline = UInt16(UInt8(ascii: "\n"))
 
     private var style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
@@ -425,7 +427,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var isMouseInside = false
     private var isMoreMenuOpen = false
 
+    private struct CommandText {
+        var text: String
+        var replace: Bool
+    }
+
     private let onStateChanged: (() -> Void)?
+    var isAppActive: () -> Bool = { NSApp.isActive }
+    var pasteboard = NSPasteboard.general
     var onReturnFocusToTerminal: (() -> Void)?
     /// 指定したメモをノートへ追記してクリアする．
     var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
@@ -478,6 +487,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// 設定画面や保存先の選択画面など，メモ以外のウインドウを操作しているか．
     private var isOtherWindowKey: Bool {
         palette.isShown || NSApp.keyWindow.map { $0 !== panel && $0 !== shortcutList.window } ?? false
+    }
+
+    /// 利用者が QuickMemo を使っているか．
+    /// この間はターミナルに入力できないため，届いたコマンドは，AI やスクリプトが実行したものとみなす．
+    private var isUserWorkingHere: Bool {
+        isAppActive() && panel.isVisible
     }
 
     /// 利用者がメモを操作しているか．
@@ -1470,7 +1485,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     init(onStateChanged: (() -> Void)? = nil) {
         self.onStateChanged = onStateChanged
 
-        let initialRect = NSRect(x: 0, y: 0, width: 440, height: 320)
+        let initialRect = NSRect(origin: .zero, size: AppPreferences.shared.memoSize)
         self.panel = MemoPanel(
             contentRect: initialRect,
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
@@ -1950,6 +1965,112 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    /// コマンドの内容をメモに加える．利用者が QuickMemo を使っている間は，表示中のメモとカーソルを変えない．
+    /// - Returns: 画面を変えずに加えたときは true．
+    @discardableResult
+    func openSessionFromCommand(
+        contextID: String,
+        label: String?,
+        terminalHandle: String? = nil,
+        terminalWindowFrame: NSRect?,
+        text: String? = nil,
+        replace: Bool = false,
+        pin: Bool? = nil,
+        pageIndexOneBased: Int? = nil,
+        colorTag: MemoColorTag? = nil,
+        cursorOffset: Int? = nil,
+        focus: Bool = true
+    ) -> Bool {
+        guard isUserWorkingHere else {
+            openSession(
+                contextID: contextID,
+                label: label,
+                terminalHandle: terminalHandle,
+                terminalWindowFrame: terminalWindowFrame,
+                text: text,
+                replace: replace,
+                pin: pin,
+                pageIndexOneBased: pageIndexOneBased,
+                colorTag: colorTag,
+                cursorOffset: cursorOffset,
+                focus: focus
+            )
+            return false
+        }
+
+        saveCurrentSessionUIState()
+        let isShown = contextID == loadedContextID
+        var session = store.ensureSession(contextID: contextID, label: label)
+        session.isOpen = true
+        if let terminalHandle, !terminalHandle.isEmpty { session.terminalHandle = terminalHandle }
+        if let pin { session.isPinnedOnTop = pin }
+        if let colorTag { session.colorTag = colorTag }
+        let shownPageIndex = session.activePageIndex
+        if let pageIndexOneBased { session.selectPage(oneBased: pageIndexOneBased) }
+        let targetPageIndex = session.activePageIndex
+        if isShown {
+            session.activePageIndex = shownPageIndex
+        } else {
+            session.isCollapsed = false
+        }
+
+        let newText = text.flatMap { $0.isEmpty ? nil : CommandText(text: $0, replace: replace) }
+        let isShownPage = isShown && session.pages[targetPageIndex].id == loadedPageID
+        if let newText, !isShownPage {
+            session.pages[targetPageIndex].text = Self.applying([newText], to: session.pages[targetPageIndex].text)
+            if replace { undoManagers[session.pages[targetPageIndex].id]?.removeAllActions() }
+        }
+        session.updatedAt = Date()
+        store.updateSession(session)
+
+        if isShown {
+            panel.level = session.isPinnedOnTop ? .floating : .normal
+            if colorTag != nil { applyTheme() } else { applyHeaderColors(for: session) }
+            updateHeader(for: session)
+        }
+        if let newText, isShownPage {
+            pendingCommandTexts.append(newText)
+            addPendingCommandTexts()
+            saveCurrentSessionUIState()
+        }
+        onStateChanged?()
+        return true
+    }
+
+    private static func applying(_ additions: [CommandText], to text: String) -> String {
+        additions.reduce(into: MemoBuffer(text: text)) { $0.applyText($1.text, replace: $1.replace) }.text
+    }
+
+    /// 編集中のページの文章．変換の確定を待っている文章も含める．
+    private var editedText: String {
+        pendingCommandTexts.isEmpty ? textView.string : Self.applying(pendingCommandTexts, to: textView.string)
+    }
+
+    /// 待っていた文章を，カーソルの位置と表示している場所を変えずに加える．
+    private func addPendingCommandTexts() {
+        guard !pendingCommandTexts.isEmpty, !textView.hasMarkedText() else { return }
+        let oldLength = (textView.string as NSString).length
+        let newText = editedText
+        let isAppending = !pendingCommandTexts.contains(where: \.replace)
+        // 書き換えたときの保存で，同じ文章を二重に加えないように，先に空にする．
+        pendingCommandTexts = []
+        textView.breakUndoCoalescing()
+        let end = NSRange(location: oldLength, length: 0)
+        let addition = isAppending ? (newText as NSString).substring(from: oldLength) : nil
+        if let addition, textView.shouldChangeText(in: end, replacementString: addition) {
+            let selection = textView.selectedRange()
+            let origin = scrollView.contentView.bounds.origin
+            textView.replaceCharacters(in: end, with: addition)
+            textView.didChangeText()
+            textView.setSelectedRange(selection)
+            scrollView.contentView.scroll(to: origin)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        } else {
+            textView.replaceFullTextUndoably(newText)
+        }
+        textView.breakUndoCoalescing()
+    }
+
     func switchToTerminalContext(
         contextID: String,
         label: String,
@@ -2008,6 +2129,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    /// - Returns: 画面を変えずに加えたときは true．
+    @discardableResult
     func toggleSession(
         contextID: String,
         label: String?,
@@ -2020,11 +2143,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         colorTag: MemoColorTag? = nil,
         cursorOffset: Int? = nil,
         focus: Bool = true
-    ) {
+    ) -> Bool {
         if contextID == store.activeContextID && panel.isVisible && (text?.isEmpty ?? true) {
             closeCurrentSession()
+            return false
         } else {
-            openSession(
+            return openSessionFromCommand(
                 contextID: contextID,
                 label: label,
                 terminalHandle: terminalHandle,
@@ -2050,10 +2174,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func closeCurrentSession() {
+        closeSession(store.activeContextID)
+    }
+
+    private func closeSession(_ contextID: String?) {
         palette.close()
         saveCurrentSessionUIState()
-        if let activeID = store.activeContextID {
-            store.setOpen(false, for: activeID)
+        if let contextID {
+            store.setOpen(false, for: contextID)
         }
         if panel.isVisible {
             panel.orderOut(nil)
@@ -2065,14 +2193,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     func hideSession(contextID: String) {
-        if contextID == loadedContextID {
-            closeCurrentSession()
+        // 別のタブへ移った後も，前のタブのメモは読み込んだままになっている．
+        if contextID == loadedContextID && panel.isVisible {
+            closeSession(contextID)
         } else {
             store.setOpen(false, for: contextID)
             onStateChanged?()
         }
     }
 
+    /// - Returns: 続けてメモを開くときに，画面を変えなかった場合は true．
+    @discardableResult
     func clearSession(
         contextID: String,
         pageIndexOneBased: Int? = nil,
@@ -2080,8 +2211,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         focus: Bool,
         label: String?,
         terminalWindowFrame: NSRect?
-    ) {
+    ) -> Bool {
         saveCurrentSessionUIState()
+        var isKeptInBackground = false
         if let pageIndexOneBased, var session = store.session(for: contextID) {
             let idx = pageIndexOneBased - 1
             if idx >= 0 && idx < session.pages.count {
@@ -2095,14 +2227,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 session.updatedAt = Date()
                 store.updateSession(session)
                 if contextID == loadedContextID && pageID == loadedPageID {
-                    textView.replaceFullTextUndoably("")
+                    emptyEditor()
                     showContent(for: session)
                 } else {
                     undoManagers[pageID]?.removeAllActions()
                 }
             }
         } else if contextID == loadedContextID {
-            clearMemo()
+            clearCurrentPage(of: contextID)
         } else {
             if let existing = store.session(for: contextID) {
                 deletedMemos.record(existing, pageIDs: [existing.currentPage.id])
@@ -2111,7 +2243,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             store.clearSession(for: contextID)
         }
         if showWindow {
-            openSession(
+            isKeptInBackground = openSessionFromCommand(
                 contextID: contextID,
                 label: label,
                 terminalWindowFrame: terminalWindowFrame,
@@ -2120,6 +2252,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             )
         }
         onStateChanged?()
+        return isKeptInBackground
+    }
+
+    /// `--page` で指定したページがないときの説明．ほかのページに作用しないように，先に確かめる．
+    func missingPageMessage(_ pageNumber: Int?, for contextID: String) -> String? {
+        guard let pageNumber, let count = store.session(for: contextID)?.pages.count, pageNumber > count else { return nil }
+        return L10n.tr(
+            ja: "ページ\(pageNumber)はありません（このメモは\(count)ページです）",
+            en: "There is no page \(pageNumber) (this memo has \(count))"
+        )
     }
 
     func clearAllSessions() {
@@ -2136,6 +2278,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         undoManagers.values.forEach { $0.removeAllActions() }
         if let activeID = loadedContextID, let session = store.session(for: activeID) {
             isApplyingProgrammaticState = true
+            pendingCommandTexts = []
             textView.string = ""
             isApplyingProgrammaticState = false
             showContent(for: session)
@@ -2224,14 +2367,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let targetID = contextID ?? store.activeContextID
         guard let targetID, let session = store.session(for: targetID) else { return "" }
         let content: String
-        if let p = pageIndexOneBased, p >= 1 && p <= session.pages.count {
-            content = session.pages[p - 1].text
+        if let p = pageIndexOneBased {
+            content = session.pages.indices.contains(p - 1) ? session.pages[p - 1].text : ""
         } else {
             content = session.currentPage.text
         }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(content, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(content, forType: .string)
         if targetID == store.activeContextID && panel.isVisible {
             showCopyFeedback()
         }
@@ -2271,16 +2413,18 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return (files, failure)
     }
 
-    private func exportText(of session: MemoSession) -> String {
-        let markdown = session.markdownDocument()
+    private func exportText(of session: MemoSession, pageNumber: Int? = nil) -> String {
+        let markdown = session.markdownDocument(pageNumber: pageNumber)
         return markdown.isEmpty || markdown.hasSuffix("\n") ? markdown : markdown + "\n"
     }
 
-    func exportSessionToPath(contextID: String? = nil, explicitPath: String? = nil) -> Result<URL, Error> {
+    func exportSessionToPath(
+        contextID: String? = nil, explicitPath: String? = nil, pageIndexOneBased: Int? = nil
+    ) -> Result<URL, Error> {
         saveCurrentSessionUIState()
         let targetID = contextID ?? store.activeContextID ?? "global"
         let session = store.ensureSession(contextID: targetID)
-        let markdown = exportText(of: session)
+        let markdown = exportText(of: session, pageNumber: pageIndexOneBased)
 
         let destinationURL: URL
         if let explicitPath, !explicitPath.isEmpty {
@@ -2331,13 +2475,17 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc func clearMemo() {
         guard let activeID = store.activeContextID ?? loadedContextID else { return }
+        clearCurrentPage(of: activeID)
+    }
+
+    private func clearCurrentPage(of contextID: String) {
         saveCurrentSessionUIState()
-        var session = store.ensureSession(contextID: activeID)
+        var session = store.ensureSession(contextID: contextID)
         let targetPageID = session.currentPage.id
         deletedMemos.record(session, pageIDs: [targetPageID])
 
-        if activeID == loadedContextID && targetPageID == loadedPageID {
-            textView.replaceFullTextUndoably("")
+        if contextID == loadedContextID && targetPageID == loadedPageID {
+            emptyEditor()
         } else {
             undoManagers[targetPageID]?.removeAllActions()
         }
@@ -2351,14 +2499,19 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         session.updatedAt = Date()
         store.updateSession(session)
 
-        if activeID == loadedContextID {
+        if contextID == loadedContextID {
             showContent(for: session)
             updateHeader(for: session)
         }
-        if panel.isVisible && NSApp.isActive {
+        if panel.isVisible && isAppActive() {
             focusContent()
         }
         onStateChanged?()
+    }
+
+    private func emptyEditor() {
+        pendingCommandTexts = []
+        textView.replaceFullTextUndoably("")
     }
 
     @objc func handleSendButtonClick() {
@@ -3072,19 +3225,22 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func increaseFontSize() {
-        setFontSize(min(28.0, fontSize + 1.5))
+        setFontSize(fontSize + Self.fontSizeStep)
     }
 
     @objc func decreaseFontSize() {
-        setFontSize(max(10.0, fontSize - 1.5))
+        setFontSize(fontSize - Self.fontSizeStep)
     }
 
     @objc func resetFontSize() {
-        setFontSize(14.0)
+        setFontSize(SettingDefaults.fontSize)
     }
 
+    private static let fontSizeStep: CGFloat = 1.5
+
     private func setFontSize(_ size: CGFloat) {
-        fontSize = size
+        AppPreferences.shared.fontSize = size
+        fontSize = AppPreferences.shared.fontSize
         applyEditorBaseFormatting()
         refreshPreview()
     }
@@ -3220,7 +3376,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         if let loadedPageID,
            let idx = session.pages.firstIndex(where: { $0.id == loadedPageID })
         {
-            session.pages[idx].text = textView.string
+            session.pages[idx].text = editedText
             let sel = textView.selectedRange()
             session.pages[idx].selectedLocation = sel.location
             session.pages[idx].selectedLength = sel.length
@@ -3259,6 +3415,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         loadedContextID = session.contextID
         loadedPageID = session.currentPage.id
+        // 待っていた文章は，すでに元のメモへ保存してある．
+        pendingCommandTexts = []
         textView.string = session.currentPage.text
         resolveStyle(for: session.colorTag)
         applyEditorBaseFormatting()
@@ -3270,8 +3428,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 allowCollapsedHeight: session.isCollapsed
             )
         } else {
-            let defaultSz = NSSize(width: 440, height: 320)
-            let computed = initialFrame(relativeTo: terminalWindowFrame, size: defaultSz)
+            let computed = initialFrame(relativeTo: terminalWindowFrame, size: AppPreferences.shared.memoSize)
             session.frame = SessionRect(
                 x: computed.origin.x,
                 y: computed.origin.y,
@@ -3582,8 +3739,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return NSRect(x: 200, y: 200, width: size.width, height: size.height)
         }
         let visible = screen.visibleFrame
-        let w = min(size.width, max(Self.expandedMinSize.width, visible.width - 32))
-        let h = min(size.height, max(Self.expandedMinSize.height, visible.height - 32))
+        let w = max(Self.expandedMinSize.width, min(size.width, visible.width - 32))
+        let h = max(Self.expandedMinSize.height, min(size.height, visible.height - 32))
 
         var x = visible.maxX - w - 24
         var y = visible.maxY - h - 48
@@ -3638,9 +3795,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             if let loadedPageID,
                let idx = session.pages.firstIndex(where: { $0.id == loadedPageID })
             {
-                session.pages[idx].text = textView.string
+                session.pages[idx].text = editedText
             } else {
-                session.currentPage.text = textView.string
+                session.currentPage.text = editedText
             }
             session.updatedAt = Date()
             store.updateSession(session)
@@ -3667,6 +3824,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     func windowDidBecomeKey(_ notification: Notification) {
         refreshSentState()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        addPendingCommandTexts()
+    }
+
+    /// 利用者が変えた大きさを，次に開くメモと，次の起動でも使う．
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let loadedContextID, store.session(for: loadedContextID)?.isCollapsed == false else { return }
+        AppPreferences.shared.memoSize = panel.frame.size
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -3741,6 +3908,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             // 変換を確定する処理が終わってから書き換える．
             DispatchQueue.main.async { [weak self] in
                 self?.markSentInstructions()
+            }
+        }
+        if !pendingCommandTexts.isEmpty, !textView.hasMarkedText() {
+            DispatchQueue.main.async { [weak self] in
+                self?.addPendingCommandTexts()
             }
         }
     }

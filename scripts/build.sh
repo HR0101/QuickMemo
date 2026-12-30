@@ -91,6 +91,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/SecretDetector.swift"
   "$ROOT_DIR/Sources/Shared/IPCProtocol.swift"
   "$ROOT_DIR/Sources/Shared/IPCSocket.swift"
+  "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
   "$ROOT_DIR/Sources/Shared/GlobalHotkey.swift"
   "$ROOT_DIR/Sources/Shared/Settings.swift"
   "$ROOT_DIR/Sources/Shared/MemoCipher.swift"

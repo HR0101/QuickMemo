@@ -296,8 +296,9 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// 開けない履歴も，消せるようにする．
     var hasSendHistory: Bool {
-        !saver.history.items.isEmpty
+        !saver.history.items.isEmpty || saver.isHistoryLocked
     }
 
     func deleteSendHistory() {
@@ -706,6 +707,33 @@ private struct SavingSettingsView: View {
                             note: L10n.tr(
                                 ja: "開けるまで，この Mac には保存しません．「保存しない」にすると，開けないメモも消えます．",
                                 en: "Nothing is saved on this Mac until then. Choosing Do Not Save also deletes these memos."
+                            )
+                        )
+                    }
+                } else if model.saver.isHistoryLocked {
+                    LabeledContent {
+                        Button(L10n.tr(ja: "もう一度試す", en: "Try Again"), action: model.retryUnlocking)
+                    } label: {
+                        SettingLabel(
+                            title: L10n.tr(ja: "送信履歴を開けません", en: "Send History Cannot Be Opened"),
+                            note: L10n.tr(
+                                ja: "開けるまで，送信履歴は保存しません．メモは保存しています．",
+                                en: "Send history is not saved until then. Memos are still saved."
+                            )
+                        )
+                    }
+                }
+                if let url = model.saver.setAsideURLs.last {
+                    LabeledContent {
+                        Button(L10n.tr(ja: "Finder で表示", en: "Show in Finder")) {
+                            NSWorkspace.shared.activateFileViewerSelecting(model.saver.setAsideURLs)
+                        }
+                    } label: {
+                        SettingLabel(
+                            title: L10n.tr(ja: "保存したファイルが壊れていました", en: "A Saved File Was Damaged"),
+                            note: L10n.tr(
+                                ja: "消さずに「\(url.lastPathComponent)」として残し，新しく保存しています．",
+                                en: "It was kept as “\(url.lastPathComponent)”, and a new file is being used."
                             )
                         )
                     }

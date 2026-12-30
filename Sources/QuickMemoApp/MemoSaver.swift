@@ -25,6 +25,12 @@ final class MemoSaver {
     private var lockError: Error? {
         didSet { onErrorChanged?() }
     }
+    /// 送信履歴を開けないか．メモは使えるようにし，開けない履歴だけは上書きしない．
+    private(set) var isHistoryLocked = false
+    /// 壊れていたため，退避したファイル．
+    private(set) var setAsideURLs: [URL] = [] {
+        didSet { if setAsideURLs != oldValue { onErrorChanged?() } }
+    }
     /// 暗号化の設定を変えられなかった理由．
     private(set) var encryptionErrorMessage: String?
     private var memoErrorMessage: String? {
@@ -77,14 +83,10 @@ final class MemoSaver {
         let memos: [SavedMemo]
         do {
             try unlock()
-            let saved = try historyFile.load(cipher: cipher)
-            memos = try file.load(cipher: cipher)
-            let current = history.items.reversed()
-            history = saved
-            updateHistory { history in
-                current.forEach { history.add($0) }
-                history.removeExpired(retention: retention, now: Date())
-            }
+            let contents = try file.loadContents(cipher: cipher)
+            memos = contents.memos
+            if let url = contents.setAsideURL { setAsideURLs.append(url) }
+            restoreHistory()
         } catch {
             lockError = error
             fputs("QuickMemo could not open the saved memos: \(error.localizedDescription)\n", stderr)
@@ -102,12 +104,31 @@ final class MemoSaver {
         encryptPlainFiles()
     }
 
+    private func restoreHistory() {
+        do {
+            let contents = try historyFile.loadContents(cipher: cipher)
+            if let url = contents.setAsideURL { setAsideURLs.append(url) }
+            isHistoryLocked = false
+            historyErrorMessage = nil
+            let current = history.items.reversed()
+            history = contents.history
+            updateHistory { history in
+                current.forEach { history.add($0) }
+                history.removeExpired(retention: retention, now: Date())
+            }
+        } catch {
+            isHistoryLocked = true
+            historyErrorMessage = error.localizedDescription
+            fputs("QuickMemo could not open the send history: \(error.localizedDescription)\n", stderr)
+        }
+    }
+
     /// 設定だけを別の Mac から移したときや，書き直しの途中で終わったときに，読める形のファイルを残さない．
     private func encryptPlainFiles() {
-        let hasPlainFile = [file.url, historyFile.url, file.corruptURL].contains {
+        let hasPlainFile = ([file.url, historyFile.url] + file.corruptURLs).contains {
             FileManager.default.fileExists(atPath: $0.path) && !MemoCipher.isSealedFile(at: $0)
         }
-        guard let cipher, hasPlainFile else { return }
+        guard let cipher, hasPlainFile, !isHistoryLocked else { return }
         do {
             try rewriteFiles(from: nil, to: cipher)
         } catch {
@@ -168,7 +189,7 @@ final class MemoSaver {
         AppPreferences.shared.memoRetention = newValue
         lastSaved = nil
         memoErrorMessage = nil
-        historyErrorMessage = nil
+        if !isHistoryLocked { historyErrorMessage = nil }
         if newValue.isEnabled {
             if !isLocked {
                 do {
@@ -189,6 +210,7 @@ final class MemoSaver {
             memoErrorMessage = error.localizedDescription
         }
         deleteHistory()
+        setAsideURLs.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
     }
 
     // MARK: - 暗号化
@@ -211,17 +233,26 @@ final class MemoSaver {
         return MemoCipher(key: key)
     }
 
-    /// 鍵を読めずに止めた保存を，やり直す．
+    /// ファイルを開けずに止めた保存を，やり直す．
     func retryUnlocking() {
-        guard isLocked else { return }
-        lockError = nil
-        restore()
-        saveNow()
+        if isLocked {
+            lockError = nil
+            restore()
+            saveNow()
+        } else if isHistoryLocked {
+            restoreHistory()
+            encryptPlainFiles()
+        }
     }
 
     /// 保存済みのファイルも書き直す．途中で失敗したときは，元の状態に戻す．
     func setEncryption(_ isOn: Bool) {
         guard isSaving, isOn != AppPreferences.shared.encryptsMemos else { return }
+        if isHistoryLocked {
+            // 開けない履歴を，空の内容で書き直さない．
+            encryptionErrorMessage = historyErrorMessage
+            return
+        }
         saveNow()
         let previous = cipher
         do {
@@ -235,7 +266,7 @@ final class MemoSaver {
             cipher = new
             AppPreferences.shared.encryptsMemos = isOn
             encryptionErrorMessage = nil
-            if !isOn, !MemoCipher.isSealedFile(at: file.corruptURL) {
+            if !isOn, !(file.corruptURLs + historyFile.corruptURLs).contains(where: MemoCipher.isSealedFile) {
                 // 残っても害はなく，次にオンにしたときに使う．
                 try? keyStore.delete()
             }
@@ -248,7 +279,7 @@ final class MemoSaver {
         let memos = savableMemos()
         try file.save(memos, cipher: new)
         try historyFile.save(history, cipher: new)
-        try file.convertCorruptFile(from: current, to: new)
+        try file.convertCorruptFiles(from: current, to: new)
         // 日時は書き出すと端数が変わることがあるため，文章だけを比べる．
         guard try file.load(cipher: new).map(\.pages) == memos.map(\.pages),
               try historyFile.load(cipher: new).items.map(\.text) == history.items.map(\.text)
@@ -270,8 +301,10 @@ final class MemoSaver {
     func deleteHistory() {
         history = SendHistory()
         do {
-            try historyFile.delete()
+            try historyFile.deleteAll()
+            isHistoryLocked = false
             historyErrorMessage = nil
+            setAsideURLs.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
         } catch {
             historyErrorMessage = error.localizedDescription
         }
@@ -294,7 +327,7 @@ final class MemoSaver {
         change(&updated)
         guard updated != history else { return }
         history = updated
-        guard !isLocked else { return }
+        guard !isLocked, !isHistoryLocked else { return }
         do {
             try historyFile.save(updated, cipher: cipher)
             historyErrorMessage = nil

@@ -266,6 +266,38 @@ public enum PrivateFile {
         return candidate
     }
 
+    /// ファイルがなければ nil．あるのに開けないときは，空のファイルと取り違えないように失敗する．
+    public static func contents(of url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            throw UnreadableFileError.cannotOpen(path: url.path, reason: error.localizedDescription)
+        }
+    }
+
+    private static let setAsideMark = ".corrupt"
+
+    /// 壊れたファイルを，同じフォルダの「名前.corrupt」に移す．すでにあれば番号を付ける．
+    public static func setAside(_ url: URL) throws -> URL {
+        let base = url.deletingPathExtension().lastPathComponent + setAsideMark
+        let destination = unusedURL(in: url.deletingLastPathComponent(), base: base, pathExtension: url.pathExtension)
+        guard rename(url.path, destination.path) == 0 else {
+            throw UnreadableFileError.cannotOpen(path: url.path, reason: String(cString: strerror(errno)))
+        }
+        _ = chmod(destination.path, fileMode)
+        return destination
+    }
+
+    public static func setAsideURLs(of url: URL) -> [URL] {
+        let folder = url.deletingLastPathComponent()
+        let prefix = url.deletingPathExtension().lastPathComponent + setAsideMark
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { $0.hasPrefix(prefix) && $0.hasSuffix("." + url.pathExtension) }.sorted()
+            .map(folder.appendingPathComponent)
+    }
+
     /// 書き込み中の異常終了で残った一時ファイルを消す．
     /// `legacyName` には，v0.5.2 以前の一時ファイル名に使われていた元のファイル名を渡す．
     public static func removeTemporaryFiles(in directory: URL, legacyName: String) {
@@ -301,11 +333,41 @@ public enum PrivateFile {
     }
 }
 
+/// ファイルはあるのに，内容を読めない．空の内容で上書きしないように，失敗として扱う．
+public enum UnreadableFileError: LocalizedError, Equatable {
+    /// 権限がないなどの理由で，ファイルを開けない．
+    case cannotOpen(path: String, reason: String)
+    /// 新しい版の QuickMemo が保存した．
+    case newerVersion(path: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .cannotOpen(let path, let reason):
+            return L10n.tr(ja: "ファイルを開けません（\(path)）: \(reason)", en: "The file could not be opened (\(path)): \(reason)")
+        case .newerVersion(let path):
+            return L10n.tr(
+                ja: "新しい版の QuickMemo で保存されています．QuickMemo を更新してください: \(path)",
+                en: "It was saved by a newer version of QuickMemo. Update QuickMemo: \(path)"
+            )
+        }
+    }
+}
+
 /// 保存ファイルの読み書き．
 public struct MemoArchiveFile: Sendable {
     private struct Document: Codable {
         var version: Int
         var memos: [SavedMemo]
+    }
+
+    private struct VersionOnly: Decodable {
+        var version: Int
+    }
+
+    public struct Contents: Sendable, Equatable {
+        public var memos: [SavedMemo]
+        /// 壊れていたファイルを退避した場所．
+        public var setAsideURL: URL?
     }
 
     private static let currentVersion = 1
@@ -316,38 +378,46 @@ public struct MemoArchiveFile: Sendable {
         self.url = url
     }
 
-    /// 読めないファイルを退避する先．
-    public var corruptURL: URL {
-        url.deletingPathExtension().appendingPathExtension("corrupt.json")
+    /// 退避したファイル．何度壊れても，前に退避したものを上書きしない．
+    public var corruptURLs: [URL] {
+        PrivateFile.setAsideURLs(of: url)
+    }
+
+    public func load(cipher: MemoCipher? = nil) throws -> [SavedMemo] {
+        try loadContents(cipher: cipher).memos
     }
 
     /// 壊れたファイルは退避し，空として扱う．上書きで失わせず，起動も妨げない．
-    /// 暗号化されていて鍵がないときだけは，ファイルに触れずに失敗する．
-    public func load(cipher: MemoCipher? = nil) throws -> [SavedMemo] {
+    /// 鍵がないとき，開けないとき，新しい版で保存されているときは，ファイルに触れずに失敗する．
+    public func loadContents(cipher: MemoCipher? = nil) throws -> Contents {
         removeTemporaryFiles()
-        guard let data = try? Data(contentsOf: url) else { return [] }
+        guard let data = try PrivateFile.contents(of: url) else { return Contents(memos: []) }
         let isSealed = MemoCipher.isSealed(data)
         if isSealed, cipher == nil { throw MemoKeyError.missing }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         if let plain = isSealed ? try? cipher?.open(data) : data,
-           let document = try? decoder.decode(Document.self, from: plain), document.version == Self.currentVersion {
-            return document.memos
+           let version = try? decoder.decode(VersionOnly.self, from: plain).version {
+            guard version <= Self.currentVersion else { throw UnreadableFileError.newerVersion(path: url.path) }
+            if version == Self.currentVersion, let document = try? decoder.decode(Document.self, from: plain) {
+                return Contents(memos: document.memos)
+            }
         }
-        _ = rename(url.path, corruptURL.path)
-        _ = chmod(corruptURL.path, PrivateFile.fileMode)
+        let destination = try PrivateFile.setAside(url)
         // 退避したファイルを暗号化できなくても，メモは使えるようにする．
-        try? convertCorruptFile(from: nil, to: cipher)
-        return []
+        try? convertCorruptFiles(from: nil, to: cipher)
+        return Contents(memos: [], setAsideURL: destination)
     }
 
     /// 退避したファイルも，暗号化の設定に合わせる．読めないものは，そのまま残す．
-    public func convertCorruptFile(from current: MemoCipher?, to new: MemoCipher?) throws {
-        guard let data = try? Data(contentsOf: corruptURL) else { return }
-        let isSealed = MemoCipher.isSealed(data)
-        guard isSealed != (new != nil), let plain = isSealed ? try? current?.open(data) : data else { return }
-        try PrivateFile.write(new?.seal(plain) ?? plain, to: corruptURL)
-        try PrivateFile.excludeFromBackup(corruptURL)
+    public func convertCorruptFiles(from current: MemoCipher?, to new: MemoCipher?) throws {
+        for corruptURL in corruptURLs {
+            guard let data = try? Data(contentsOf: corruptURL) else { continue }
+            let isSealed = MemoCipher.isSealed(data)
+            guard isSealed != (new != nil), let plain = isSealed ? try? current?.open(data) : data else { continue }
+            try PrivateFile.write(new?.seal(plain) ?? plain, to: corruptURL)
+            try PrivateFile.excludeFromBackup(corruptURL)
+        }
     }
 
     public func save(_ memos: [SavedMemo], cipher: MemoCipher? = nil) throws {
@@ -370,7 +440,7 @@ public struct MemoArchiveFile: Sendable {
     public func deleteAll() throws {
         removeTemporaryFiles()
         try removeIfExists(url)
-        try removeIfExists(corruptURL)
+        try corruptURLs.forEach(removeIfExists)
     }
 
     private func removeTemporaryFiles() {

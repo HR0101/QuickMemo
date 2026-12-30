@@ -95,6 +95,8 @@ struct QuickMemoTestsRunner {
             try testMemoCipher()
             try testEncryptedFiles()
             testRestoringIntoUsedTabs()
+            try testUnreadableFiles()
+            testPipedText()
             try testKeychain()
             try testExport()
             try testMomentDateFormat()
@@ -153,6 +155,8 @@ struct QuickMemoTestsRunner {
             try testPersistenceCLIOptions()
             try testCLIParser()
             try testIPCRoundTrip()
+            try testIPCDeliversOnce()
+            try testIPCSizeLimit()
             try testIPCMalformedRequests()
             try testIPCSocketSafety()
             try testIPCPeerCheck()
@@ -1953,10 +1957,19 @@ struct QuickMemoTestsRunner {
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         expectEqual(names, ["memos.json"], "no temporary files are left behind")
 
-        try Data("{broken".utf8).write(to: file.url)
-        expectEqual(try file.load(), [], "a corrupt file does not prevent startup")
-        expect(FileManager.default.fileExists(atPath: file.corruptURL.path), "a corrupt file is set aside")
-        expectEqual(permissions(of: file.corruptURL), 0o600, "the corrupt copy is private")
+        for (index, content) in ["{broken", "{\"version\":1,\"mem"].enumerated() {
+            try Data(content.utf8).write(to: file.url)
+            let contents = try file.loadContents()
+            expectEqual(contents.memos, [], "a corrupt file does not prevent startup")
+            expectEqual(file.corruptURLs.count, index + 1, "every corrupt file is kept")
+            guard let copy = contents.setAsideURL else {
+                expect(false, "a corrupt file is set aside")
+                continue
+            }
+            expectEqual(try String(contentsOf: copy, encoding: .utf8), content, "as it was")
+            expectEqual(permissions(of: copy), 0o600, "the corrupt copy is private")
+        }
+        expectEqual(try file.loadContents(), .init(memos: []), "a missing file is just empty")
 
         try file.save([memo])
         try file.deleteAll()
@@ -2045,25 +2058,87 @@ struct QuickMemoTestsRunner {
         expectEqual(try [file.url, historyFile.url].map { try Data(contentsOf: $0) }, before, "the files are not touched")
 
         let other = MemoCipher(key: MemoCipher.makeKey())
-        expectEqual(try historyFile.load(cipher: other), SendHistory(), "a history that cannot be opened is empty")
+        let historyContents = try historyFile.loadContents(cipher: other)
+        expectEqual(historyContents.history, SendHistory(), "a history that cannot be opened is empty")
+        expectEqual(try historyContents.setAsideURL.map { try Data(contentsOf: $0) }, before[1], "and is set aside as it is")
         expectEqual(try file.load(cipher: other), [], "memos that cannot be opened do not prevent startup")
-        expectEqual(try Data(contentsOf: file.corruptURL), before[0], "and are set aside as they are")
+        let corruptURL = file.corruptURLs[0]
+        expectEqual(try Data(contentsOf: corruptURL), before[0], "and are set aside as they are")
 
         // 暗号化する前に退避した，壊れたファイル．
-        try Data("{合言葉".utf8).write(to: file.corruptURL)
-        try file.convertCorruptFile(from: nil, to: cipher)
-        expect(MemoCipher.isSealedFile(at: file.corruptURL) && !isReadable(file.corruptURL), "a damaged copy is encrypted too")
-        try file.convertCorruptFile(from: other, to: nil)
-        expect(MemoCipher.isSealedFile(at: file.corruptURL), "it is kept if the key does not fit")
-        try file.convertCorruptFile(from: cipher, to: nil)
-        expectEqual(try String(contentsOf: file.corruptURL, encoding: .utf8), "{合言葉", "and restored with the right key")
+        try Data("{合言葉".utf8).write(to: corruptURL)
+        try file.convertCorruptFiles(from: nil, to: cipher)
+        expect(MemoCipher.isSealedFile(at: corruptURL) && !isReadable(corruptURL), "a damaged copy is encrypted too")
+        try file.convertCorruptFiles(from: other, to: nil)
+        expect(MemoCipher.isSealedFile(at: corruptURL), "it is kept if the key does not fit")
+        try file.convertCorruptFiles(from: cipher, to: nil)
+        expectEqual(try String(contentsOf: corruptURL, encoding: .utf8), "{合言葉", "and restored with the right key")
         try Data("{合言葉".utf8).write(to: file.url)
         expectEqual(try file.load(cipher: cipher), [], "a damaged plain file while encryption is on")
-        expect(!isReadable(file.corruptURL), "is set aside encrypted")
+        expectEqual(file.corruptURLs.count, 2, "does not replace the earlier copy")
+        expect(!file.corruptURLs.contains(where: isReadable), "and is set aside encrypted")
 
         try file.save([memo])
         expectEqual(try file.load(cipher: cipher), [memo], "a plain file can be read while encryption is on")
         expect(!MemoCipher.isSealedFile(at: directory.appendingPathComponent("none")), "a missing file is not encrypted")
+    }
+
+    /// 開けないファイルや，新しい版のファイルを，空の内容で上書きしない．
+    private mutating func testUnreadableFiles() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = MemoArchiveFile(url: directory.appendingPathComponent("memos.json"))
+        let historyFile = SendHistoryFile(url: directory.appendingPathComponent("history.jsonl"))
+        func expectFailure(_ expected: (UnreadableFileError) -> Bool, _ message: String, _ load: () throws -> Void) {
+            do {
+                try load()
+                expect(false, message)
+            } catch {
+                expect((error as? UnreadableFileError).map(expected) == true, message)
+            }
+        }
+
+        let newer = Data("{\"version\":2,\"items\":[]}".utf8)
+        try newer.write(to: file.url)
+        expectFailure({ $0 == .newerVersion(path: file.url.path) }, "a newer file stops loading") { _ = try file.load() }
+        expectEqual(try Data(contentsOf: file.url), newer, "and is left alone")
+        expectEqual(file.corruptURLs, [], "not treated as damaged")
+
+        // フォルダに置き換えて，権限によらず開けない状態にする．
+        for url in [file.url, historyFile.url] {
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        }
+        func cannotOpen(_ error: UnreadableFileError) -> Bool {
+            if case .cannotOpen = error { return true }
+            return false
+        }
+        expectFailure(cannotOpen, "memos that cannot be read stop loading") { _ = try file.load() }
+        expectFailure(cannotOpen, "a history that cannot be read stops loading") { _ = try historyFile.load() }
+        expectEqual(file.corruptURLs + historyFile.corruptURLs, [], "nothing is moved")
+    }
+
+    private mutating func testPipedText() {
+        let japanese = "ログ: 失敗しました\n次の行"
+        expectEqual(PipedText(Data(japanese.utf8)).text, japanese, "UTF-8")
+        expectEqual(PipedText(Data()).text, "", "no input")
+        let encodings: [(String, String.Encoding, PipedText.Reading)] = [
+            ("Shift_JIS", .shiftJIS, .guessedJapanese), ("EUC-JP", .japaneseEUC, .guessedJapanese), ("UTF-16", .utf16, .unicode),
+        ]
+        for (name, encoding, reading) in encodings {
+            let piped = PipedText(japanese.data(using: encoding) ?? Data())
+            expectEqual(piped.text, japanese, name)
+            expectEqual(piped.reading, reading, "\(name) is read without loss")
+            expectEqual(piped.notice == nil, reading == .unicode, "a guess is reported")
+        }
+        var broken = Data(japanese.utf8)
+        broken.append(contentsOf: [0xFF, 0x0A])
+        let piped = PipedText(broken)
+        expectEqual(piped.text, japanese + "\u{FFFD}\n", "one broken byte does not drop the log")
+        expectEqual(piped.reading, .replacedCharacters, "and is reported")
+        expect(PipedText(Data("abc\u{1B}[31m".utf8)).text.hasPrefix("abc"), "ASCII")
+        let latin = PipedText(Data([0x61, 0xE9, 0x20, 0x62]))
+        expect(latin.text.hasPrefix("a") && latin.notice != nil, "other encodings are not dropped silently: \(latin)")
     }
 
     /// 利用者のキーチェーンには触れないよう，CI でだけ確かめる．
@@ -3912,7 +3987,7 @@ struct QuickMemoTestsRunner {
 
         try file.save(SendHistory())
         expect(!FileManager.default.fileExists(atPath: file.url.path), "an empty history leaves no file")
-        try file.delete()
+        try file.deleteAll()
     }
 
     private mutating func testTerminalReadRoute() {
@@ -4442,6 +4517,80 @@ struct QuickMemoTestsRunner {
             response.append(contentsOf: buffer[0..<count])
         }
         return response
+    }
+
+    /// 届いた依頼を送り直すと，同じ文章が二重に加わる．
+    private mutating func testIPCDeliversOnce() throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var value: Int { lock.withLock { count } }
+            func increment() { lock.withLock { count += 1 } }
+        }
+        let base = "/tmp/qm-test-once-\(getpid())"
+        let sock = "\(base)/ipc.sock"
+        defer { _ = Darwin.rmdir(base) }
+        let client = IPCClient(socketPath: sock)
+        func failure(_ body: () throws -> Void) -> IPCSocketError? {
+            do {
+                try body()
+                return nil
+            } catch {
+                return error as? IPCSocketError
+            }
+        }
+
+        expectEqual(try client.isServerRunning(), false, "no socket means that the app is not running")
+        let notRunning = failure { _ = try client.sendWhenReady(IPCRequest(command: .open), readyTimeout: 0.1, responseTimeoutMs: 100) }
+        expect(notRunning?.isNotRunning == true, "gives up when the app never starts")
+        expect(IPCSocketError.connectFailed(EPERM).isBlocked, "a sandbox is not mistaken for a stopped app")
+        expect(!IPCSocketError.connectFailed(EPERM).isNotRunning, "nor treated as one")
+
+        // 返事をしないまま，依頼だけを受け取るアプリ．
+        let calls = Counter()
+        let silent = IPCServer(socketPath: sock) { request, _ in
+            if request.command == .open { calls.increment() }
+        }
+        try silent.start()
+        let slow = failure {
+            _ = try client.sendWhenReady(IPCRequest(command: .open, text: "一度だけ"), readyTimeout: 2, responseTimeoutMs: 200)
+        }
+        if case .noResponse = slow {} else { expect(false, "a slow app is reported as such: \(String(describing: slow))") }
+        expectEqual(calls.value, 1, "a delivered request is not sent again")
+        expectEqual(try client.isServerRunning(), true, "a slow app is still running")
+        silent.stop()
+
+        // 少し遅れて受け付けを始めるアプリ．
+        let late = IPCServer(socketPath: sock) { _, reply in
+            calls.increment()
+            reply(IPCResponse(ok: true))
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { try? late.start() }
+        let response = try client.sendWhenReady(IPCRequest(command: .open, text: "起動直後"), readyTimeout: 5, responseTimeoutMs: 2_000)
+        expect(response.ok && calls.value == 2, "waits until the app is ready, then sends once")
+        late.stop()
+    }
+
+    private mutating func testIPCSizeLimit() throws {
+        let base = "/tmp/qm-test-size-\(getpid())"
+        let sock = "\(base)/ipc.sock"
+        let large = String(repeating: "a", count: IPCLimits.maxMessageBytes)
+        let server = IPCServer(socketPath: sock) { _, reply in reply(IPCResponse(ok: true, text: large)) }
+        try server.start()
+        defer {
+            server.stop()
+            _ = Darwin.rmdir(base)
+        }
+        let client = IPCClient(socketPath: sock)
+        do {
+            _ = try client.send(IPCRequest(command: .open, text: large))
+            expect(false, "a request over the limit is refused")
+        } catch {
+            if case IPCSocketError.tooLarge = error {} else { expect(false, "the reason is the size: \(error)") }
+        }
+        let response = try client.send(IPCRequest(command: .print), timeoutMs: 5_000)
+        expect(!response.ok && response.text == nil, "a memo over the limit is not cut off silently")
+        expectEqual(response.message, IPCSocketError.tooLarge.errorDescription, "and the reason is given")
     }
 
     private mutating func testIPCMalformedRequests() throws {

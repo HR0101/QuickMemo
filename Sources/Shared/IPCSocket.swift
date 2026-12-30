@@ -11,9 +11,34 @@ public enum IPCSocketError: Error, LocalizedError {
     case ioFailed(String)
     case invalidResponse
     case untrustedPeer
+    /// 依頼は届いたが，時間内に返事がない．
+    case noResponse
+    /// 1 回のやり取りの上限を超えている．
+    case tooLarge
+
+    /// QuickMemo が起動していないか．サンドボックスなどで止められたときは含まない．
+    public var isNotRunning: Bool {
+        switch self {
+        case .connectFailed(let code): return code == ENOENT || code == ECONNREFUSED
+        default: return false
+        }
+    }
+
+    /// AI CLI のサンドボックスなどで，通信を止められたか．
+    public var isBlocked: Bool {
+        switch self {
+        case .connectFailed(let code), .socketCreateFailed(let code): return code == EPERM || code == EACCES
+        default: return false
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
+        case _ where isBlocked:
+            return L10n.tr(
+                ja: "QuickMemo への接続が止められました．AI CLI などのサンドボックスの中では使えないことがあります",
+                en: "The connection to QuickMemo was blocked. It may not be available inside a sandbox, such as an AI CLI's"
+            )
         case .socketPathTooLong(let path):
             return "Socket path too long: \(path)"
         case .insecureDirectory(let path):
@@ -32,8 +57,24 @@ public enum IPCSocketError: Error, LocalizedError {
             return "Invalid IPC response"
         case .untrustedPeer:
             return "The other end of the socket belongs to another user"
+        case .noResponse:
+            return L10n.tr(
+                ja: "QuickMemo から返事がありません．macOS の許可の画面が出ていないか確認してください",
+                en: "QuickMemo did not answer. Check whether macOS is asking for permission"
+            )
+        case .tooLarge:
+            let limit = IPCLimits.maxMessageBytes / 1024
+            return L10n.tr(
+                ja: "一度に扱える大きさ（\(limit) KB）を超えています．文章を分けるか，--page でページを選んでください",
+                en: "This is over the \(limit) KB limit for one command. Split the text, or choose a page with --page"
+            )
         }
     }
+}
+
+public enum IPCLimits {
+    /// 1 回の依頼と返事の上限．JSON にしたときの大きさで数える．
+    public static let maxMessageBytes = 1_048_576
 }
 
 private func makeUnixAddress(path: String) throws -> sockaddr_un {
@@ -139,6 +180,7 @@ public final class IPCClient: Sendable {
         let encoder = JSONEncoder()
         var payload = try encoder.encode(request)
         payload.append(0x0A) // newline delimiter
+        guard payload.count <= IPCLimits.maxMessageBytes else { throw IPCSocketError.tooLarge }
 
         try payload.withUnsafeBytes { rawBuf in
             guard let base = rawBuf.baseAddress else { return }
@@ -155,10 +197,12 @@ public final class IPCClient: Sendable {
 
         var responseData = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while responseData.count < 1_048_576 {
+        while true {
+            guard responseData.count < IPCLimits.maxMessageBytes else { throw IPCSocketError.tooLarge }
             let n = Darwin.read(fd, &buffer, buffer.count)
             if n < 0 {
                 if errno == EINTR { continue }
+                if errno == EAGAIN || errno == EWOULDBLOCK { throw IPCSocketError.noResponse }
                 throw IPCSocketError.ioFailed("read failed: \(String(cString: strerror(errno)))")
             }
             if n == 0 {
@@ -185,6 +229,38 @@ public final class IPCClient: Sendable {
             return false
         }
     }
+
+    /// 起動しているか．返事が遅いだけのときも true を返す．通信を止められたときは，起動しているか分からないため失敗する．
+    public func isServerRunning() throws -> Bool {
+        do {
+            _ = try send(IPCRequest(command: .ping), timeoutMs: 300)
+            return true
+        } catch let error as IPCSocketError where error.isNotRunning {
+            return false
+        } catch let error as IPCSocketError where error.isBlocked {
+            throw error
+        } catch {
+            return true
+        }
+    }
+
+    /// 起動した直後のアプリが受け付けを始めるのを待って送る．
+    /// 一度届いた依頼は，返事がなくても後で実行されるため，送り直さない．
+    public func sendWhenReady(
+        _ request: IPCRequest, readyTimeout: TimeInterval, responseTimeoutMs: Int
+    ) throws -> IPCResponse {
+        let deadline = Date().addingTimeInterval(readyTimeout)
+        while true {
+            do {
+                return try send(request, timeoutMs: responseTimeoutMs)
+            } catch let error as IPCSocketError where error.isNotRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: Self.retryInterval)
+            }
+        }
+    }
+
+    /// 起動を待つ間に，つなぎ直す間隔（秒）．
+    private static let retryInterval: TimeInterval = 0.025
 }
 
 public final class IPCServer: @unchecked Sendable {
@@ -329,7 +405,7 @@ public final class IPCServer: @unchecked Sendable {
             var data = Data()
             var buffer = [UInt8](repeating: 0, count: 4096)
             var foundNewline = false
-            while data.count < 1_048_576 {
+            while data.count < IPCLimits.maxMessageBytes {
                 let n = Darwin.read(clientFD, &buffer, buffer.count)
                 if n < 0 {
                     if errno == EINTR { continue }
@@ -350,6 +426,11 @@ public final class IPCServer: @unchecked Sendable {
                 defer { Darwin.close(clientFD) }
                 guard var encoded = try? JSONEncoder().encode(response) else { return }
                 encoded.append(0x0A)
+                if encoded.count > IPCLimits.maxMessageBytes {
+                    let refusal = IPCResponse(ok: false, message: IPCSocketError.tooLarge.errorDescription)
+                    guard let short = try? JSONEncoder().encode(refusal) else { return }
+                    encoded = short + [0x0A]
+                }
                 encoded.withUnsafeBytes { rawBuf in
                     guard let base = rawBuf.baseAddress else { return }
                     var offset = 0

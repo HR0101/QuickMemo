@@ -1,9 +1,11 @@
-.PHONY: build test install package clean
+.PHONY: build test test-shared test-window install package clean
 
 build:
 	bash scripts/build.sh
 
-test:
+test: test-shared test-window
+
+test-shared:
 	mkdir -p build
 	swiftc -swift-version 6 -framework Foundation \
 		Sources/Shared/L10n.swift \
@@ -51,6 +53,16 @@ test:
 		Tests/QuickMemoTests.swift \
 		-o build/quick-memo-tests
 	./build/quick-memo-tests
+
+# アプリの起動処理（main.swift）を除いてまとめ，見えないウインドウで確かめる．
+test-window:
+	mkdir -p build
+	swiftc -swift-version 6 -framework AppKit -framework Carbon -framework SwiftUI -framework ServiceManagement \
+		$(wildcard Sources/Shared/*.swift) \
+		$(filter-out %/main.swift,$(wildcard Sources/QuickMemoApp/*.swift)) \
+		Tests/MemoWindowTests.swift \
+		-o build/quick-memo-window-tests
+	./build/quick-memo-window-tests
 
 install: build
 	bash scripts/install.sh
