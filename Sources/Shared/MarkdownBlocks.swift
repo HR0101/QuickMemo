@@ -55,6 +55,23 @@ public struct MarkdownRun: Sendable, Equatable {
     }
 }
 
+/// 元の文章で装飾が付く範囲（UTF-16 単位）．記号を残したまま表示する編集画面で使う．
+struct MarkdownSpan: Equatable {
+    /// 記号を含む範囲．
+    var range: NSRange
+    /// 記号を含まない範囲．
+    var content: NSRange
+    var style: MarkdownRun.Style = []
+    var isLink = false
+
+    fileprivate func shifted(by offset: Int) -> MarkdownSpan {
+        var result = self
+        result.range.location += offset
+        result.content.location += offset
+        return result
+    }
+}
+
 // MARK: - ブロックの解析
 
 /// メモ向けの Markdown 解析．解釈できない記法は，消さずに元の文字のまま残す．
@@ -78,6 +95,8 @@ public enum MarkdownParser {
     }
 
     private static let tabWidth = 4
+    /// `[ ]` の長さ．
+    private static let checkboxLength = 3
     /// 親の項目からこの幅以上字下げされていれば，子の項目とみなす．
     private static let nestedIndent = 2
     /// 引用の入れ子がこれより深いときは，残りの `>` を文字として扱う．
@@ -99,7 +118,7 @@ public enum MarkdownParser {
     /// 指定した位置のチェックボックスを切り替える置き換え．そこにチェックボックスがなければ nil．
     public static func checkboxToggle(at offset: Int, in text: String) -> (range: NSRange, replacement: String)? {
         let source = text as NSString
-        let range = NSRange(location: offset, length: 3)
+        let range = NSRange(location: offset, length: checkboxLength)
         guard offset >= 0, NSMaxRange(range) <= source.length else { return nil }
         switch source.substring(with: range) {
         case "[ ]": return (range, "[x]")
@@ -351,6 +370,7 @@ extension MarkdownParser {
         var role: Role
         /// コードブロックの行か．開始と終了の行も含む．
         var isCode = false
+        var isTable = false
         /// 閉じられていないコードブロックの開始行か．後ろの行は，すべてコードになっている．
         var opensUnclosedCode = false
     }
@@ -381,6 +401,7 @@ extension MarkdownParser {
                 result[index].opensUnclosedCode = fence.lines.count == fence.nextIndex - index - 1
             } else if let table = table(at: index, in: lines) {
                 append(index..<table.nextIndex, indent: indent)
+                for row in index..<table.nextIndex { result[row].isTable = true }
             } else if match(ruleRegex, line.text) == nil, let item = listLine(line) {
                 let role = OutlineLine.Role.item(marker: item.marker, text: item.text)
                 result.append(OutlineLine(text: line.text, offset: line.offset, indent: item.indent, role: role))
@@ -392,6 +413,75 @@ extension MarkdownParser {
     }
 }
 
+// MARK: - 編集画面での見た目
+
+extension MarkdownParser {
+    /// 1 行の中で，見た目を変える範囲（行頭からの UTF-16 単位）．
+    struct LineMarkup: Equatable {
+        enum Kind: Equatable {
+            case plain
+            /// marks は `#` の範囲．
+            case heading(level: Int, marks: NSRange)
+            case quote
+            case item(marker: NSRange)
+            /// box は `[ ]` の範囲．
+            case checkbox(marker: NSRange, box: NSRange, isChecked: Bool)
+        }
+
+        var kind = Kind.plain
+        /// 行頭の記号を除いた範囲．
+        var content: NSRange
+        /// 外側の装飾が先に並ぶ．
+        var spans: [MarkdownSpan] = []
+    }
+
+    /// 閲覧モードと同じ規則で，コードブロック以外の行の見た目を調べる．
+    static func markup(of line: OutlineLine) -> LineMarkup {
+        let source = line.text as NSString
+        var markup = LineMarkup(content: NSRange(location: 0, length: source.length))
+        switch line.role {
+        case .blank:
+            return markup
+        case .item(let marker, let text):
+            markup.content = NSRange(location: source.length - text.utf16.count, length: text.utf16.count)
+            markup.kind = itemKind(marker, in: line)
+        case .other where !line.isTable:
+            let whole = markup.content
+            if let heading = headingRegex?.firstMatch(in: line.text, range: whole), heading.range(at: 2).length > 0 {
+                markup.kind = .heading(level: heading.range(at: 1).length, marks: heading.range(at: 1))
+                markup.content = heading.range(at: 2)
+            } else if let quote = quoteRegex?.firstMatch(in: line.text, range: whole) {
+                markup.kind = .quote
+                markup.content = NSRange(location: quote.range.length, length: source.length - quote.range.length)
+            }
+        case .other:
+            break
+        }
+        markup.spans = spans(in: source.substring(with: markup.content)).map { $0.shifted(by: markup.content.location) }
+        if line.isTable {
+            // セルの区切りをまたぐ装飾は，閲覧モードでは付かない．
+            markup.spans.removeAll { source.range(of: "|", range: $0.range).location != NSNotFound }
+        }
+        return markup
+    }
+
+    private static func itemKind(_ marker: MarkdownListMarker, in line: OutlineLine) -> LineMarkup.Kind {
+        let start = line.text.utf16.prefix { $0 == 0x20 || $0 == 0x09 }.count
+        switch marker {
+        case .bullet:
+            return .item(marker: NSRange(location: start, length: 1))
+        case .number(let number):
+            return .item(marker: NSRange(location: start, length: number.utf16.count))
+        case .checkbox(let isChecked, let offset):
+            return .checkbox(
+                marker: NSRange(location: start, length: 1),
+                box: NSRange(location: offset - line.offset, length: checkboxLength),
+                isChecked: isChecked
+            )
+        }
+    }
+}
+
 // MARK: - 行内の装飾の解析
 
 extension MarkdownParser {
@@ -399,6 +489,25 @@ extension MarkdownParser {
     public static func runs(in line: String) -> [MarkdownRun] {
         var scanner = InlineScanner(Array(line), style: [], url: nil)
         return scanner.scan()
+    }
+
+    /// 1 行の中で，装飾が付く範囲．`runs(in:)` と同じ規則で調べる．
+    static func spans(in line: String) -> [MarkdownSpan] {
+        let characters = Array(line)
+        var scanner = InlineScanner(characters, style: [], url: nil)
+        _ = scanner.scan()
+        guard !scanner.spans.isEmpty else { return [] }
+        // 文字の番号を，UTF-16 単位の位置に直す．
+        var offsets = [0]
+        for character in characters {
+            offsets.append(offsets[offsets.count - 1] + character.utf16.count)
+        }
+        func range(_ indexes: Range<Int>) -> NSRange {
+            NSRange(location: offsets[indexes.lowerBound], length: offsets[indexes.upperBound] - offsets[indexes.lowerBound])
+        }
+        return scanner.spans.map {
+            MarkdownSpan(range: range($0.range), content: range($0.content), style: $0.style, isLink: $0.isLink)
+        }
     }
 
     /// 開いてよいリンク先．貼り付けた文章から，ファイルや他のアプリを開かせない．
@@ -425,15 +534,27 @@ private struct InlineScanner {
         var length: Int
     }
 
+    /// 装飾が付く範囲．位置は，行頭からの文字の番号で表す．
+    struct Span {
+        var range: Range<Int>
+        var content: Range<Int>
+        var style: MarkdownRun.Style = []
+        var isLink = false
+    }
+
     private let characters: [Character]
     private let style: MarkdownRun.Style
     private let url: URL?
+    /// 行の中での，characters の先頭の位置．
+    private let origin: Int
+    private(set) var spans: [Span] = []
     private var index = 0
     private var runs: [MarkdownRun] = []
     /// 閉じる記号が見つからなかった記号．より後ろにもないため，探し直さない．
     private var unclosed: Set<Delimiter> = []
 
-    init(_ characters: [Character], style: MarkdownRun.Style, url: URL?) {
+    init(_ characters: [Character], style: MarkdownRun.Style, url: URL?, origin: Int = 0) {
+        self.origin = origin
         self.characters = characters
         self.style = style
         self.url = url
@@ -474,8 +595,21 @@ private struct InlineScanner {
     }
 
     private mutating func appendNested(_ range: Range<Int>, style extra: MarkdownRun.Style = [], url newURL: URL? = nil) {
-        var nested = InlineScanner(Array(characters[range]), style: style.union(extra), url: newURL ?? url)
+        var nested = InlineScanner(
+            Array(characters[range]), style: style.union(extra), url: newURL ?? url, origin: origin + range.lowerBound
+        )
         nested.scan().forEach { append($0) }
+        spans += nested.spans
+    }
+
+    private mutating func addSpan(
+        to end: Int, content: Range<Int>, style: MarkdownRun.Style = [], isLink: Bool = false
+    ) {
+        spans.append(Span(
+            range: (origin + index)..<(origin + end),
+            content: (origin + content.lowerBound)..<(origin + content.upperBound),
+            style: style, isLink: isLink
+        ))
     }
 
     private func runLength(at start: Int) -> Int {
@@ -505,6 +639,7 @@ private struct InlineScanner {
             code = code.dropFirst().dropLast()
         }
         append(String(code), style: .code)
+        addSpan(to: end + length, content: (index + length)..<end, style: .code)
         index = end + length
         return true
     }
@@ -547,6 +682,7 @@ private struct InlineScanner {
             index = end
             return true
         }
+        addSpan(to: closing + length, content: end..<closing, style: extra)
         appendNested(end..<closing, style: extra)
         index = closing + length
         return true
@@ -621,7 +757,9 @@ private struct InlineScanner {
         guard let destination = MarkdownParser.safeURL(target) else { return false }
         if close == open + 1 {
             append(target, url: destination)
+            addSpan(to: end + 1, content: (close + 2)..<end, isLink: true)
         } else {
+            addSpan(to: end + 1, content: (open + 1)..<close, isLink: true)
             appendNested((open + 1)..<close, url: destination)
         }
         index = end + 1
@@ -654,6 +792,7 @@ private struct InlineScanner {
             return false
         }
         append(target, url: destination)
+        addSpan(to: end + 1, content: (index + 1)..<end, isLink: true)
         index = end + 1
         return true
     }
@@ -681,6 +820,7 @@ private struct InlineScanner {
         let target = String(characters[index..<end])
         guard let destination = MarkdownParser.safeURL(target) else { return false }
         append(target, url: destination)
+        addSpan(to: end, content: index..<end, isLink: true)
         index = end
         return true
     }

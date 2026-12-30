@@ -53,6 +53,11 @@ final class MemoWindowTestsRunner {
             testSendingSecrets()
             testCopyingSecrets()
             testTemplateDialogs()
+            testHighlighting()
+            testHighlightingAfterEdits()
+            testHighlightingAfterSeveralEdits()
+            testUndoingHelperEdits()
+            testCheckboxKeysInViewMode()
             try testUnreadableHistory()
             try testUnreadableMemos()
         } catch {
@@ -222,6 +227,185 @@ final class MemoWindowTestsRunner {
     private func testTemplateDialogs() {
         let alert = TemplatesMenuController.makeAlert(message: "名前", actionTitle: "保存")
         expectEqual(alert.buttons.map(\.keyEquivalent), ["\r", "\u{1b}"], "Return confirms and Esc cancels")
+    }
+
+    // MARK: - 編集画面の見た目
+
+    private static let lookKeys: [NSAttributedString.Key] = [
+        .font, .foregroundColor, .backgroundColor, .strikethroughStyle, .strokeWidth, .obliqueness, .underlineStyle, .paragraphStyle,
+    ]
+
+    /// 組み合わせると，コードブロックや表の始まりと終わりが変わる部品．
+    private static let markdownPieces = [
+        "\n", "```", "```\n", "~~~\n", "\n\n", "- [ ] ", "- [x] ", "# ", "**", "*", "_", "`", "| a | b |\n|---|---|\n", "|", "> ",
+        "日本語", "👩‍👩‍👧", " ", "https://example.com ", "\r\n",
+    ]
+
+    private func look(of editor: MemoTextView, at index: Int) -> [NSAttributedString.Key: NSObject] {
+        let attributes = editor.textStorage?.attributes(at: index, effectiveRange: nil) ?? [:]
+        return attributes.filter { Self.lookKeys.contains($0.key) }.compactMapValues { $0 as? NSObject }
+    }
+
+    private func looks(of editor: MemoTextView) -> [[NSAttributedString.Key: NSObject]] {
+        (0..<(editor.string as NSString).length).map { look(of: editor, at: $0) }
+    }
+
+    private func testHighlighting() {
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        let text = "# 題名\n__太字__ *斜体* ~~取消~~ [題名](https://example.com)\n~~~\n# コード\n- [ ] a\n~~~\n普通"
+        open("tab", text, in: controller)
+        func at(_ part: String) -> [NSAttributedString.Key: NSObject] {
+            look(of: editor, at: (text as NSString).range(of: part).location)
+        }
+        let plain = at("普通")
+        expect(at("太字") != plain, "underscores make text bold")
+        expect(at("斜体")[.obliqueness] != nil && plain[.obliqueness] == nil, "italic text is slanted")
+        expect(at("取消")[.strikethroughStyle] != nil, "a line is drawn through")
+        let link = (text as NSString).range(of: "[題名]").location + 1
+        expect(look(of: editor, at: link)[.underlineStyle] != nil, "a link is underlined")
+        expect(at("# コード")[.backgroundColor] != nil, "tilde fences are shown as code")
+        expect(at("# コード")[.foregroundColor] == plain[.foregroundColor], "and # in them is not a heading")
+        close(controller)
+    }
+
+    /// 変わった行だけに付け直しても，すべての行に付け直したときと同じ見た目になる．
+    private func testHighlightingAfterEdits() {
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        open("tab", "# a\n```\nb\n```\n| a | b |\n|---|---|\n| *c* | d |\n\n- [ ] e\n> f", in: controller)
+        var random = SeededGenerator(state: 42)
+        var differences = 0
+        var longest = 0
+        for step in 0..<400 {
+            let length = (editor.string as NSString).length
+            let start = Int.random(in: 0...length, using: &random)
+            let count = step % 3 == 0 ? Int.random(in: 0...min(8, length - start), using: &random) : 0
+            let range = (editor.string as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: start, length: count))
+            editor.setSelectedRange(range)
+            let piece = Self.markdownPieces.randomElement(using: &random) ?? ""
+            switch step % 10 {
+            case 0: editor.insertNewline(nil)
+            case 1: editor.insertTab(nil)
+            case 2: controller.toggleChecklistLine()
+            case 3: editor.undoManager?.undo()
+            case 4: editor.deleteBackward(nil)
+            case 5:
+                // 変換の途中でも書き換わるため，確定した後にまとめて付け直す．
+                let anywhere = NSRange(location: NSNotFound, length: 0)
+                editor.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0), replacementRange: anywhere)
+                editor.setMarkedText("変", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+                editor.insertText("変換" + piece, replacementRange: anywhere)
+            default: type(piece, in: editor)
+            }
+            // 取り消しの単位を，操作ごとに分ける．
+            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+            longest = max(longest, (editor.string as NSString).length)
+            let incremental = looks(of: editor)
+            controller.applyTheme()
+            if looks(of: editor) != incremental { differences += 1 }
+        }
+        expectEqual(differences, 0, "changing only some lines gives the same look")
+        expect(longest > 300, "the memo grew long enough to have many lines")
+        close(controller)
+    }
+
+    /// 続けて何か所も書き換わった後でも，まとめて正しく付け直す．
+    private func testHighlightingAfterSeveralEdits() {
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let highlighter = MarkdownHighlighter(textView: editor)
+        let style = MemoStyle(theme: .standard, colorTag: .none, isDark: false)
+        highlighter.setLook(style: style, fontSize: 14)
+        guard let storage = editor.textStorage else { return expect(false, "the editor has a text storage") }
+        var random = SeededGenerator(state: 7)
+        var differences = 0
+        for _ in 0..<600 {
+            for _ in 0..<Int.random(in: 1...4, using: &random) {
+                let start = Int.random(in: 0...storage.length, using: &random)
+                let count = Bool.random(using: &random) ? Int.random(in: 0...min(10, storage.length - start), using: &random) : 0
+                let piece = Self.markdownPieces.randomElement(using: &random) ?? ""
+                storage.replaceCharacters(in: NSRange(location: start, length: count), with: piece)
+            }
+            highlighter.update()
+            let incremental = NSAttributedString(attributedString: storage)
+            highlighter.setLook(style: style, fontSize: 14)
+            if !incremental.isEqual(to: storage) { differences += 1 }
+        }
+        expect(storage.length > 1_000, "the text grew long enough to have many lines")
+        expectEqual(differences, 0, "several edits before an update give the same look")
+    }
+
+    /// 改行や字下げの補助は，直前の入力とは別に，カーソルの近くだけを戻せる．
+    private func testUndoingHelperEdits() {
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        open("tab", "", in: controller)
+        type("- a", in: editor)
+        runLoop()
+        editor.insertNewline(nil)
+        expectEqual(editor.string, "- a\n- ", "Return continues the list")
+        runLoop()
+        editor.undoManager?.undo()
+        expectEqual(editor.string, "- a", "undo removes only the new item")
+        editor.undoManager?.redo()
+        expectEqual(editor.string, "- a\n- ", "redo adds it again")
+        runLoop()
+        editor.insertTab(nil)
+        expectEqual(editor.string, "- a\n-   ", "Tab adds spaces")
+        controller.toggleChecklistLine()
+        close(controller)
+    }
+
+    // MARK: - 閲覧モードのキーボード操作
+
+    private func press(_ keyCode: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], in view: NSView) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ) else { return }
+        view.keyDown(with: event)
+    }
+
+    private func testCheckboxKeysInViewMode() {
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        let preview = find(MarkdownPreviewTextView.self, in: controller)
+        let command = NSMenuItem(title: "", action: #selector(MemoWindowController.toggleChecklistLine), keyEquivalent: "")
+        open("tab", "- [ ] 一\n\n```\n- [ ] コード\n```\n> - [ ] 二", in: controller)
+        controller.setViewMode(true)
+        expect(controller.validateMenuItem(command), "⌘L can be used in view mode")
+        func pressTab(_ modifiers: NSEvent.ModifierFlags = []) { press(48, "\t", modifiers, in: preview) }
+        func pressSpace() { press(49, " ", in: preview) }
+
+        pressSpace()
+        expect(!editor.string.contains("[x]"), "Space does nothing until a checkbox is selected")
+        pressTab()
+        pressSpace()
+        expectEqual(editor.string, "- [x] 一\n\n```\n- [ ] コード\n```\n> - [ ] 二", "the first checkbox is toggled")
+        pressTab()
+        controller.toggleChecklistLine()
+        expectEqual(editor.string, "- [x] 一\n\n```\n- [ ] コード\n```\n> - [x] 二", "code is skipped, and ⌘L toggles")
+        runLoop()
+        pressTab(.shift)
+        pressSpace()
+        expect(editor.string.hasPrefix("- [ ] 一"), "⇧Tab goes back")
+        runLoop()
+        editor.undoManager?.undo()
+        expect(editor.string.hasPrefix("- [x] 一"), "undo works as for a click")
+
+        open("other", "- [ ] 別のメモ", in: controller)
+        controller.setViewMode(true)
+        pressSpace()
+        expectEqual(editor.string, "- [ ] 別のメモ", "the selection does not move to another memo")
+        controller.toggleChecklistLine()
+        expectEqual(editor.string, "- [ ] 別のメモ", "⌘L first only selects")
+        controller.toggleChecklistLine()
+        expectEqual(editor.string, "- [x] 別のメモ", "and then toggles")
+
+        open("plain", "文章", in: controller)
+        controller.setViewMode(true)
+        expect(!controller.validateMenuItem(command), "⌘L is off without a checkbox")
+        close(controller)
     }
 
     // MARK: - コマンドの対象
@@ -556,5 +740,15 @@ final class MemoWindowTestsRunner {
         nextSaver.setRetention(.off)
         expectEqual(nextSaver.damagedFileURLs, [], "turning saving off removes it too")
         close(nextController)
+    }
+}
+
+/// 失敗したときに同じ順番で試し直せる，種を決めた乱数．
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state ^ (state >> 33)
     }
 }

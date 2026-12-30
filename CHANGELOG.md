@@ -5,9 +5,16 @@
 ### Added
 - Keys for PyPI, Docker, SendGrid, DigitalOcean, Databricks, Shopify, Notion, Linear, Atlassian, Groq, xAI, Replicate, Perplexity, and Google OAuth are recognized as secrets.
 - `⇧⌘↩` asks before sending text that contains a secret, and pasting one with `⌘↩` shows a notice.
+- In view mode, `Tab` and `⇧Tab` select a checkbox, and `Space` or `⌘L` toggles it.
+- Edit mode now shows italic, strikethrough, links, and `__bold__`, following the same rules as view mode.
 - `terraform destroy`, `kubectl delete`, `gh repo delete`, `git branch -D`, `docker system prune`, `find -delete`, `aws s3 rm --recursive`, and similar commands are confirmed before they are run.
 
+### Changed
+- Typing in a long memo is much faster: only the lines that changed are redrawn.
+- `⌘Z` after `Return`, `Tab`, or `⌘L` undoes only that change, near the cursor.
+
 ### Fixed
+- Clicking `- [ ]` inside a code block rewrote the code, and lines in `~~~` blocks looked like headings in edit mode.
 - Runs of variation selectors and joiners, direction marks, and invisible operators, which can hide text from you, are removed before sending.
 - `⇧⌘C`, `m -y`, and the copy button of a code block ask clipboard history apps not to keep a secret, and do not send it to your other devices.
 - In Japanese, `Esc` did not cancel the dialogs for naming and replacing a template.

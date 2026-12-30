@@ -280,23 +280,24 @@ final class MemoTextView: NSTextView {
         needsDisplay = true
     }
 
+    /// 変わる部分だけを，直前の入力とは別に ⌘Z で戻せるように書き換える．
+    /// - Parameter newSelection: 書き換えた後に選ぶ範囲．省略すると，カーソルを末尾に置く．
     func replaceFullTextUndoably(_ newText: String, newSelection: NSRange? = nil) {
-        let fullRange = NSRange(location: 0, length: (string as NSString).length)
-        let didNotifyViaDelegate: Bool
-        if shouldChangeText(in: fullRange, replacementString: newText) {
-            replaceCharacters(in: fullRange, with: newText)
-            didChangeText()
-            didNotifyViaDelegate = true
-        } else {
-            string = newText
-            didNotifyViaDelegate = false
+        var didNotifyViaDelegate = true
+        if let change = EditorTextHelpers.changedPart(from: string, to: newText) {
+            breakUndoCoalescing()
+            if shouldChangeText(in: change.range, replacementString: change.replacement) {
+                replaceCharacters(in: change.range, with: change.replacement)
+                didChangeText()
+            } else {
+                string = newText
+                didNotifyViaDelegate = false
+            }
         }
-        if let newSelection {
-            let len = (string as NSString).length
-            let loc = min(max(0, newSelection.location), len)
-            let selLen = min(max(0, newSelection.length), len - loc)
-            setSelectedRange(NSRange(location: loc, length: selLen))
-        }
+        let length = (string as NSString).length
+        let selection = newSelection ?? NSRange(location: length, length: 0)
+        let location = min(max(0, selection.location), length)
+        setSelectedRange(NSRange(location: location, length: min(max(0, selection.length), length - location)))
         if !didNotifyViaDelegate {
             onTextMutated?()
         }
@@ -379,6 +380,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private let panel: MemoPanel
     private let textView: MemoTextView
+    private let highlighter: MarkdownHighlighter
     private let scrollView: NSScrollView
     private let preview = MarkdownPreview()
     private let paper: MemoPaperView
@@ -1494,6 +1496,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             defer: false
         )
         self.textView = MemoTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 284))
+        self.highlighter = MarkdownHighlighter(textView: textView)
         if !AppPreferences.shared.hasSentText {
             textView.placeholderText = MemoTextView.firstStepsPlaceholder
         }
@@ -1857,7 +1860,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             .paragraphStyle: paragraphStyle,
         ]
         textView.placeholderAttributes = style.placeholderAttributes(fontSize: fontSize)
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.setLook(style: style, fontSize: fontSize)
         textView.needsDisplay = true
         paper.update(style: style, fontSize: fontSize)
     }
@@ -2996,7 +2999,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func toggleChecklistLine() {
-        guard !textView.hasMarkedText(), !isViewMode else { return }
+        guard !isViewMode else {
+            preview.textView.toggleFocusedCheckbox()
+            return
+        }
+        guard !textView.hasMarkedText() else { return }
         let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
     }
@@ -3372,7 +3379,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case #selector(toggleCollapse):
             menuItem.state = isCollapsed ? .on : .off
             return true
-        case #selector(toggleChecklistLine), #selector(applyMarkdownMark(_:)):
+        case #selector(toggleChecklistLine):
+            return !isViewMode || preview.textView.hasCheckbox
+        case #selector(applyMarkdownMark(_:)):
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
@@ -3441,6 +3450,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         loadedPageID = session.currentPage.id
         // 待っていた文章は，すでに元のメモへ保存してある．
         pendingCommandTexts = []
+        preview.textView.clearCheckboxFocus()
         textView.string = session.currentPage.text
         resolveStyle(for: session.colorTag)
         applyEditorBaseFormatting()
@@ -3580,7 +3590,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isApplyingProgrammaticState = true
         textView.replaceFullTextUndoably(buf.text)
         isApplyingProgrammaticState = false
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.update()
         refreshPreview()
         // 追記した文章が見えるようにする．
         preview.scrollY = replace ? 0 : .greatestFiniteMagnitude
@@ -3828,7 +3838,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             updateSelectionStatus(text: session.currentPage.text)
             updateSecretWarning()
         }
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.update()
         textView.needsDisplay = true
         refreshPreview()
         onStateChanged?()

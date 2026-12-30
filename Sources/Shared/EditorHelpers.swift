@@ -269,30 +269,55 @@ public enum EditorTextHelpers {
         }
     }
 
+    /// 指定した位置にあるチェックボックスを切り替える置き換え．コードブロックの中の `- [ ]` は，ただの文字として扱う．
     public static func toggleCheckboxIfHit(
         at charIndex: Int,
         in text: String
     ) -> (replaceRange: NSRange, replacement: String)? {
         let ns = text as NSString
         guard charIndex >= 0 && charIndex < ns.length else { return nil }
+        // クリックした文字の近くに `[` がなければ，全体を調べない．
+        let boxLength = 3
+        let nearby = NSRange(location: max(0, charIndex - boxLength + 1), length: min(charIndex + 1, boxLength))
+        guard ns.range(of: "[", range: nearby).location != NSNotFound else { return nil }
 
-        let lineRange = ns.lineRange(for: NSRange(location: charIndex, length: 0))
-        let rawLine = ns.substring(with: lineRange)
-        let lineBody = rawLine.hasSuffix("\n") ? String(rawLine.dropLast()) : rawLine
-        guard let match = firstMatch(#"^[ \t]*[-*]\s+(\[( |x|X)\])"#, in: lineBody) else {
-            return nil
+        for line in MarkdownParser.outline(of: text) where line.offset <= charIndex {
+            guard case .item(.checkbox(_, let offset), _) = line.role,
+                  (offset..<(offset + boxLength)).contains(charIndex),
+                  let toggle = MarkdownParser.checkboxToggle(at: offset, in: text)
+            else { continue }
+            return (toggle.range, toggle.replacement)
         }
+        return nil
+    }
 
-        let boxLocalRange = match.range(at: 1)
-        let boxGlobalRange = NSRange(location: lineRange.location + boxLocalRange.location, length: boxLocalRange.length)
-        // Allow clicking directly on `[`, space/`x`, or `]`
-        guard charIndex >= boxGlobalRange.location && charIndex < NSMaxRange(boxGlobalRange) else {
-            return nil
+    /// 書き換えで実際に変わる部分．同じ文章なら nil．
+    /// 全体を置き換えると，長いメモでは表示の計算に時間がかかり，⌘Z でも離れた場所まで選ばれる．
+    static func changedPart(from old: String, to new: String) -> (range: NSRange, replacement: String)? {
+        let oldUnits = Array(old.utf16)
+        let newUnits = Array(new.utf16)
+        // String の == は，濁点を分けて書いた文字も同じとみなすため，使わない．
+        guard oldUnits != newUnits else { return nil }
+        let shared = min(oldUnits.count, newUnits.count)
+        var start = 0
+        while start < shared, oldUnits[start] == newUnits[start] { start += 1 }
+        var tail = 0
+        while tail < shared - start, oldUnits[oldUnits.count - 1 - tail] == newUnits[newUnits.count - 1 - tail] { tail += 1 }
+
+        // 絵文字や濁点の付いた文字の途中で分けない．
+        let texts = [old as NSString, new as NSString]
+        func boundary(before index: Int) -> Int {
+            texts.map { index < $0.length ? $0.rangeOfComposedCharacterSequence(at: index).location : index }.min() ?? index
         }
-
-        let currentBox = ns.substring(with: boxGlobalRange)
-        let nextBox = (currentBox == "[ ]") ? "[x]" : "[ ]"
-        return (boxGlobalRange, nextBox)
+        while boundary(before: start) < start { start = boundary(before: start) }
+        while tail > 0, texts.contains(where: {
+            $0.rangeOfComposedCharacterSequence(at: $0.length - tail).location != $0.length - tail
+        }) {
+            tail -= 1
+        }
+        let range = NSRange(location: start, length: oldUnits.count - tail - start)
+        let replacement = texts[1].substring(with: NSRange(location: start, length: newUnits.count - tail - start))
+        return (range, replacement)
     }
 
     public static func appleScriptStringLiteral(_ value: String) -> String {

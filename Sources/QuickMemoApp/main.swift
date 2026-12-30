@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindowController: SettingsWindowController?
     /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
     private var isHotkeyPending = false
+    private var isStatusMenuOpen = false
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let controller = MemoWindowController { [weak self] in
             self?.updateTabTracking()
             self?.memoSaver?.scheduleSave()
-            self?.refreshStatusMenuItems()
+            self?.refreshStatusItem()
             self?.settingsWindowController?.refresh()
         }
         controller.onSettingsRequested = { [weak self] tab in
@@ -471,6 +472,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addSubmenu(submenu, to: menu, title: L10n.tr(ja: "消したメモを現在のタブに戻す", en: "Restore Deleted Memo to Current Tab"))
     }
 
+    /// 文字を入力するたびに呼ばれるため，メニューの項目は，開いている間だけ作り直す．
+    private func refreshStatusItem() {
+        if isStatusMenuOpen {
+            refreshStatusMenuItems()
+        } else if let windowController {
+            updateStatusIcon(isPrivacyModeOn: windowController.isPrivacyModeOn)
+        }
+    }
+
     /// メモが出ない理由に気付けるよう，プライバシーモード中はアイコンを変える．
     private func updateStatusIcon(isPrivacyModeOn: Bool) {
         let description = isPrivacyModeOn
@@ -486,7 +496,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusMenuItems()
     }
 
+    func menuDidClose(_ menu: NSMenu) {
+        isStatusMenuOpen = false
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
+        isStatusMenuOpen = true
         withCurrentTab { [weak self] in
             self?.refreshStatusMenuItems()
         }

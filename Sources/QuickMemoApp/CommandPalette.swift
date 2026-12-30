@@ -661,6 +661,7 @@ struct ShortcutGroup {
                 ShortcutRow(title: L10n.tr(ja: "行を上 / 下に複製", en: "Duplicate Lines Above / Below"), keys: "⌥⇧↑ / ⌥⇧↓"),
                 ShortcutRow(title: L10n.tr(ja: "字下げ / 戻す", en: "Indent / Unindent"), keys: "⇥ / ⇧⇥"),
                 ShortcutRow(title: L10n.tr(ja: "選んだ文字に URL を貼ってリンクに", en: "Paste URL onto Text to Link It"), keys: "⌘V"),
+                ShortcutRow(title: L10n.tr(ja: "閲覧モードで項目を選ぶ / 切り替え", en: "Select / Check Item in View Mode"), keys: "⇥ / space"),
             ]
         case .pages:
             let colors = items.filter { $0.action == #selector(MemoWindowController.selectColorTagFromMenu(_:)) }

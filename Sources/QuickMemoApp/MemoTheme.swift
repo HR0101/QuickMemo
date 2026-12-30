@@ -115,6 +115,9 @@ struct MemoStyle {
     /// 太字の書体がないときの線の太さ．文字の大きさに対する割合（%）で，負の値は塗りも残す．
     private var boldStrokeWidth: CGFloat = 0
 
+    /// 日本語には斜体の書体がないため，文字を傾けて表す．
+    static let italicSlant = 0.18
+
     init(theme: MemoTheme, colorTag: MemoColorTag, isDark: Bool) {
         // 暗い画面で白い板だけがまぶしくならないよう，黒板に変える．
         let theme = theme == .whiteboard && isDark ? .blackboard : theme

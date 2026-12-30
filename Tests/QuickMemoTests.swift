@@ -135,6 +135,9 @@ struct QuickMemoTestsRunner {
             try testTabNames()
             testDetachSession()
             testHasTabMemo()
+            testMarkdownSpans()
+            testLineMarkup()
+            testChangedPart()
             testOutgoingText()
             testRiskyCommands()
             testDeletedMemoHistory()
@@ -272,6 +275,19 @@ struct QuickMemoTestsRunner {
 
         let hit = EditorTextHelpers.toggleCheckboxIfHit(at: 3, in: "- [ ] クリック")
         expectEqual(hit?.replacement, "[x]", "click on [ ] toggles to [x]")
+        for (text, name) in [
+            ("```\n- [ ] a\n```", "a code block"), ("~~~\n- [ ] a\n~~~", "a tilde code block"), ("```\n- [ ] a", "an unclosed code block"),
+        ] {
+            let offset = (text as NSString).range(of: "[ ]").location
+            expect(EditorTextHelpers.toggleCheckboxIfHit(at: offset, in: text) == nil, "a box in \(name) is not rewritten")
+        }
+        let afterCode = "```\n- [ ] a\n```\n  - [x] b"
+        let afterOffset = (afterCode as NSString).range(of: "[x]").location
+        for position in 0..<3 {
+            let hit = EditorTextHelpers.toggleCheckboxIfHit(at: afterOffset + position, in: afterCode)
+            expect(hit?.replaceRange == NSRange(location: afterOffset, length: 3) && hit?.replacement == "[ ]", "a box after a code block works")
+        }
+        expect(EditorTextHelpers.toggleCheckboxIfHit(at: 2, in: "- [x](https://example.com)") == nil, "a link is not a checkbox")
         let miss = EditorTextHelpers.toggleCheckboxIfHit(at: 7, in: "- [ ] クリック")
         expect(miss == nil, "click outside checkbox does not toggle")
 
@@ -3638,6 +3654,77 @@ struct QuickMemoTestsRunner {
             store.updateSession(MemoSession(contextID: "ghostty:a", isOpen: true))
             expect(store.hasTabMemo, "\(independent): a tab's memo is still followed")
         }
+    }
+
+    /// 編集画面の装飾が，閲覧モードと同じ文字に付く．
+    private mutating func testMarkdownSpans() {
+        func check(_ line: String, _ expected: [(String, MarkdownRun.Style, isLink: Bool)]) {
+            let source = line as NSString
+            let spans = MarkdownParser.spans(in: line)
+            expectEqual(spans.map { source.substring(with: $0.content) }, expected.map(\.0), "contents of \(line)")
+            expectEqual(spans.map(\.style), expected.map(\.1), "styles of \(line)")
+            expectEqual(spans.map(\.isLink), expected.map(\.isLink), "links of \(line)")
+            expect(spans.allSatisfy { NSIntersectionRange($0.range, $0.content) == $0.content }, "marks surround the content")
+            let runs = MarkdownParser.runs(in: line)
+            for style in [MarkdownRun.Style.bold, .italic, .strikethrough, .code] {
+                expectEqual(spans.contains { $0.style.contains(style) }, runs.contains { $0.style.contains(style) }, "both modes agree on \(line)")
+            }
+            expectEqual(spans.contains(where: \.isLink), runs.contains { $0.url != nil }, "both modes agree on links in \(line)")
+        }
+        check("普通の文章", [])
+        check("**「重要」**です", [("「重要」", .bold, false)])
+        check("__太字__ と *斜体* と ~~取り消し~~", [("太字", .bold, false), ("斜体", .italic, false), ("取り消し", .strikethrough, false)])
+        check("👩‍👩‍👧 `code **a**` か\u{3099}", [("code **a**", .code, false)])
+        check("**太字の *斜体***", [("太字の *斜体*", .bold, false), ("斜体", .italic, false)])
+        check("***両方***", [("両方", [.bold, .italic], false)])
+        check("[**題名** 1](https://example.com)", [("**題名** 1", [], true), ("題名", .bold, false)])
+        check("<https://example.com> と https://example.com/a。", [("https://example.com", [], true), ("https://example.com/a", [], true)])
+        check("[](https://example.com)", [("https://example.com", [], true)])
+        for line in ["2*3*4", "snake_case_name", "\\*a\\*", "** a **", "`a", "[a](file:///etc)", "a * b * c", "***"] {
+            check(line, [])
+        }
+        expectEqual(MarkdownParser.spans(in: "あ**b**").first?.range, NSRange(location: 1, length: 5), "the range includes the marks")
+        expectEqual(MarkdownParser.spans(in: "😀**b**").first?.range, NSRange(location: 2, length: 5), "positions are in UTF-16")
+    }
+
+    private mutating func testLineMarkup() {
+        func markup(_ text: String, line: Int = 0) -> MarkdownParser.LineMarkup {
+            MarkdownParser.markup(of: MarkdownParser.outline(of: text)[line])
+        }
+        expectEqual(markup("## **a** ##").kind, .heading(level: 2, marks: NSRange(location: 0, length: 2)), "a heading")
+        expectEqual(markup("## **a** ##").spans.first?.range, NSRange(location: 3, length: 5), "bold in a heading")
+        expectEqual(markup("#a").kind, .plain, "a tag is not a heading")
+        expectEqual(markup("> *a*").kind, .quote, "a quote")
+        expectEqual(markup("  12. a").kind, .item(marker: NSRange(location: 2, length: 3)), "a number")
+        expectEqual(
+            markup("\t- [x] ~~a~~").kind,
+            .checkbox(marker: NSRange(location: 1, length: 1), box: NSRange(location: 3, length: 3), isChecked: true), "a checkbox"
+        )
+        expectEqual(markup("\t- [x] ~~a~~").spans.first?.content, NSRange(location: 9, length: 1), "a style in an item")
+        let table = "| **a** | *b | c* |\n|---|---|---|"
+        expectEqual(markup(table).spans.map(\.content), [NSRange(location: 4, length: 1)], "a style does not cross table cells")
+        expectEqual(MarkdownParser.outline(of: "~~~\n# a\n~~~\n# b").map(\.isCode), [true, true, true, false], "tilde fences are code")
+    }
+
+    private mutating func testChangedPart() {
+        func check(_ old: String, _ new: String, _ range: NSRange?, _ replacement: String? = nil) {
+            let change = EditorTextHelpers.changedPart(from: old, to: new)
+            expectEqual(change?.range, range, "the changed range of \(old) → \(new)")
+            expectEqual(change?.replacement, replacement, "the new part of \(old) → \(new)")
+            if let change {
+                let result = (old as NSString).replacingCharacters(in: change.range, with: change.replacement)
+                expect(Array(result.utf16) == Array(new.utf16), "the result is the same as replacing everything")
+            }
+        }
+        check("abc", "abc", nil)
+        check("abc", "axc", NSRange(location: 1, length: 1), "x")
+        check("aaa", "aa", NSRange(location: 2, length: 1), "")
+        check("", "あ", NSRange(location: 0, length: 0), "あ")
+        check("- a\n- b", "- a\n- [ ] b", NSRange(location: 6, length: 0), "[ ] ")
+        check("a😀b", "a😁b", NSRange(location: 1, length: 2), "😁")
+        check("か\u{3099}い", "かい", NSRange(location: 0, length: 2), "か")
+        check("\u{304C}", "か\u{3099}", NSRange(location: 0, length: 1), "か\u{3099}")
+        check("👩‍👩‍👧x", "👩‍👩‍👦x", NSRange(location: 0, length: 8), "👩‍👩‍👦")
     }
 
     private mutating func testOutgoingText() {

@@ -134,7 +134,8 @@ To see this list in the app, press `⌘/` in a memo or choose **Keyboard Shortcu
 | | `⇧⌥↑` / `⇧⌥↓` | Duplicate lines above / below |
 | | `⌘V` a URL onto selected text | Turn the text into a link (`[text](URL)`) |
 | | `⌘E` | Switch between edit mode and view mode |
-| | `Tab` / `⇧Tab` | Indent / unindent lines |
+| | `Tab` / `⇧Tab` | Indent / unindent lines (in view mode, select the next / previous checkbox) |
+| | `Space` / `⌘L` in view mode | Toggle the selected checkbox |
 | | `⌘F` / `⌘G` | Find / Find next |
 | | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
 | **Sub-Pages & Tags** | `⌘T` / `⌘⇧W` | Add sub-page (up to 5 per tab) / Close current sub-page |
@@ -319,10 +320,10 @@ At send: feat/auth @ a1b2c3d → Now: +4 files
 
 Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
 
-- **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
+- **Edit mode**: edit the Markdown directly. Headings, bold, italic, strikethrough, links, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
   - Bold and the other marks apply to the selected text. With nothing selected, an empty pair is inserted around the cursor. With several lines selected, each line is marked after its list or heading marks.
   - A URL pasted onto text in code or in an existing link replaces the text instead of making a link.
-- **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
+- **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still toggle checkboxes: click one, or select it with `Tab` / `⇧Tab` and press `Space` or `⌘L` (`⌘Z` undoes it).
   - Each code block has its language (such as `bash`, written after the opening fence) and a copy button at the top right. Only the code is copied. The last line break is left out, so a one-line command pasted into a terminal waits until you press `Enter`.
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
 - **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.
