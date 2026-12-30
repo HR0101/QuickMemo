@@ -32,7 +32,8 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 - **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running. They start hidden, so run `!m` in a tab to show its memo.
 - **After the terminal quits**: Even when saving is off, memos remain as long as QuickMemo keeps running. Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
-- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
+- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file and the send history, after asking you.
+- **Expiry**: The period starts when you last opened or edited a memo. After that, the memo is removed from the saved file. A memo on screen is kept even if you have not edited it.
 
 ### If a saved file cannot be read
 
@@ -81,9 +82,10 @@ While saving memos is on, text you send to a terminal is kept for the same perio
 A memo that contains an API key or a private key is automatically kept from being saved. A shield appears at the top right of the memo; click it to see why.
 
 - **What stops**: saving on your Mac, copying to iCloud Drive, `!m --find`, appending to notes, and the [send history](#send-history). Copies already saved on your Mac or in iCloud Drive are removed. The memo stays on screen and is gone when QuickMemo quits.
-- **What is found**: keys in a known format, such as PEM private keys, JWTs, and keys for AWS, GitHub, GitLab, Slack, Google, Stripe, npm, Hugging Face, OpenAI, and Anthropic. The check runs only on your Mac, and nothing is sent anywhere.
+- **What is found**: keys in a known format, such as PEM private keys, JWTs, and keys for AWS, GitHub, GitLab, Slack, Google, Stripe, npm, PyPI, Docker, SendGrid, DigitalOcean, Databricks, Shopify, Notion, Linear, Atlassian, Hugging Face, OpenAI, Anthropic, Groq, xAI, Replicate, and Perplexity. The check runs only on your Mac, and nothing is sent anywhere.
+- **When you copy it**: if text copied with `⇧⌘C`, `!m -y`, or a code block's copy button contains a secret, QuickMemo asks clipboard history apps not to keep it and does not send it to your iPhone or other devices. Whether a history app honors this depends on the app.
 - **To save it anyway**: click the shield and choose **Save This Memo Anyway**, or run `!m --allow-save`. Clearing the memo withdraws the permission.
-- **Not affected**: memos that were saved before this feature was added stay saved. Files you export yourself with `⌘S` or `--export`, and templates, are not blocked.
+- **Not affected**: memos that were saved before this feature was added, or before a new kind of key was recognized, stay saved. Files you export yourself with `⌘S` or `--export`, and templates, are not blocked.
 
 > **This does not catch every secret.** Passwords and other text without a known format are not detected. Use `!m --no-save` for memos that must never be saved.
 

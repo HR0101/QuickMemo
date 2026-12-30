@@ -75,6 +75,7 @@ final class MarkdownPreview: NSScrollView {
     /// 編集モードの間は，隠れた表示にメモの内容を残さない．
     func clear() {
         textView.removeCodeHeaders()
+        textView.clearCheckboxFocus()
         guard textView.textStorage?.length != 0 else { return }
         textView.string = ""
     }
@@ -91,6 +92,16 @@ final class MarkdownPreviewTextView: NSTextView {
     var pasteboard = NSPasteboard.general
 
     private static let escapeKeyCode: UInt16 = 53
+    private static let tabKeyCode: UInt16 = 48
+    private static let spaceKeyCode: UInt16 = 49
+    private static let focusRingWidth: CGFloat = 2
+    private static let focusRingRadius: CGFloat = 4
+    /// キーボードで選んでいるチェックボックス．元の文章での位置で覚え，表示を作り直しても保つ．
+    private var focusedCheckbox: Int? {
+        didSet {
+            if focusedCheckbox != oldValue { needsDisplay = true }
+        }
+    }
     private var codeHeaders: [(header: CodeBlockHeader, range: NSRange)] = []
 
     // allowsUndo がオフだと delegate に問い合わせないため，編集画面の取り消し履歴を直接返す．
@@ -104,10 +115,20 @@ final class MarkdownPreviewTextView: NSTextView {
                 attributes: placeholderAttributes
             )
         }
+        drawCheckboxFocus()
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode == Self.escapeKeyCode else {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch event.keyCode {
+        case Self.tabKeyCode where modifiers.isSubset(of: .shift) && moveCheckboxFocus(forward: modifiers.isEmpty):
+            return
+        case Self.spaceKeyCode where modifiers.isEmpty && focusedCheckbox != nil:
+            toggleFocusedCheckbox()
+            return
+        case Self.escapeKeyCode:
+            break
+        default:
             super.keyDown(with: event)
             return
         }
@@ -131,6 +152,90 @@ final class MarkdownPreviewTextView: NSTextView {
         // 解析時に許可した URL だけがリンクになっている．
         guard let url = link as? URL else { return }
         onLinkClicked?(url)
+    }
+
+    // MARK: - キーボードでのチェックボックスの操作
+
+    /// 表示の順に並べた，元の文章での位置と，表示での範囲．
+    private var checkboxes: [(offset: Int, range: NSRange)] {
+        guard let textStorage else { return [] }
+        var result: [(offset: Int, range: NSRange)] = []
+        textStorage.enumerateAttribute(.checkboxOffset, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+            if let offset = value as? Int { result.append((offset, range)) }
+        }
+        return result
+    }
+
+    var hasCheckbox: Bool { !checkboxes.isEmpty }
+
+    /// 選んでいるチェックボックスを切り替える．選んでいなければ，見えている最初のものを選ぶだけにする．
+    func toggleFocusedCheckbox() {
+        guard let focusedCheckbox, checkboxes.contains(where: { $0.offset == focusedCheckbox }) else {
+            focusedCheckbox = nil
+            _ = moveCheckboxFocus(forward: true)
+            return
+        }
+        onCheckboxClicked?(focusedCheckbox)
+        announceFocusedCheckbox()
+    }
+
+    func clearCheckboxFocus() {
+        focusedCheckbox = nil
+    }
+
+    /// 端まで進んだら選択を外し，ほかのボタンへ移れるようにする．
+    /// - Returns: 選ぶチェックボックスがなければ false．
+    private func moveCheckboxFocus(forward: Bool) -> Bool {
+        let boxes = checkboxes
+        let next: Int?
+        if let index = boxes.firstIndex(where: { $0.offset == focusedCheckbox }) {
+            next = boxes.indices.contains(index + (forward ? 1 : -1)) ? index + (forward ? 1 : -1) : nil
+        } else if forward {
+            next = boxes.firstIndex { visibleRect.minY <= (checkboxRect($0.range)?.minY ?? 0) } ?? boxes.indices.first
+        } else {
+            next = boxes.lastIndex { visibleRect.maxY >= (checkboxRect($0.range)?.maxY ?? 0) } ?? boxes.indices.last
+        }
+        guard let next else {
+            focusedCheckbox = nil
+            return false
+        }
+        focusedCheckbox = boxes[next].offset
+        scrollRangeToVisible(boxes[next].range)
+        announceFocusedCheckbox()
+        return true
+    }
+
+    private func checkboxRect(_ range: NSRange) -> NSRect? {
+        guard let layoutManager, let textContainer else { return nil }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        return layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    private func drawCheckboxFocus() {
+        guard let focusedCheckbox, let box = checkboxes.first(where: { $0.offset == focusedCheckbox }),
+              let rect = checkboxRect(box.range)
+        else { return }
+        let ring = NSBezierPath(
+            roundedRect: rect.insetBy(dx: -Self.focusRingWidth, dy: 0), xRadius: Self.focusRingRadius, yRadius: Self.focusRingRadius
+        )
+        ring.lineWidth = Self.focusRingWidth
+        NSColor.keyboardFocusIndicatorColor.setStroke()
+        ring.stroke()
+    }
+
+    /// 選んだ項目と状態を，VoiceOver に読ませる．
+    private func announceFocusedCheckbox() {
+        guard let box = checkboxes.first(where: { $0.offset == focusedCheckbox }) else { return }
+        let source = string as NSString
+        let line = source.substring(with: source.lineRange(for: box.range)).split(separator: "\t", maxSplits: 1).last ?? ""
+        let state = source.substring(with: box.range) == MarkdownRenderer.checkedBox
+            ? L10n.tr(ja: "完了", en: "completed")
+            : L10n.tr(ja: "未完了", en: "not completed")
+        NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+            .announcement: "\(line.trimmingCharacters(in: .whitespacesAndNewlines)), \(state)",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     /// 幅が変わると，折り返しによってコードの位置も変わる．
@@ -239,6 +344,7 @@ private struct MarkdownRenderer {
     private static let gapHeight: CGFloat = 8
     private static let listSpacing: CGFloat = 2
     private static let bullets = ["•", "◦", "▪"]
+    static let checkedBox = "☑"
 
     let style: MemoStyle
     let fontSize: CGFloat
@@ -360,7 +466,7 @@ private struct MarkdownRenderer {
         case .checkbox(let isChecked, let offset):
             isDone = isChecked
             if isChecked { textColor = style.secondaryInk }
-            markerText = NSMutableAttributedString(string: isChecked ? "☑" : "☐", attributes: [
+            markerText = NSMutableAttributedString(string: isChecked ? Self.checkedBox : "☐", attributes: [
                 .font: NSFont.systemFont(ofSize: fontSize * 1.15),
                 .foregroundColor: isChecked ? style.done : style.accent,
                 .checkboxOffset: offset,
@@ -485,8 +591,7 @@ private struct MarkdownRenderer {
                 attributes.merge(textAttributes) { $1 }
             }
             if run.style.contains(.italic) {
-                // 日本語には斜体の書体がないため，文字を傾けて表す．
-                attributes[.obliqueness] = 0.18
+                attributes[.obliqueness] = MemoStyle.italicSlant
             }
             if run.style.contains(.strikethrough) {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue

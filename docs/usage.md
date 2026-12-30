@@ -81,13 +81,14 @@ Type `m --co` and press Tab to complete options, colors, template names, and mor
 | bash | `eval "$(quick-memo --completions bash)"` in `~/.bash_profile` |
 | fish | `quick-memo --completions fish \| source` in `~/.config/fish/config.fish` |
 
-### Commands that arrive while you are writing
+### Commands from a tab you are not viewing, or while you are writing
 
-If an AI or a script runs `m` while you are using QuickMemo, the memo on screen and your cursor stay where they are.
+If an AI or a script runs `m` in a tab you are not viewing, QuickMemo does not come to the front. While you are using QuickMemo, the memo on screen and your cursor also stay where they are.
 
-- **From another tab**: the text is added to that tab's memo, which is shown when you go there.
+- **From another tab**: the text is added to that tab's memo, which is shown when you go there. The same applies while you are using another app, or when the command runs in a tmux pane that no terminal is showing.
 - **To the memo on screen**: the text is added at the end. If you are composing Japanese or other text with an input method, it is added after you confirm it.
-- **When you run `!m` in a terminal**: that tab's memo is shown, as before.
+- **When you run `!m` in the tab you are viewing**: that tab's memo is shown, ready for typing.
+- **When QuickMemo cannot tell which tab you are viewing**: the memo is shown. In Warp and other [terminals](terminals.md) whose tabs cannot be told apart, every tab counts as viewed while the app is in front. For scripts that should not interrupt you, add `--no-focus`: the memo appears, but typing stays in the terminal.
 
 ### When a command fails
 
@@ -134,7 +135,8 @@ To see this list in the app, press `⌘/` in a memo or choose **Keyboard Shortcu
 | | `⇧⌥↑` / `⇧⌥↓` | Duplicate lines above / below |
 | | `⌘V` a URL onto selected text | Turn the text into a link (`[text](URL)`) |
 | | `⌘E` | Switch between edit mode and view mode |
-| | `Tab` / `⇧Tab` | Indent / unindent lines |
+| | `Tab` / `⇧Tab` | Indent / unindent lines (in view mode, select the next / previous checkbox) |
+| | `Space` / `⌘L` in view mode | Toggle the selected checkbox |
 | | `⌘F` / `⌘G` | Find / Find next |
 | | `⌘⇧C` / `⌘K` | Copy all / Clear current page (undoable with `⌘Z`) |
 | **Sub-Pages & Tags** | `⌘T` / `⌘⇧W` | Add sub-page (up to 5 per tab) / Close current sub-page |
@@ -241,7 +243,7 @@ Tell every AI you are running about a change of plan or a shared constraint at o
 - **Tabs you can choose**: those where you have opened a memo and that can be [reached directly](terminals.md#how-sending-works). Terminal.app and Warp tabs are not listed.
 - **Your screen**: the terminal does not come to the front, and the tab you are looking at stays. Only Ghostty switches tabs for a moment while sending.
 - **Tabs that did not receive the text** are listed by name. Nothing is copied to the clipboard.
-- **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo](terminals.md#how-sending-works) and tabs that look like production.
+- **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo, secrets](terminals.md#how-sending-works), and tabs that look like production.
 
 ## Letting the AI read your memo
 
@@ -319,10 +321,10 @@ At send: feat/auth @ a1b2c3d → Now: +4 files
 
 Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.
 
-- **Edit mode**: edit the Markdown directly. Headings, bold, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
+- **Edit mode**: edit the Markdown directly. Headings, bold, italic, strikethrough, links, code, quotes, and code blocks are highlighted. `Return` continues a list, and `Tab` / `⇧Tab` indent it. Typing with an input method, such as for Japanese, is not interrupted.
   - Bold and the other marks apply to the selected text. With nothing selected, an empty pair is inserted around the cursor. With several lines selected, each line is marked after its list or heading marks.
   - A URL pasted onto text in code or in an existing link replaces the text instead of making a link.
-- **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still click checkboxes (`⌘Z` undoes it).
+- **View mode**: hides markers such as `#` and `**` and formats headings, lists, quotes, code, tables, and links. You can't edit text, but you can still toggle checkboxes: click one, or select it with `Tab` / `⇧Tab` and press `Space` or `⌘L` (`⌘Z` undoes it).
   - Each code block has its language (such as `bash`, written after the opening fence) and a copy button at the top right. Only the code is copied. The last line break is left out, so a one-line command pasted into a terminal waits until you press `Enter`.
 - **Sending and copying**: with nothing selected, both modes use the original Markdown. Text selected in view mode is used as displayed, without markers.
 - **Links and images**: only `http`, `https`, and `mailto` links can be opened. Images are not loaded; their description is shown as a link.

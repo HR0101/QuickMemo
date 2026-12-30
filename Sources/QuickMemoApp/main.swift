@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinMenuItem: NSMenuItem?
     /// 保存などの失敗を，サブメニューを開かなくても気付けるように知らせる．
     private var failureMenuItem: NSMenuItem?
+    private var commandFailureMenuItem: NSMenuItem?
+    private var hotkeyFailureMenuItem: NSMenuItem?
+    /// コマンドを受け付けられない理由．
+    private var commandFailure: String?
     /// メモに文字があるときだけ選べる項目．
     private var textMenuItems: [NSMenuItem] = []
     private var finishMenuItem: NSMenuItem?
@@ -37,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindowController: SettingsWindowController?
     /// 現在のタブを調べている間に，ショートカットを繰り返し受け付けないようにする．
     private var isHotkeyPending = false
+    private var isStatusMenuOpen = false
 
     init(waitForIPC: Bool) {
         self.waitForIPC = waitForIPC
@@ -61,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let controller = MemoWindowController { [weak self] in
             self?.updateTabTracking()
             self?.memoSaver?.scheduleSave()
-            self?.refreshStatusMenuItems()
+            self?.refreshStatusItem()
             self?.settingsWindowController?.refresh()
         }
         controller.onSettingsRequested = { [weak self] tab in
@@ -149,9 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hkManager.onHotKeyPressed = { [weak self] in
             self?.handleHotkey()
         }
-        if !hkManager.register(AppPreferences.shared.hotkey) {
-            fputs("QuickMemo failed to register the global shortcut\n", stderr)
-        }
+        hkManager.register(AppPreferences.shared.hotkey)
         self.hotkeyManager = hkManager
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
@@ -200,23 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateTabTracking()
         contextWatcher.start()
 
-        let server = IPCServer { [weak self] request, reply in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self else {
-                        reply(IPCResponse(ok: false, message: "Application unavailable"))
-                        return
-                    }
-                    self.handleIPCRequest(request, reply: reply)
-                }
-            }
-        }
-        do {
-            try server.start()
-            self.ipcServer = server
-        } catch {
-            fputs("QuickMemo failed to start IPC server: \(error.localizedDescription)\n", stderr)
-        }
+        startCommandServer()
 
         if waitForIPC {
             let item = DispatchWorkItem { [weak self] in
@@ -229,6 +216,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // ログイン時は，ショートカットを使えるようにメニューバーで待つだけにする．
             controller.reopenLastActiveOrDefault()
         }
+    }
+
+    /// 失敗したときは，メニューバーに理由を出し，そこからやり直せるようにする．
+    @objc private func startCommandServer() {
+        let server = IPCServer { [weak self] request, reply in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        reply(IPCResponse(ok: false, message: Self.notReadyMessage))
+                        return
+                    }
+                    self.handleIPCRequest(request, reply: reply)
+                }
+            }
+        }
+        do {
+            try server.start()
+            ipcServer = server
+            commandFailure = nil
+        } catch {
+            commandFailure = error.localizedDescription
+            fputs("QuickMemo failed to start IPC server: \(error.localizedDescription)\n", stderr)
+        }
+        refreshStatusMenuItems()
+    }
+
+    private static var notReadyMessage: String {
+        L10n.tr(ja: "QuickMemo の準備ができていません．もう一度実行してください", en: "QuickMemo is not ready. Try again")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -286,6 +301,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let failureItem = addItem(to: menu, title: "", action: #selector(menuOpenSavingSettings))
         failureItem.isHidden = true
         failureMenuItem = failureItem
+        let hotkeyItem = addItem(to: menu, title: "", action: #selector(menuOpenGeneralSettings))
+        hotkeyItem.isHidden = true
+        hotkeyFailureMenuItem = hotkeyItem
+        let commandItem = addItem(to: menu, title: "", action: #selector(startCommandServer))
+        commandItem.isHidden = true
+        commandFailureMenuItem = commandItem
 
         toggleMenuItem = addItem(
             to: menu,
@@ -405,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let warning = savingWarning()
         failureMenuItem?.title = warning ?? ""
         failureMenuItem?.isHidden = warning == nil
+        refreshStartupWarnings()
 
         quitMenuItem?.title = memoSaver?.isSaving == true
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
@@ -453,6 +475,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func refreshStartupWarnings() {
+        let hotkey = hotkeyManager?.isUnavailable == true ? AppPreferences.shared.hotkey?.displayName : nil
+        hotkeyFailureMenuItem?.title = hotkey.map {
+            L10n.tr(ja: "⚠️ \($0) を登録できませんでした（変更…）", en: "⚠️ Could Not Register \($0) (Change…)")
+        } ?? ""
+        hotkeyFailureMenuItem?.isHidden = hotkey == nil
+        commandFailureMenuItem?.title = commandFailure.map {
+            L10n.tr(ja: "⚠️ コマンドを受け付けられません（もう一度試す）: \($0)", en: "⚠️ Commands Are Unavailable (Try Again): \($0)")
+        } ?? ""
+        commandFailureMenuItem?.isHidden = commandFailure == nil
+    }
+
     private func addDeletedMemos(_ memos: [DeletedMemo], to menu: NSMenu) {
         guard !memos.isEmpty else { return }
         let submenu = NSMenu()
@@ -471,6 +505,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addSubmenu(submenu, to: menu, title: L10n.tr(ja: "消したメモを現在のタブに戻す", en: "Restore Deleted Memo to Current Tab"))
     }
 
+    /// 文字を入力するたびに呼ばれるため，メニューの項目は，開いている間だけ作り直す．
+    private func refreshStatusItem() {
+        if isStatusMenuOpen {
+            refreshStatusMenuItems()
+        } else if let windowController {
+            updateStatusIcon(isPrivacyModeOn: windowController.isPrivacyModeOn)
+        }
+    }
+
     /// メモが出ない理由に気付けるよう，プライバシーモード中はアイコンを変える．
     private func updateStatusIcon(isPrivacyModeOn: Bool) {
         let description = isPrivacyModeOn
@@ -486,7 +529,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatusMenuItems()
     }
 
+    func menuDidClose(_ menu: NSMenu) {
+        isStatusMenuOpen = false
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
+        isStatusMenuOpen = true
         withCurrentTab { [weak self] in
             self?.refreshStatusMenuItems()
         }
@@ -514,6 +562,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuOpenSavingSettings() {
         showSettings(.saving)
+    }
+
+    @objc private func menuOpenGeneralSettings() {
+        showSettings(.general)
     }
 
     private func showSettings(_ tab: SettingsTab?) {
@@ -612,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sendReply(response)
         }
         guard let windowController, let watcher else {
-            reply(IPCResponse(ok: false, message: "Application not ready"))
+            reply(IPCResponse(ok: false, message: Self.notReadyMessage))
             return
         }
 
@@ -731,227 +783,259 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             break
         }
 
-        let explicitHandle = request.context?.terminalHandle
-        watcher.resolveCLIContext(request.context) { [weak self] contextID, label, _, termFrame in
-            if let excluded = request.excludeFromSaving {
-                // この後に加える文章に含まれる場合も，許可されたものとして扱う．
-                windowController.setExcludedFromSaving(excluded, for: contextID, allowsFutureSecrets: true)
-                self?.memoSaver?.saveNow()
+        watcher.resolveCLIContext(request.context) { [weak self, weak watcher] contextID, label, bundleID, termFrame in
+            let carryOut: @MainActor (Bool) -> Void = { isTabViewed in
+                self?.carryOut(
+                    request, contextID: contextID, label: label, terminalWindowFrame: termFrame, isTabViewed: isTabViewed,
+                    reply: reply
+                )
             }
-            if let name = request.name {
-                windowController.renameSession(name, for: contextID)
-            }
-            let effectiveHandle = explicitHandle ?? watcher.terminalHandle(for: contextID)
-            if request.command.releasesText, let refusal = windowController.refusalForAI(for: contextID) {
-                reply(IPCResponse(ok: false, message: refusal, contextID: contextID))
+            guard request.command.showsMemo(show: request.show), let watcher else {
+                carryOut(true)
                 return
             }
-
-            if request.command.needsExistingPage, request.show != true,
-               let message = windowController.missingPageMessage(request.pageIndex, for: contextID)
-            {
-                reply(IPCResponse(ok: false, message: message, contextID: contextID))
-                return
-            }
-
-            switch request.command {
-            case .open:
-                let isKept = windowController.openSessionFromCommand(
-                    contextID: contextID,
-                    label: label,
-                    terminalHandle: effectiveHandle,
-                    terminalWindowFrame: termFrame,
-                    text: request.text,
-                    replace: request.replace,
-                    pin: request.pin,
-                    pageIndexOneBased: request.pageIndex,
-                    colorTag: request.color,
-                    cursorOffset: request.cursorOffset,
-                    focus: request.focus
-                )
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label,
-                        keptInBackground: isKept ? true : nil
-                    )
-                )
-
-            case .toggle:
-                let isKept = windowController.toggleSession(
-                    contextID: contextID,
-                    label: label,
-                    terminalHandle: effectiveHandle,
-                    terminalWindowFrame: termFrame,
-                    text: request.text,
-                    replace: request.replace,
-                    pin: request.pin,
-                    pageIndexOneBased: request.pageIndex,
-                    colorTag: request.color,
-                    cursorOffset: request.cursorOffset,
-                    focus: request.focus
-                )
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label,
-                        keptInBackground: isKept ? true : nil
-                    )
-                )
-
-            case .hide:
-                windowController.hideSession(contextID: contextID)
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label
-                    )
-                )
-
-            case .clear:
-                let isKept = windowController.clearSession(
-                    contextID: contextID,
-                    pageIndexOneBased: request.pageIndex,
-                    showWindow: request.show == true,
-                    focus: request.focus,
-                    label: label,
-                    terminalWindowFrame: termFrame
-                )
-                if let pin = request.pin {
-                    windowController.setPinned(pin, for: contextID)
-                }
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        message: "Cleared",
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label,
-                        keptInBackground: isKept ? true : nil
-                    )
-                )
-
-            case .copy:
-                _ = windowController.copySessionText(
-                    contextID: contextID,
-                    pageIndexOneBased: request.pageIndex
-                )
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        message: "Copied",
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label
-                    )
-                )
-
-            case .print:
-                let content = windowController.text(for: contextID, pageIndexOneBased: request.pageIndex)
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        text: content,
-                        visible: windowController.isWindowVisible,
-                        pinned: windowController.isPinned,
-                        contextID: contextID,
-                        label: label
-                    )
-                )
-
-            case .export:
-                switch windowController.exportSessionToPath(
-                    contextID: contextID, explicitPath: request.exportPath, pageIndexOneBased: request.pageIndex
-                ) {
-                case .success(let url):
-                    reply(
-                        IPCResponse(
-                            ok: true,
-                            message: "Exported",
-                            visible: windowController.isWindowVisible,
-                            pinned: windowController.isPinned,
-                            contextID: contextID,
-                            label: label,
-                            exportPath: url.path
-                        )
-                    )
-                case .failure(let err):
-                    reply(
-                        IPCResponse(
-                            ok: false,
-                            message: err.localizedDescription,
-                            contextID: contextID
-                        )
-                    )
-                }
-
-            case .archive:
-                guard let archiver = self?.noteArchiver else {
-                    reply(IPCResponse(ok: false, message: "Application not ready"))
-                    return
-                }
-                switch archiver.archive(contextID) {
-                case .success(let url):
-                    reply(IPCResponse(ok: true, contextID: contextID, label: label, exportPath: url.path))
-                case .failure(let error):
-                    reply(IPCResponse(ok: false, message: error.localizedDescription, contextID: contextID))
-                }
-
-            case .setPin:
-                let targetPin = request.pin ?? !windowController.isPinned
-                windowController.setPinned(targetPin, for: contextID)
-                reply(
-                    IPCResponse(
-                        ok: true,
-                        visible: windowController.isWindowVisible,
-                        pinned: targetPin,
-                        contextID: contextID,
-                        label: label
-                    )
-                )
-
-            case .restore:
-                reply(Self.restore(
-                    id: request.text,
-                    overflow: request.overflow ?? .refuse,
-                    to: contextID,
-                    label: label,
-                    terminalWindowFrame: termFrame,
-                    focus: request.focus,
-                    controller: windowController
-                ))
-
-            case .undelete:
-                let result = windowController.restoreDeletedMemo(
-                    to: contextID, label: label, terminalWindowFrame: termFrame, focus: request.focus
-                )
-                reply(Self.restoreResponse(
-                    result,
-                    notFound: L10n.tr(ja: "戻せるメモはありません", en: "No deleted memos to restore"),
-                    contextID: contextID,
-                    label: label,
-                    controller: windowController
-                ))
-
-            case .ping, .agent, .readForAI, .list, .search, .quit:
-                break
-            }
+            watcher.checkIsViewed(contextID: contextID, bundleID: bundleID, hint: request.context, completion: carryOut)
         }
     }
 }
 
 extension AppDelegate {
+    /// 1 つのタブに対する操作を実行し，結果を返す．
+    /// - Parameter isTabViewed: コマンドを実行したタブを，利用者が見ているか．
+    private func carryOut(
+        _ request: IPCRequest,
+        contextID: String,
+        label: String,
+        terminalWindowFrame termFrame: NSRect?,
+        isTabViewed: Bool,
+        reply: @escaping @Sendable (IPCResponse) -> Void
+    ) {
+        guard let windowController, let watcher else {
+            reply(IPCResponse(ok: false, message: Self.notReadyMessage))
+            return
+        }
+        if let excluded = request.excludeFromSaving {
+            // この後に加える文章に含まれる場合も，許可されたものとして扱う．
+            windowController.setExcludedFromSaving(excluded, for: contextID, allowsFutureSecrets: true)
+            memoSaver?.saveNow()
+        }
+        if let name = request.name {
+            windowController.renameSession(name, for: contextID)
+        }
+        let effectiveHandle = request.context?.terminalHandle ?? watcher.terminalHandle(for: contextID)
+        if request.command.releasesText, let refusal = windowController.refusalForAI(for: contextID) {
+            reply(IPCResponse(ok: false, message: refusal, contextID: contextID))
+            return
+        }
+
+        if request.command.needsExistingPage, request.show != true,
+           let message = windowController.missingPageMessage(request.pageIndex, for: contextID)
+        {
+            reply(IPCResponse(ok: false, message: message, contextID: contextID))
+            return
+        }
+
+        switch request.command {
+        case .open:
+            let isKept = windowController.openSessionFromCommand(
+                contextID: contextID,
+                label: label,
+                terminalHandle: effectiveHandle,
+                terminalWindowFrame: termFrame,
+                text: request.text,
+                replace: request.replace,
+                pin: request.pin,
+                pageIndexOneBased: request.pageIndex,
+                colorTag: request.color,
+                cursorOffset: request.cursorOffset,
+                focus: request.focus,
+                isTabViewed: isTabViewed
+            )
+            reply(
+                IPCResponse(
+                    ok: true,
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label,
+                    keptInBackground: isKept ? true : nil
+                )
+            )
+
+        case .toggle:
+            let isKept = windowController.toggleSession(
+                contextID: contextID,
+                label: label,
+                terminalHandle: effectiveHandle,
+                terminalWindowFrame: termFrame,
+                text: request.text,
+                replace: request.replace,
+                pin: request.pin,
+                pageIndexOneBased: request.pageIndex,
+                colorTag: request.color,
+                cursorOffset: request.cursorOffset,
+                focus: request.focus,
+                isTabViewed: isTabViewed
+            )
+            reply(
+                IPCResponse(
+                    ok: true,
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label,
+                    keptInBackground: isKept ? true : nil
+                )
+            )
+
+        case .hide:
+            windowController.hideSession(contextID: contextID)
+            reply(
+                IPCResponse(
+                    ok: true,
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label
+                )
+            )
+
+        case .clear:
+            let isKept = windowController.clearSession(
+                contextID: contextID,
+                pageIndexOneBased: request.pageIndex,
+                showWindow: request.show == true,
+                focus: request.focus,
+                label: label,
+                terminalWindowFrame: termFrame,
+                isTabViewed: isTabViewed
+            )
+            if let pin = request.pin {
+                windowController.setPinned(pin, for: contextID)
+            }
+            reply(
+                IPCResponse(
+                    ok: true,
+                    message: "Cleared",
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label,
+                    keptInBackground: isKept ? true : nil
+                )
+            )
+
+        case .copy:
+            _ = windowController.copySessionText(
+                contextID: contextID,
+                pageIndexOneBased: request.pageIndex
+            )
+            reply(
+                IPCResponse(
+                    ok: true,
+                    message: "Copied",
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label
+                )
+            )
+
+        case .print:
+            let content = windowController.text(for: contextID, pageIndexOneBased: request.pageIndex)
+            reply(
+                IPCResponse(
+                    ok: true,
+                    text: content,
+                    visible: windowController.isWindowVisible,
+                    pinned: windowController.isPinned,
+                    contextID: contextID,
+                    label: label
+                )
+            )
+
+        case .export:
+            switch windowController.exportSessionToPath(
+                contextID: contextID, explicitPath: request.exportPath, pageIndexOneBased: request.pageIndex
+            ) {
+            case .success(let url):
+                reply(
+                    IPCResponse(
+                        ok: true,
+                        message: "Exported",
+                        visible: windowController.isWindowVisible,
+                        pinned: windowController.isPinned,
+                        contextID: contextID,
+                        label: label,
+                        exportPath: url.path
+                    )
+                )
+            case .failure(let err):
+                reply(
+                    IPCResponse(
+                        ok: false,
+                        message: err.localizedDescription,
+                        contextID: contextID
+                    )
+                )
+            }
+
+        case .archive:
+            guard let archiver = noteArchiver else {
+                reply(IPCResponse(ok: false, message: Self.notReadyMessage))
+                return
+            }
+            switch archiver.archive(contextID) {
+            case .success(let url):
+                reply(IPCResponse(ok: true, contextID: contextID, label: label, exportPath: url.path))
+            case .failure(let error):
+                reply(IPCResponse(ok: false, message: error.localizedDescription, contextID: contextID))
+            }
+
+        case .setPin:
+            let targetPin = request.pin ?? !windowController.isPinned
+            windowController.setPinned(targetPin, for: contextID)
+            reply(
+                IPCResponse(
+                    ok: true,
+                    visible: windowController.isWindowVisible,
+                    pinned: targetPin,
+                    contextID: contextID,
+                    label: label
+                )
+            )
+
+        case .restore:
+            reply(Self.restore(
+                id: request.text,
+                overflow: request.overflow ?? .refuse,
+                to: contextID,
+                label: label,
+                terminalWindowFrame: termFrame,
+                focus: request.focus,
+                inBackground: windowController.keepsScreen(isTabViewed: isTabViewed),
+                controller: windowController
+            ))
+
+        case .undelete:
+            let isKept = windowController.keepsScreen(isTabViewed: isTabViewed)
+            let result = windowController.restoreDeletedMemo(
+                to: contextID, label: label, terminalWindowFrame: termFrame, focus: request.focus, inBackground: isKept
+            )
+            reply(Self.restoreResponse(
+                result,
+                notFound: L10n.tr(ja: "戻せるメモはありません", en: "No deleted memos to restore"),
+                contextID: contextID,
+                label: label,
+                isKept: isKept,
+                controller: windowController
+            ))
+
+        case .ping, .agent, .readForAI, .list, .search, .quit:
+            break
+        }
+    }
+
     /// 1 つのタブのメモを答える．フォルダや最後に使ったターミナルなどの記録は変えない．
     private func answerTabQuery(
         _ request: IPCRequest,
@@ -988,6 +1072,7 @@ extension AppDelegate {
         label: String,
         terminalWindowFrame: NSRect?,
         focus: Bool,
+        inBackground: Bool,
         controller: MemoWindowController
     ) -> IPCResponse {
         let requestedID = id.map { MemoArchiver.isDetached($0) ? $0 : MemoArchiver.detachedPrefix + $0 }
@@ -995,7 +1080,8 @@ extension AppDelegate {
             return IPCResponse(ok: false, message: L10n.tr(ja: "復元できるメモはありません", en: "No memos to restore"))
         }
         let result = controller.attachDetachedSession(
-            sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, overflow: overflow
+            sourceID, to: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, overflow: overflow,
+            inBackground: inBackground
         )
         if result == .tooManyPages {
             return IPCResponse(ok: false, message: overflowMessage(freePageCount: controller.freePageCount(for: contextID)))
@@ -1005,6 +1091,7 @@ extension AppDelegate {
             notFound: L10n.tr(ja: "メモが見つかりません: \(sourceID)", en: "Memo not found: \(sourceID)"),
             contextID: contextID,
             label: label,
+            isKept: inBackground,
             controller: controller
         )
     }
@@ -1030,18 +1117,24 @@ extension AppDelegate {
         notFound: String,
         contextID: String,
         label: String,
+        isKept: Bool,
         controller: MemoWindowController
     ) -> IPCResponse {
+        let keptInBackground = isKept ? true : nil
         switch result {
         case .attached:
-            return IPCResponse(ok: true, visible: controller.isWindowVisible, contextID: contextID, label: label)
+            return IPCResponse(
+                ok: true, visible: controller.isWindowVisible, contextID: contextID, label: label,
+                keptInBackground: keptInBackground
+            )
         case .partlyAttached(let remaining):
             let message = L10n.tr(
                 ja: "入り切らない\(remaining)ページは，復元前のメモに残しました．もう一度 --restore で移せます",
                 en: "\(remaining) page(s) did not fit and are still saved. Use --restore again to move them"
             )
             return IPCResponse(
-                ok: true, message: message, visible: controller.isWindowVisible, contextID: contextID, label: label
+                ok: true, message: message, visible: controller.isWindowVisible, contextID: contextID, label: label,
+                keptInBackground: keptInBackground
             )
         case .notFound:
             return IPCResponse(ok: false, message: notFound)

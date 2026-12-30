@@ -233,7 +233,7 @@ public struct SettingsReport {
         addHotkey()
         addSwitch(
             SettingKeys.confirmsRiskySend, standard: true,
-            name: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands")
+            name: L10n.tr(ja: "危険なコマンドや秘密の情報を送る前に確認", en: "Confirm Before Sending Risky Commands or Secrets")
         )
         addChoice(
             SettingKeys.submitKey, standard: SubmitKey.automatic,

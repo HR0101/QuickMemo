@@ -3,6 +3,9 @@ import Foundation
 
 @MainActor
 protocol HotkeyRegistering: AnyObject {
+    /// 指定したショートカットを登録できず，使えない状態か．
+    var isUnavailable: Bool { get }
+
     @discardableResult
     func register(_ hotkey: GlobalHotkey?) -> Bool
 }
@@ -11,6 +14,7 @@ protocol HotkeyRegistering: AnyObject {
 final class GlobalHotkeyManager: HotkeyRegistering {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
+    private(set) var isUnavailable = false
     var onHotKeyPressed: (() -> Void)?
 
     /// 今のショートカットを，新しいものに入れ替える．nil なら無効にする．
@@ -18,6 +22,7 @@ final class GlobalHotkeyManager: HotkeyRegistering {
     @discardableResult
     func register(_ hotkey: GlobalHotkey?) -> Bool {
         unregisterHotKey()
+        isUnavailable = false
         guard let hotkey else { return true }
         installHandlerIfNeeded()
 
@@ -31,7 +36,10 @@ final class GlobalHotkeyManager: HotkeyRegistering {
             0,
             &newRef
         )
-        guard status == noErr else { return false }
+        guard status == noErr else {
+            isUnavailable = true
+            return false
+        }
         hotKeyRef = newRef
         return true
     }

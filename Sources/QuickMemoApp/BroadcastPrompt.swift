@@ -67,15 +67,23 @@ struct BroadcastPrompt {
 
 /// 送れなかったタブを知らせる．
 struct BroadcastFailure: Equatable {
-    let tabNames: [String]
+    struct Tab: Equatable {
+        var name: String
+        /// 貼り付けまでは済んだか．もう一度送ると，二重に入る．
+        var isPasted = false
+    }
+
+    let tabs: [Tab]
     let sentCount: Int
 
     @MainActor
     func makeAlert() -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L10n.tr(ja: "送れなかったタブがあります", en: "Some tabs did not receive the text")
-        let names = tabNames.map { "・\($0)" }.joined(separator: "\n")
+        alert.messageText = L10n.tr(ja: "送れなかったタブがあります", en: "Not Sent to Some Tabs")
+        let names = tabs.map { tab in
+            "・\(tab.name)" + (tab.isPasted ? L10n.tr(ja: "（貼り付け済み．実行していません）", en: " (pasted, but not submitted)") : "")
+        }.joined(separator: "\n")
         alert.informativeText = names + "\n\n" + L10n.tr(
             ja: "ほかの\(sentCount)個のタブには送りました．クリップボードは変えていません．",
             en: "Sent to \(sentCount) other \(sentCount == 1 ? "tab" : "tabs"). The clipboard was not changed."

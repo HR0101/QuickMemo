@@ -107,7 +107,10 @@ final class SettingsModel: ObservableObject {
     private let controller: MemoWindowController
     let hotkeyRecorder = HotkeyRecorder()
     private let hotkeys: any HotkeyRegistering
-    private(set) var hotkeyError: String?
+    private var rejectedHotkeyError: String?
+    @Published var isConfirmingNoSaving = false
+    /// 画面が小さく，中身をすべて出せないときの高さ．出せるときは nil．
+    @Published var heightLimit: CGFloat?
     /// フォルダの選択画面を，設定画面に重ねて出すために使う．
     weak var window: NSWindow?
 
@@ -125,7 +128,7 @@ final class SettingsModel: ObservableObject {
         self.hotkeys = hotkeys
         hotkeyRecorder.onRecordingChanged = { [weak self] isRecording in
             guard let self else { return }
-            self.hotkeyError = nil
+            self.rejectedHotkeyError = nil
             // 今のショートカットも，押し直して記録できるようにする．
             self.hotkeys.register(isRecording ? nil : self.hotkey)
         }
@@ -156,16 +159,24 @@ final class SettingsModel: ObservableObject {
         update {
             if hotkeys.register(hotkey) {
                 AppPreferences.shared.hotkey = hotkey
-                hotkeyError = nil
+                rejectedHotkeyError = nil
             } else {
                 hotkeys.register(self.hotkey)
-                let name = hotkey?.displayName ?? ""
-                hotkeyError = L10n.tr(
-                    ja: "\(name) は登録できませんでした．ほかのキーを選んでください．",
-                    en: "\(name) could not be registered. Choose another shortcut."
-                )
+                rejectedHotkeyError = hotkey.map(Self.registrationError)
             }
         }
+    }
+
+    /// 新しいショートカットか，起動したときのショートカットを登録できなかった理由．
+    var hotkeyError: String? {
+        rejectedHotkeyError ?? (hotkeys.isUnavailable ? hotkey.map(Self.registrationError) : nil)
+    }
+
+    private static func registrationError(_ hotkey: GlobalHotkey) -> String {
+        L10n.tr(
+            ja: "\(hotkey.displayName) は登録できませんでした．ほかのキーを選んでください．",
+            en: "\(hotkey.displayName) could not be registered. Choose another shortcut."
+        )
     }
 
     /// 登録はできても，思ったとおりに働かないことがある組み合わせ．
@@ -270,10 +281,24 @@ final class SettingsModel: ObservableObject {
         get { saver.retention }
         set {
             guard newValue != saver.retention else { return }
-            update {
-                saver.setRetention(newValue)
-                controller.applyHeaderPreferences()
+            if !newValue.isEnabled, saver.hasSavedFiles {
+                // 保存した内容が消えるため，確かめてから変える．
+                isConfirmingNoSaving = true
+            } else {
+                applyRetention(newValue)
             }
+        }
+    }
+
+    /// 保存した内容を消して，保存をやめる．
+    func stopSaving() {
+        applyRetention(.off)
+    }
+
+    private func applyRetention(_ newValue: MemoRetention) {
+        update {
+            saver.setRetention(newValue)
+            controller.applyHeaderPreferences()
         }
     }
 
@@ -499,10 +524,10 @@ private struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $model.confirmsRiskySend) {
                     SettingLabel(
-                        title: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands"),
+                        title: L10n.tr(ja: "危険なコマンドや秘密の情報を送る前に確認", en: "Confirm Before Sending Risky Commands or Secrets"),
                         note: L10n.tr(
-                            ja: "⇧⌘↩ で rm -rf や sudo などを送るときと，root や本番環境のタブへ送るときに確認します．",
-                            en: "Asks when ⇧⌘↩ would run commands such as rm -rf or sudo, or send to a root or production tab."
+                            ja: "⇧⌘↩ で rm -rf や sudo，API キーなどを送るときと，root や本番環境のタブへ送るときに確認します．",
+                            en: "Asks when ⇧⌘↩ would send commands such as rm -rf or sudo, an API key, or anything to a root or production tab."
                         )
                     )
                 }
@@ -698,6 +723,19 @@ private struct SavingSettingsView: View {
                         }
                     )
                 }
+                .confirmationDialog(
+                    L10n.tr(ja: "保存したメモと送信履歴を消しますか？", en: "Delete saved memos and send history?"),
+                    isPresented: $model.isConfirmingNoSaving
+                ) {
+                    Button(
+                        L10n.tr(ja: "消して保存をやめる", en: "Delete and Stop Saving"), role: .destructive, action: model.stopSaving
+                    )
+                } message: {
+                    Text(L10n.tr(
+                        ja: "元に戻せません．今あるメモは，QuickMemo を終了するまで使えます．",
+                        en: "This cannot be undone. Current memos stay available until you quit QuickMemo."
+                    ))
+                }
                 if model.saver.isLocked {
                     LabeledContent {
                         Button(L10n.tr(ja: "もう一度試す", en: "Try Again"), action: model.retryUnlocking)
@@ -856,22 +894,41 @@ private struct SavingSettingsView: View {
     }
 }
 
+/// 中身の高さに合わせる．画面に入り切らないときは，指定した高さまでにする．
+private struct FittedHeight: Layout {
+    let limit: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: min(size.height, limit ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 private struct SettingsContentView: View {
     private static let width: CGFloat = 540
 
     let tab: SettingsTab
-    let model: SettingsModel
+    @ObservedObject var model: SettingsModel
+    /// 中身をすべて出したときの高さを調べるために使うか．
+    var isMeasuring = false
 
     var body: some View {
-        Group {
-            switch tab {
-            case .general: GeneralSettingsView(model: model)
-            case .display: DisplaySettingsView(model: model)
-            case .saving: SavingSettingsView(model: model)
+        FittedHeight(limit: isMeasuring ? nil : model.heightLimit) {
+            Group {
+                switch tab {
+                case .general: GeneralSettingsView(model: model)
+                case .display: DisplaySettingsView(model: model)
+                case .saving: SavingSettingsView(model: model)
+                }
             }
+            .formStyle(.grouped)
+            .scrollDisabled(model.heightLimit == nil)
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -881,9 +938,16 @@ private struct SettingsContentView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: SettingsModel
+    /// 高さを調べ直すまでの間に，失敗の理由などの行が増えても入り切るようにする余裕．
+    private static let growthAllowance: CGFloat = 80
+    /// 不透明度を動かしている間などに，何度も調べないようにする．
+    private static let measuringDelay: RunLoop.SchedulerTimeType.Stride = .milliseconds(200)
+    private static let minimumHeight: CGFloat = 200
+
     private let tabs = NSTabViewController()
     /// 閉じた後に，元の作業へ戻るためのアプリ．
     private var previousApplication: NSRunningApplication?
+    private var modelObservation: AnyCancellable?
 
     init(model: SettingsModel) {
         self.model = model
@@ -907,6 +971,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         model.window = window
+        // 設定を変えると，説明や項目が増えて，画面に入り切らなくなることがある．
+        modelObservation = model.objectWillChange
+            .debounce(for: Self.measuringDelay, scheduler: RunLoop.main)
+            .sink { [weak self] in
+                guard self?.window?.isVisible == true else { return }
+                self?.updateHeightLimit()
+            }
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(applicationDidActivate(_:)),
@@ -926,6 +997,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             tabs.selectedTabViewItemIndex = tab.rawValue
         }
         model.refresh()
+        updateHeightLimit()
         if !window.isVisible {
             previousApplication = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
             window.center()
@@ -934,6 +1006,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         // アプリの切り替えが macOS に受け付けられなくても，ターミナルの裏に隠れないようにする．
         window.orderFrontRegardless()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        updateHeightLimit()
+    }
+
+    /// 画面に入り切らないタブがあれば，中身をスクロールできるようにする．
+    private func updateHeightLimit() {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        let toolbarHeight = window.frame.height - window.contentLayoutRect.height
+        let limit = Self.heightLimit(
+            available: screen.visibleFrame.height - toolbarHeight, contentHeights: contentHeights
+        )
+        if model.heightLimit != limit { model.heightLimit = limit }
+    }
+
+    /// - Parameter contentHeights: それぞれのタブの，中身をすべて出したときの高さ．
+    static func heightLimit(available: CGFloat, contentHeights: [CGFloat]) -> CGFloat? {
+        guard let tallest = contentHeights.max(), tallest + growthAllowance > available else { return nil }
+        return max(available, minimumHeight)
+    }
+
+    private var contentHeights: [CGFloat] {
+        SettingsTab.allCases.map { tab in
+            let content = NSHostingController(rootView: SettingsContentView(tab: tab, model: model, isMeasuring: true))
+            return content.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)).height
+        }
     }
 
     /// 画面の外で変わった設定を反映する．閉じている間は何もしない．

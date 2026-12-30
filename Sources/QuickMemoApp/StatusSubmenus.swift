@@ -82,11 +82,11 @@ final class TemplatesMenuController: NSObject, NSMenuDelegate {
 
     @objc private func saveTemplate() {
         let field = NSTextField(frame: NSRect(origin: .zero, size: Self.nameFieldSize))
-        let alert = NSAlert()
-        alert.messageText = L10n.tr(ja: "テンプレート名を入力してください", en: "Name this template")
+        let alert = Self.makeAlert(
+            message: L10n.tr(ja: "テンプレート名を入力してください", en: "Name this template"),
+            actionTitle: L10n.tr(ja: "保存", en: "Save")
+        )
         alert.accessoryView = field
-        alert.addButton(withTitle: L10n.tr(ja: "保存", en: "Save"))
-        alert.addButton(withTitle: L10n.tr(ja: "キャンセル", en: "Cancel"))
         alert.window.initialFirstResponder = field
         activateCurrentApp()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -108,11 +108,19 @@ final class TemplatesMenuController: NSObject, NSMenuDelegate {
     }
 
     private func confirmOverwrite(_ name: String) -> Bool {
+        Self.makeAlert(
+            message: L10n.tr(ja: "「\(name)」を上書きしますか？", en: "Replace \"\(name)\"?"),
+            actionTitle: L10n.tr(ja: "上書き", en: "Replace")
+        ).runModal() == .alertFirstButtonReturn
+    }
+
+    /// 日本語の「キャンセル」には Esc が自動では付かないため，ここで付ける．
+    static func makeAlert(message: String, actionTitle: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = L10n.tr(ja: "「\(name)」を上書きしますか？", en: "Replace \"\(name)\"?")
-        alert.addButton(withTitle: L10n.tr(ja: "上書き", en: "Replace"))
-        alert.addButton(withTitle: L10n.tr(ja: "キャンセル", en: "Cancel"))
-        return alert.runModal() == .alertFirstButtonReturn
+        alert.messageText = message
+        alert.addButton(withTitle: actionTitle)
+        alert.addButton(withTitle: L10n.tr(ja: "キャンセル", en: "Cancel")).keyEquivalent = "\u{1b}"
+        return alert
     }
 
     @objc private func openFolder() {

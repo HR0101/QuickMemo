@@ -280,23 +280,24 @@ final class MemoTextView: NSTextView {
         needsDisplay = true
     }
 
+    /// 変わる部分だけを，直前の入力とは別に ⌘Z で戻せるように書き換える．
+    /// - Parameter newSelection: 書き換えた後に選ぶ範囲．省略すると，カーソルを末尾に置く．
     func replaceFullTextUndoably(_ newText: String, newSelection: NSRange? = nil) {
-        let fullRange = NSRange(location: 0, length: (string as NSString).length)
-        let didNotifyViaDelegate: Bool
-        if shouldChangeText(in: fullRange, replacementString: newText) {
-            replaceCharacters(in: fullRange, with: newText)
-            didChangeText()
-            didNotifyViaDelegate = true
-        } else {
-            string = newText
-            didNotifyViaDelegate = false
+        var didNotifyViaDelegate = true
+        if let change = EditorTextHelpers.changedPart(from: string, to: newText) {
+            breakUndoCoalescing()
+            if shouldChangeText(in: change.range, replacementString: change.replacement) {
+                replaceCharacters(in: change.range, with: change.replacement)
+                didChangeText()
+            } else {
+                string = newText
+                didNotifyViaDelegate = false
+            }
         }
-        if let newSelection {
-            let len = (string as NSString).length
-            let loc = min(max(0, newSelection.location), len)
-            let selLen = min(max(0, newSelection.length), len - loc)
-            setSelectedRange(NSRange(location: loc, length: selLen))
-        }
+        let length = (string as NSString).length
+        let selection = newSelection ?? NSRange(location: length, length: 0)
+        let location = min(max(0, selection.location), length)
+        setSelectedRange(NSRange(location: location, length: min(max(0, selection.length), length - location)))
         if !didNotifyViaDelegate {
             onTextMutated?()
         }
@@ -363,6 +364,15 @@ struct BroadcastTarget: Equatable {
     var terminalHandle: String?
 }
 
+/// 複数のタブへ送った結果．どちらにも入っていないタブには，何も届いていない．
+struct BroadcastOutcome: Equatable {
+    var sent: Set<String> = []
+    /// 貼り付けた後，実行するキーだけを押せなかったタブ．
+    var pastedOnly: Set<String> = []
+
+    var reached: Set<String> { sent.union(pastedOnly) }
+}
+
 @MainActor
 final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     private static let headerHeight: CGFloat = 36
@@ -379,6 +389,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private let panel: MemoPanel
     private let textView: MemoTextView
+    private let highlighter: MarkdownHighlighter
     private let scrollView: NSScrollView
     private let preview = MarkdownPreview()
     private let paper: MemoPaperView
@@ -447,7 +458,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var canSendDirectly: ((_ contextID: String, _ terminalHandle: String?) -> Bool)?
     var onBroadcastRequested: ((
         _ text: String, _ targets: [BroadcastTarget], _ submit: Bool,
-        _ completion: @escaping @MainActor (_ sent: Set<String>) -> Void
+        _ completion: @escaping @MainActor (BroadcastOutcome) -> Void
     ) -> Void)?
     /// リポジトリごとの制約と却下案．
     var decisionKeeper: DecisionKeeper?
@@ -493,6 +504,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// この間はターミナルに入力できないため，届いたコマンドは，AI やスクリプトが実行したものとみなす．
     private var isUserWorkingHere: Bool {
         isAppActive() && panel.isVisible
+    }
+
+    /// コマンドを受け取っても，画面を変えないか．
+    /// - Parameter isTabViewed: コマンドを実行したタブを，利用者が見ているか．
+    func keepsScreen(isTabViewed: Bool) -> Bool {
+        isUserWorkingHere || !isTabViewed
     }
 
     /// 利用者がメモを操作しているか．
@@ -625,6 +642,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    /// 画面に出しているメモは，編集していなくても使っているとみなし，保存の期限を数え直す．
+    func extendShownMemo(retention: MemoRetention, now: Date = Date()) {
+        guard panel.isVisible, var session = loadedContextID.flatMap({ store.session(for: $0) }),
+              retention.isExpired(updatedAt: session.updatedAt, now: now)
+        else { return }
+        session.updatedAt = now
+        store.updateSession(session)
+    }
+
     // MARK: - 消したメモ
 
     var recentlyDeletedMemos: [DeletedMemo] {
@@ -638,9 +664,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         to contextID: String,
         label: String? = nil,
         terminalWindowFrame: NSRect? = nil,
-        focus: Bool
+        focus: Bool,
+        inBackground: Bool = false
     ) -> MemoSessionStore.AttachResult {
         saveCurrentSessionUIState()
+        let shownPageID = loadedPageID
         guard let memo = deletedMemos.items.first(where: { id == nil || $0.id == id }) else { return .notFound }
         let result = store.restoreDeletedMemo(memo, to: contextID)
         guard result == .attached else { return result }
@@ -650,8 +678,38 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             loadedContextID = nil
             loadedPageID = nil
         }
-        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        showMovedMemo(
+            contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, shownPageID: shownPageID,
+            inBackground: inBackground
+        )
         return result
+    }
+
+    /// 戻したメモを表示する．画面を変えないときは，そのタブへ移ったときに表示する．
+    private func showMovedMemo(
+        _ contextID: String, label: String?, terminalWindowFrame: NSRect?, focus: Bool, shownPageID: UUID?, inBackground: Bool
+    ) {
+        guard inBackground else {
+            openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+            return
+        }
+        var session = store.ensureSession(contextID: contextID, label: label)
+        session.isOpen = true
+        // 利用者が見ているページは，戻したページに切り替えない．
+        if let shownIndex = session.pages.firstIndex(where: { $0.id == shownPageID }) {
+            session.activePageIndex = shownIndex
+        }
+        session.updatedAt = Date()
+        store.updateSession(session)
+        // 表示中のメモに戻したときは，その場で内容だけを入れ替える．
+        if loadedContextID == nil, panel.isVisible {
+            if let shown = store.activeContextID.flatMap({ store.session(for: $0) }) {
+                loadSessionIntoUI(shown, terminalWindowFrame: terminalWindowFrame, moveCursorToEnd: false)
+            } else {
+                panel.orderOut(nil)
+            }
+        }
+        onStateChanged?()
     }
 
     @objc func restoreLastDeletedMemo() {
@@ -1188,9 +1246,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         label: String?,
         terminalWindowFrame: NSRect? = nil,
         focus: Bool,
-        overflow: PageOverflow = .refuse
+        overflow: PageOverflow = .refuse,
+        inBackground: Bool = false
     ) -> MemoSessionStore.AttachResult {
         saveCurrentSessionUIState()
+        let shownPageID = loadedPageID
         let previous = store.session(for: contextID)
         let result = store.attachDetachedSession(detachedID, to: contextID, overflow: overflow)
         guard result.isAttached else { return result }
@@ -1200,7 +1260,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             loadedContextID = nil
             loadedPageID = nil
         }
-        openSession(contextID: contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus)
+        showMovedMemo(
+            contextID, label: label, terminalWindowFrame: terminalWindowFrame, focus: focus, shownPageID: shownPageID,
+            inBackground: inBackground
+        )
         return result
     }
 
@@ -1494,6 +1557,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             defer: false
         )
         self.textView = MemoTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 284))
+        self.highlighter = MarkdownHighlighter(textView: textView)
         if !AppPreferences.shared.hasSentText {
             textView.placeholderText = MemoTextView.firstStepsPlaceholder
         }
@@ -1581,6 +1645,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         colorButton.wantsLayer = true
         colorButton.layer?.cornerRadius = 5
         colorButton.toolTip = L10n.tr(ja: "カラーラベルを切り替え (⌘1〜6)", en: "Cycle Color Tag (⌘1–6)")
+        colorButton.setAccessibilityLabel(L10n.tr(ja: "カラーラベル", en: "Color Tag"))
         colorButton.target = self
         colorButton.action = #selector(cycleColorTag)
         colorButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1857,7 +1922,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             .paragraphStyle: paragraphStyle,
         ]
         textView.placeholderAttributes = style.placeholderAttributes(fontSize: fontSize)
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.setLook(style: style, fontSize: fontSize)
         textView.needsDisplay = true
         paper.update(style: style, fontSize: fontSize)
     }
@@ -1966,7 +2031,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
-    /// コマンドの内容をメモに加える．利用者が QuickMemo を使っている間は，表示中のメモとカーソルを変えない．
+    /// コマンドの内容をメモに加える．利用者が QuickMemo を使っている間と，コマンドを実行したタブを見ていないときは，
+    /// 表示中のメモとカーソルを変えない．
     /// - Returns: 画面を変えずに加えたときは true．
     @discardableResult
     func openSessionFromCommand(
@@ -1980,9 +2046,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
         cursorOffset: Int? = nil,
-        focus: Bool = true
+        focus: Bool = true,
+        isTabViewed: Bool = true
     ) -> Bool {
-        guard isUserWorkingHere else {
+        guard keepsScreen(isTabViewed: isTabViewed) else {
             openSession(
                 contextID: contextID,
                 label: label,
@@ -2143,7 +2210,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         pageIndexOneBased: Int? = nil,
         colorTag: MemoColorTag? = nil,
         cursorOffset: Int? = nil,
-        focus: Bool = true
+        focus: Bool = true,
+        isTabViewed: Bool = true
     ) -> Bool {
         if contextID == store.activeContextID && panel.isVisible && (text?.isEmpty ?? true) {
             closeCurrentSession()
@@ -2160,7 +2228,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 pageIndexOneBased: pageIndexOneBased,
                 colorTag: colorTag,
                 cursorOffset: cursorOffset,
-                focus: focus
+                focus: focus,
+                isTabViewed: isTabViewed
             )
         }
     }
@@ -2211,7 +2280,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         showWindow: Bool,
         focus: Bool,
         label: String?,
-        terminalWindowFrame: NSRect?
+        terminalWindowFrame: NSRect?,
+        isTabViewed: Bool = true
     ) -> Bool {
         saveCurrentSessionUIState()
         var isKeptInBackground = false
@@ -2249,7 +2319,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 label: label,
                 terminalWindowFrame: terminalWindowFrame,
                 pageIndexOneBased: pageIndexOneBased,
-                focus: focus
+                focus: focus,
+                isTabViewed: isTabViewed
             )
         }
         onStateChanged?()
@@ -2373,8 +2444,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         } else {
             content = session.currentPage.text
         }
-        pasteboard.clearContents()
-        pasteboard.setString(content, forType: .string)
+        TerminalClipboard(pasteboard: pasteboard).copy(content)
         if targetID == store.activeContextID && panel.isVisible {
             showCopyFeedback()
         }
@@ -2541,9 +2611,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
         }
-        send(payload, from: sourceID, submit: submit) { [weak self] result, _ in
-            self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
+        send(payload, from: sourceID, submit: submit) { [weak self] result, isSubmitted in
+            self?.notifyTerminalSendCompleted(
+                result, removedCount: payload.removedCount, hasPastedSecret: !isSubmitted && Self.hasSecret(payload)
+            )
         }
+    }
+
+    private static func hasSecret(_ payload: OutgoingText) -> Bool {
+        SecretDetector.find(in: payload.text) != nil
+    }
+
+    /// 貼り付けただけでは送られないため，確認の画面は出さず，実行する前に気付けるように知らせる．
+    private static var pastedSecretMessage: String {
+        L10n.tr(ja: "秘密の情報を貼り付けました", en: "Pasted a secret")
     }
 
     /// 危険な操作を確かめてから送る．
@@ -2591,9 +2672,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             )
             : nil
         onSendToTerminalRequested?(request) { [weak self] result in
-            if case .sent = result { self?.recordSentState(sentState, for: targetID) }
             switch result {
-            case .sent, .copiedToClipboardFallback:
+            case .sent, .pastedOnly: self?.recordSentState(sentState, for: targetID)
+            case .copiedToClipboardFallback, .failed: break
+            }
+            switch result {
+            case .sent, .pastedOnly, .copiedToClipboardFallback:
                 // 送っている間に「保存しない」に変えたときも残さない．
                 if let self, let record, !self.isExcludedFromSaving([source, target]) { self.onTextSent?(record) }
             case .failed:
@@ -2647,11 +2731,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private var broadcastCandidates: [MemoSession] {
         store.sessions.values
             .filter { canSendDirectly?($0.contextID, $0.terminalHandle) == true }
-            .sorted { lhs, rhs in
-                if lhs.contextID == loadedContextID { return true }
-                if rhs.contextID == loadedContextID { return false }
-                return lhs.updatedAt > rhs.updatedAt
-            }
+            .sorted { $0.isListed(before: $1, activeContextID: loadedContextID) }
     }
 
     private func broadcast(_ payload: OutgoingText, from source: MemoSession?, to targets: [MemoSession], submit: Bool) {
@@ -2674,25 +2754,34 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isBroadcasting = true
         onBroadcastRequested?(
             payload.text, targets.map { BroadcastTarget(contextID: $0.contextID, terminalHandle: $0.terminalHandle) }, submit
-        ) { [weak self] sent in
+        ) { [weak self] outcome in
             guard let self else { return }
             self.isBroadcasting = false
-            for (contextID, state) in sentStates where sent.contains(contextID) {
+            for (contextID, state) in sentStates where outcome.reached.contains(contextID) {
                 self.recordSentState(state, for: contextID)
             }
-            let reached = targets.filter { sent.contains($0.contextID) }
+            let reached = targets.filter { outcome.reached.contains($0.contextID) }
             if let first = reached.first, isRecordable, !self.isExcludedFromSaving([source] + reached) {
                 self.onTextSent?(SentText(
                     sentAt: Date(), contextID: source?.contextID ?? first.contextID,
                     tabName: reached.map(\.displayName).joined(separator: " / "), text: payload.text
                 ))
             }
-            self.notifyBroadcastCompleted(targets: targets, sent: sent, removedCount: payload.removedCount)
+            self.notifyBroadcastCompleted(
+                targets: targets, outcome: outcome, removedCount: payload.removedCount,
+                hasPastedSecret: !submit && Self.hasSecret(payload)
+            )
         }
     }
 
-    private func notifyBroadcastCompleted(targets: [MemoSession], sent: Set<String>, removedCount: Int) {
-        if !sent.isEmpty {
+    private func notifyBroadcastCompleted(
+        targets: [MemoSession], outcome: BroadcastOutcome, removedCount: Int, hasPastedSecret: Bool
+    ) {
+        let sent = outcome.sent
+        if !sent.isEmpty, hasPastedSecret {
+            finishFirstSteps()
+            showStatusToast(Self.pastedSecretMessage + removalNote(removedCount), color: style.warning)
+        } else if !sent.isEmpty {
             finishFirstSteps()
             showStatusToast(
                 L10n.tr(ja: "\(sent.count)個のタブへ送信", en: sent.count == 1 ? "Sent to 1 tab" : "Sent to \(sent.count) tabs")
@@ -2701,7 +2790,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         let failed = targets.filter { !sent.contains($0.contextID) }
         if !failed.isEmpty {
-            reportBroadcastFailure(BroadcastFailure(tabNames: failed.map(\.displayName), sentCount: sent.count))
+            reportBroadcastFailure(BroadcastFailure(
+                tabs: failed.map { .init(name: $0.displayName, isPasted: outcome.pastedOnly.contains($0.contextID)) },
+                sentCount: sent.count
+            ))
         }
     }
 
@@ -2922,18 +3014,27 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         } else {
             countLabel.stringValue = isShownInHeader(.charCount) ? L10n.charCount(text.count) : ""
         }
-        countLabel.textColor = hasSelection ? style.accent : style.faintInk
+        countLabel.textColor = hasSelection ? style.accent : style.secondaryInk
         updateCountVisibility()
         updateHeaderVisibility(animated: false)
     }
 
-    /// - Parameter removedCount: 送る前に取り除いた，見えない文字の数．
-    func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0) {
+    /// - Parameters:
+    ///   - removedCount: 送る前に取り除いた，見えない文字の数．
+    ///   - hasPastedSecret: 秘密の情報を，実行せずに貼り付けたか．
+    func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0, hasPastedSecret: Bool = false) {
         let removal = removalNote(removedCount)
         switch result {
+        case .sent where hasPastedSecret:
+            finishFirstSteps()
+            showStatusToast(Self.pastedSecretMessage + removal, color: style.warning)
         case .sent:
             finishFirstSteps()
             showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
+        case .pastedOnly:
+            showStatusToast(
+                L10n.tr(ja: "貼り付けのみ（実行は失敗）", en: "Pasted, not submitted") + removal, color: style.warning
+            )
         case .copiedToClipboardFallback(let isTemporary):
             let seconds = Int(TerminalClipboard.secretLifetime)
             let copied = isTemporary
@@ -2973,7 +3074,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     @objc func toggleChecklistLine() {
-        guard !textView.hasMarkedText(), !isViewMode else { return }
+        guard !isViewMode else {
+            preview.textView.toggleFocusedCheckbox()
+            return
+        }
+        guard !textView.hasMarkedText() else { return }
         let res = EditorTextHelpers.toggleChecklist(in: textView.string, selectedRange: textView.selectedRange())
         textView.replaceFullTextUndoably(res.newText, newSelection: res.newRange)
     }
@@ -3349,7 +3454,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case #selector(toggleCollapse):
             menuItem.state = isCollapsed ? .on : .off
             return true
-        case #selector(toggleChecklistLine), #selector(applyMarkdownMark(_:)):
+        case #selector(toggleChecklistLine):
+            return !isViewMode || preview.textView.hasCheckbox
+        case #selector(applyMarkdownMark(_:)):
             return !isViewMode
         case #selector(restoreLastDeletedMemo):
             return !deletedMemos.items.isEmpty
@@ -3418,6 +3525,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         loadedPageID = session.currentPage.id
         // 待っていた文章は，すでに元のメモへ保存してある．
         pendingCommandTexts = []
+        preview.textView.clearCheckboxFocus()
         textView.string = session.currentPage.text
         resolveStyle(for: session.colorTag)
         applyEditorBaseFormatting()
@@ -3557,7 +3665,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isApplyingProgrammaticState = true
         textView.replaceFullTextUndoably(buf.text)
         isApplyingProgrammaticState = false
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.update()
         refreshPreview()
         // 追記した文章が見えるようにする．
         preview.scrollY = replace ? 0 : .greatestFiniteMagnitude
@@ -3582,7 +3690,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         addPageButton.bezelStyle = .accessoryBarAction
         addPageButton.isBordered = false
         addPageButton.imagePosition = .imageOnly
-        addPageButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add sub-page")
+        addPageButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: L10n.tr(ja: "サブページを追加", en: "Add Sub-Page"))
         addPageButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         addPageButton.toolTip = L10n.tr(ja: "このタブにサブページを追加 (⌘T)", en: "Add Sub-Page (⌘T)")
         addPageButton.target = self
@@ -3649,10 +3757,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private func updatePinAppearance(isPinned: Bool) {
         if isPinned {
-            pinButton.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+            pinButton.image = NSImage(
+                systemSymbolName: "pin.fill", accessibilityDescription: L10n.tr(ja: "最前面の固定を解除", en: "Unpin from Top")
+            )
             pinButton.contentTintColor = style.accent
         } else {
-            pinButton.image = NSImage(systemSymbolName: "pin", accessibilityDescription: "Unpinned")
+            pinButton.image = NSImage(
+                systemSymbolName: "pin", accessibilityDescription: L10n.tr(ja: "最前面に固定", en: "Pin on Top")
+            )
             pinButton.contentTintColor = style.secondaryInk
         }
     }
@@ -3660,7 +3772,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func updateCollapseAppearance(isCollapsed: Bool) {
         collapseButton.image = NSImage(
             systemSymbolName: isCollapsed ? "chevron.down" : "chevron.up",
-            accessibilityDescription: isCollapsed ? "Expand" : "Collapse"
+            accessibilityDescription: isCollapsed
+                ? L10n.tr(ja: "メモを広げる", en: "Expand") : L10n.tr(ja: "メモを折りたたむ", en: "Collapse")
         )
         collapseButton.contentTintColor = isCollapsed ? style.accent : style.secondaryInk
         updateHeaderFit()
@@ -3668,6 +3781,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func updateLabelColors() {
+        let colorTag = loadedContextID.flatMap { store.session(for: $0) }?.colorTag ?? .none
+        colorButton.setAccessibilityValue(colorTag.displayName)
         if let label = style.label {
             accentStrip.layer?.backgroundColor = layerColor(label)
             colorButton.layer?.backgroundColor = layerColor(label)
@@ -3689,10 +3804,14 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     }
 
     private func showCopyFeedback() {
-        copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+        copyButton.image = NSImage(
+            systemSymbolName: "checkmark", accessibilityDescription: L10n.tr(ja: "コピーしました", en: "Copied")
+        )
         copyButton.contentTintColor = style.done
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
+            self?.copyButton.image = NSImage(
+                systemSymbolName: "doc.on.doc", accessibilityDescription: L10n.tr(ja: "全文をコピー", en: "Copy All")
+            )
             self?.copyButton.contentTintColor = self?.style.secondaryInk
         }
         showStatusToast(L10n.tr(ja: "コピー済", en: "Copied"))
@@ -3762,13 +3881,23 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         return clampedFrame(NSRect(x: x, y: y, width: w, height: h), on: screen, allowCollapsedHeight: false)
     }
 
+    /// 2 つの画面にまたがるメモは，広く見えていたほうの画面に出す．
+    static func indexOfLargestOverlap(with rect: NSRect, among frames: [NSRect]) -> Int? {
+        let areas = frames.map { frame -> CGFloat in
+            let overlap = frame.intersection(rect)
+            return overlap.width * overlap.height
+        }
+        guard let largest = areas.max(), largest > 0 else { return nil }
+        return areas.firstIndex(of: largest)
+    }
+
     private func clampedFrame(
         _ rect: NSRect,
         on preferredScreen: NSScreen? = nil,
         allowCollapsedHeight: Bool
     ) -> NSRect {
         let screen = preferredScreen
-            ?? NSScreen.screens.first(where: { $0.visibleFrame.intersects(rect) })
+            ?? Self.indexOfLargestOverlap(with: rect, among: NSScreen.screens.map(\.visibleFrame)).map { NSScreen.screens[$0] }
             ?? NSScreen.main
             ?? NSScreen.screens.first
         guard let visible = screen?.visibleFrame else { return rect }
@@ -3805,7 +3934,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             updateSelectionStatus(text: session.currentPage.text)
             updateSecretWarning()
         }
-        MarkdownHighlighter.apply(to: textView, style: style, baseFontSize: fontSize)
+        highlighter.update()
         textView.needsDisplay = true
         refreshPreview()
         onStateChanged?()

@@ -94,8 +94,7 @@ final class CodeBlockHeader: NSView {
     }
 
     @objc private func copyCode() {
-        pasteboard.clearContents()
-        guard pasteboard.setString(block.code, forType: .string) else {
+        guard TerminalClipboard(pasteboard: pasteboard).copy(block.code) else {
             NSSound.beep()
             return
         }

@@ -1,6 +1,6 @@
 import AppKit
 
-/// 元のタブへ送れなかった文章を，クリップボードで渡す．
+/// 文章をクリップボードで渡す．秘密の情報は，ほかの機器や履歴アプリに残りにくくする．
 @MainActor
 struct TerminalClipboard {
     static let secretLifetime: TimeInterval = 30
@@ -13,6 +13,17 @@ struct TerminalClipboard {
     var pasteboard = NSPasteboard.general
     var lifetime = secretLifetime
 
+    /// 利用者がコピーした文章を入れる．いつ貼り付けるか分からないため，秘密の情報でも後で消さない．
+    @discardableResult
+    func copy(_ text: String) -> Bool {
+        let hasSecret = SecretDetector.find(in: text) != nil
+        pasteboard.prepareForNewContents(with: hasSecret ? .currentHostOnly : [])
+        guard pasteboard.setString(text, forType: .string) else { return false }
+        if hasSecret { addMarkers() }
+        return true
+    }
+
+    /// 元のタブへ送れなかった文章を入れる．
     /// - Returns: 秘密の情報を含むため，後で消すか．
     @discardableResult
     func write(_ text: String) -> Bool {
@@ -20,13 +31,17 @@ struct TerminalClipboard {
         // 秘密の情報は，ユニバーサルクリップボードでほかの機器へ送らない．
         pasteboard.prepareForNewContents(with: hasSecret ? .currentHostOnly : [])
         pasteboard.setString(text, forType: .string)
-        for marker in Self.markers {
-            pasteboard.setString("", forType: marker)
-        }
+        addMarkers()
         guard hasSecret else { return false }
 
         scheduleRemoval()
         return true
+    }
+
+    private func addMarkers() {
+        for marker in Self.markers {
+            pasteboard.setString("", forType: marker)
+        }
     }
 
     /// 後で消すことにした，秘密の情報を書き込んだときの状態．

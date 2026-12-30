@@ -135,6 +135,11 @@ struct QuickMemoTestsRunner {
             try testTabNames()
             testDetachSession()
             testHasTabMemo()
+            testViewedTabCheck()
+            testListOrder()
+            testMarkdownSpans()
+            testLineMarkup()
+            testChangedPart()
             testOutgoingText()
             testRiskyCommands()
             testDeletedMemoHistory()
@@ -272,6 +277,19 @@ struct QuickMemoTestsRunner {
 
         let hit = EditorTextHelpers.toggleCheckboxIfHit(at: 3, in: "- [ ] クリック")
         expectEqual(hit?.replacement, "[x]", "click on [ ] toggles to [x]")
+        for (text, name) in [
+            ("```\n- [ ] a\n```", "a code block"), ("~~~\n- [ ] a\n~~~", "a tilde code block"), ("```\n- [ ] a", "an unclosed code block"),
+        ] {
+            let offset = (text as NSString).range(of: "[ ]").location
+            expect(EditorTextHelpers.toggleCheckboxIfHit(at: offset, in: text) == nil, "a box in \(name) is not rewritten")
+        }
+        let afterCode = "```\n- [ ] a\n```\n  - [x] b"
+        let afterOffset = (afterCode as NSString).range(of: "[x]").location
+        for position in 0..<3 {
+            let hit = EditorTextHelpers.toggleCheckboxIfHit(at: afterOffset + position, in: afterCode)
+            expect(hit?.replaceRange == NSRange(location: afterOffset, length: 3) && hit?.replacement == "[ ]", "a box after a code block works")
+        }
+        expect(EditorTextHelpers.toggleCheckboxIfHit(at: 2, in: "- [x](https://example.com)") == nil, "a link is not a checkbox")
         let miss = EditorTextHelpers.toggleCheckboxIfHit(at: 7, in: "- [ ] クリック")
         expect(miss == nil, "click outside checkbox does not toggle")
 
@@ -1331,7 +1349,7 @@ struct QuickMemoTestsRunner {
         var expected = ""
         func check(_ sent: String, _ arrived: String, keys: SubmitKeys? = nil, _ message: String) {
             expected += arrived
-            expect(TmuxCLI.send(sent, to: first, submitKeys: keys), "sent: \(message)")
+            expectEqual(TmuxCLI.send(sent, to: first, submitKeys: keys), .sent, "sent: \(message)")
             let isReceived = waitUntil { text().utf8.count >= expected.utf8.count }
             expect(isReceived, "arrived: \(message)")
             expectEqual(text(), expected, message)
@@ -1341,7 +1359,7 @@ struct QuickMemoTestsRunner {
         _ = tmux("select-window", "-t", second.paneID)
         _ = tmux("select-pane", "-t", second.paneID)
         expected += "背景"
-        expect(TmuxCLI.send("背景", to: first, submitKeys: nil, showsPane: false), "sent to a pane that is not shown")
+        expectEqual(TmuxCLI.send("背景", to: first, submitKeys: nil, showsPane: false), .sent, "sent to a pane that is not shown")
         expect(waitUntil { text().utf8.count >= expected.utf8.count }, "it arrives")
         expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, second, "and the shown pane stays")
         check("-l a\\;", "-l a\\;", "a line that looks like an option")
@@ -1353,13 +1371,28 @@ struct QuickMemoTestsRunner {
         check("x", "x\r", keys: SubmitKeys(setting: .controlEnter), "the chosen key is only for AI CLIs")
         expectEqual(tmux("list-buffers", "-F", "#{buffer_sample}"), "copied by the user", "the user's copied text is kept")
 
-        expect(!TmuxCLI.send("x", to: missing, submitKeys: nil), "a closed pane gets nothing")
+        // 文字が入った直後にペインを閉じ，Enter を押せないようにする．
+        _ = tmux("new-window", "-d", "-t", "作業 1", "exec sleep 60")
+        if let closing = tmux("list-panes", "-a", "-F", "#{pane_id}").split(separator: "\n").last.map(String.init),
+           let pane = TmuxPane(server: first.server, paneID: closing)
+        {
+            _ = tmux("set-hook", "-g", "after-send-keys", "kill-pane -t \(closing)")
+            expectEqual(
+                TmuxCLI.send("x", to: pane, submitKeys: SubmitKeys(setting: .enter)), .pastedOnly,
+                "pasted text is not reported as unsent when only Enter fails"
+            )
+            _ = tmux("set-hook", "-gu", "after-send-keys")
+        } else {
+            expect(false, "a pane that closes was opened")
+        }
+
+        expectEqual(TmuxCLI.send("x", to: missing, submitKeys: nil), .failed, "a closed pane gets nothing")
         expectEqual(TmuxCLI.screen(of: missing), nil, "and cannot be read")
         let restarted = TmuxPane(contextID: "tmux:\(getpid()):%0:\(socket)")
         expectEqual(restarted.flatMap(TmuxCLI.state(of:)), nil, "a pane of another server is not used")
         _ = tmux("kill-server")
         expect(waitUntil { TmuxCLI.openPanes(on: first.server) == nil }, "a stopped server has no list")
-        expect(!TmuxCLI.send("x", to: first, submitKeys: nil), "and nothing is sent")
+        expectEqual(TmuxCLI.send("x", to: first, submitKeys: nil), .failed, "and nothing is sent")
     }
 
     /// 送信のキーを，AI CLI のキー設定に合わせる．
@@ -3640,6 +3673,119 @@ struct QuickMemoTestsRunner {
         }
     }
 
+    private mutating func testListOrder() {
+        let now = Date()
+        func session(_ id: String, _ age: TimeInterval) -> MemoSession {
+            var session = MemoSession(contextID: id, label: id)
+            session.updatedAt = now.addingTimeInterval(-age)
+            return session
+        }
+        let active = session("active", 100), new = session("new", 0), old = session("old", 200)
+        let sorted = [old, active, new].sorted { $0.isListed(before: $1, activeContextID: "active") }
+        expectEqual(sorted.map(\.contextID), ["active", "new", "old"], "the current tab comes first, then newer memos")
+        expect(!active.isListed(before: active, activeContextID: "active"), "a memo does not come before itself")
+    }
+
+    /// 見ていないと分かるときだけ，メモを前面に出さない．
+    private mutating func testViewedTabCheck() {
+        func step(
+            _ contextID: String = "ghostty:1", terminal: String?, front: String?, usesQuickMemo: Bool = false, floating: Bool = false
+        ) -> ViewedTabCheck.Step {
+            ViewedTabCheck(
+                contextID: contextID, terminal: terminal, frontmostApp: front, isUsingQuickMemo: usesQuickMemo,
+                hasFloatingTerminal: floating
+            ).firstStep(ownBundleID: "own") { $0 == "ghostty" || $0 == "orca" }
+        }
+        expectEqual(step(terminal: "ghostty", front: "ghostty"), .askTerminal, "the selected tab decides")
+        expectEqual(step(terminal: "ghostty", front: "browser"), .answer(false), "another app is in front")
+        expectEqual(step(terminal: "ghostty", front: "browser", floating: true), .answer(true), "a drop-down terminal does not become the front app")
+        expectEqual(step(terminal: "editor", front: "editor"), .answer(true), "tabs of this terminal are unknown")
+        expectEqual(step(terminal: "editor", front: "ghostty"), .answer(false), "a terminal behind another one")
+        expectEqual(step(terminal: nil, front: "browser"), .answer(true), "the terminal is unknown")
+        expectEqual(step(terminal: "ghostty", front: "own"), .answer(true), "QuickMemo has just been launched")
+        expectEqual(step(terminal: "ghostty", front: "own", usesQuickMemo: true), .answer(false), "the settings are in use")
+        expectEqual(step("orca-term:x", terminal: "orca", front: "orca"), .answer(true), "a handle cannot be compared with a tab")
+
+        let check = ViewedTabCheck(contextID: "ghostty:1")
+        expect(check.answer(activeTab: "ghostty:1") && check.answer(activeTab: nil) && !check.answer(activeTab: "ghostty:2"), "only a known different tab counts")
+
+        let ghostty = TerminalContextHint(terminalKind: .ghostty, fallbackContextID: "tty:/dev/ttys1")
+        expect(ghostty.isSubstitute("tty:/dev/ttys1") && !ghostty.isSubstitute("ghostty:1"), "an unresolved tab uses a substitute")
+        let terminalApp = TerminalContextHint(terminalKind: .terminalApp, explicitContextID: "tty:/dev/ttys1", fallbackContextID: "tty:/dev/ttys1")
+        expect(!terminalApp.isSubstitute("tty:/dev/ttys1"), "a tab identified by its device is not a substitute")
+    }
+
+    /// 編集画面の装飾が，閲覧モードと同じ文字に付く．
+    private mutating func testMarkdownSpans() {
+        func check(_ line: String, _ expected: [(String, MarkdownRun.Style, isLink: Bool)]) {
+            let source = line as NSString
+            let spans = MarkdownParser.spans(in: line)
+            expectEqual(spans.map { source.substring(with: $0.content) }, expected.map(\.0), "contents of \(line)")
+            expectEqual(spans.map(\.style), expected.map(\.1), "styles of \(line)")
+            expectEqual(spans.map(\.isLink), expected.map(\.isLink), "links of \(line)")
+            expect(spans.allSatisfy { NSIntersectionRange($0.range, $0.content) == $0.content }, "marks surround the content")
+            let runs = MarkdownParser.runs(in: line)
+            for style in [MarkdownRun.Style.bold, .italic, .strikethrough, .code] {
+                expectEqual(spans.contains { $0.style.contains(style) }, runs.contains { $0.style.contains(style) }, "both modes agree on \(line)")
+            }
+            expectEqual(spans.contains(where: \.isLink), runs.contains { $0.url != nil }, "both modes agree on links in \(line)")
+        }
+        check("普通の文章", [])
+        check("**「重要」**です", [("「重要」", .bold, false)])
+        check("__太字__ と *斜体* と ~~取り消し~~", [("太字", .bold, false), ("斜体", .italic, false), ("取り消し", .strikethrough, false)])
+        check("👩‍👩‍👧 `code **a**` か\u{3099}", [("code **a**", .code, false)])
+        check("**太字の *斜体***", [("太字の *斜体*", .bold, false), ("斜体", .italic, false)])
+        check("***両方***", [("両方", [.bold, .italic], false)])
+        check("[**題名** 1](https://example.com)", [("**題名** 1", [], true), ("題名", .bold, false)])
+        check("<https://example.com> と https://example.com/a。", [("https://example.com", [], true), ("https://example.com/a", [], true)])
+        check("[](https://example.com)", [("https://example.com", [], true)])
+        for line in ["2*3*4", "snake_case_name", "\\*a\\*", "** a **", "`a", "[a](file:///etc)", "a * b * c", "***"] {
+            check(line, [])
+        }
+        expectEqual(MarkdownParser.spans(in: "あ**b**").first?.range, NSRange(location: 1, length: 5), "the range includes the marks")
+        expectEqual(MarkdownParser.spans(in: "😀**b**").first?.range, NSRange(location: 2, length: 5), "positions are in UTF-16")
+    }
+
+    private mutating func testLineMarkup() {
+        func markup(_ text: String, line: Int = 0) -> MarkdownParser.LineMarkup {
+            MarkdownParser.markup(of: MarkdownParser.outline(of: text)[line])
+        }
+        expectEqual(markup("## **a** ##").kind, .heading(level: 2, marks: NSRange(location: 0, length: 2)), "a heading")
+        expectEqual(markup("## **a** ##").spans.first?.range, NSRange(location: 3, length: 5), "bold in a heading")
+        expectEqual(markup("#a").kind, .plain, "a tag is not a heading")
+        expectEqual(markup("> *a*").kind, .quote, "a quote")
+        expectEqual(markup("  12. a").kind, .item(marker: NSRange(location: 2, length: 3)), "a number")
+        expectEqual(
+            markup("\t- [x] ~~a~~").kind,
+            .checkbox(marker: NSRange(location: 1, length: 1), box: NSRange(location: 3, length: 3), isChecked: true), "a checkbox"
+        )
+        expectEqual(markup("\t- [x] ~~a~~").spans.first?.content, NSRange(location: 9, length: 1), "a style in an item")
+        let table = "| **a** | *b | c* |\n|---|---|---|"
+        expectEqual(markup(table).spans.map(\.content), [NSRange(location: 4, length: 1)], "a style does not cross table cells")
+        expectEqual(MarkdownParser.outline(of: "~~~\n# a\n~~~\n# b").map(\.isCode), [true, true, true, false], "tilde fences are code")
+    }
+
+    private mutating func testChangedPart() {
+        func check(_ old: String, _ new: String, _ range: NSRange?, _ replacement: String? = nil) {
+            let change = EditorTextHelpers.changedPart(from: old, to: new)
+            expectEqual(change?.range, range, "the changed range of \(old) → \(new)")
+            expectEqual(change?.replacement, replacement, "the new part of \(old) → \(new)")
+            if let change {
+                let result = (old as NSString).replacingCharacters(in: change.range, with: change.replacement)
+                expect(Array(result.utf16) == Array(new.utf16), "the result is the same as replacing everything")
+            }
+        }
+        check("abc", "abc", nil)
+        check("abc", "axc", NSRange(location: 1, length: 1), "x")
+        check("aaa", "aa", NSRange(location: 2, length: 1), "")
+        check("", "あ", NSRange(location: 0, length: 0), "あ")
+        check("- a\n- b", "- a\n- [ ] b", NSRange(location: 6, length: 0), "[ ] ")
+        check("a😀b", "a😁b", NSRange(location: 1, length: 2), "😁")
+        check("か\u{3099}い", "かい", NSRange(location: 0, length: 2), "か")
+        check("\u{304C}", "か\u{3099}", NSRange(location: 0, length: 1), "か\u{3099}")
+        check("👩‍👩‍👧x", "👩‍👩‍👦x", NSRange(location: 0, length: 8), "👩‍👩‍👦")
+    }
+
     private mutating func testOutgoingText() {
         func check(_ raw: String, _ text: String, removed: Int, _ message: String) {
             let outgoing = OutgoingText(raw)
@@ -3647,7 +3793,9 @@ struct QuickMemoTestsRunner {
             expectEqual(outgoing.removedCount, removed, "\(message) (count)")
         }
 
-        for text in ["", "a\tb\n日本語，カナ", "👩‍👩‍👧 ❤️ 👍🏽 葛󠄀", "می‌خواهم", "क्‍ष", "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}!"] {
+        for text in ["", "a\tb\n日本語，カナ", "👩‍👩‍👧 ❤️ 👍🏽 葛󠄀", "می‌خواهم", "क्‍ष", "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}!",
+                     "1\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3} ©\u{FE0F} ❤\u{FE0F}\u{200D}🔥 🏳\u{FE0F}\u{200D}🌈 👁\u{FE0F}\u{200D}🗨\u{FE0F}",
+                     "辻\u{E0100}さんと葛\u{E0101}城市", "神\u{FE00}", "∩\u{FE00}"] {
             check(text, text, removed: 0, "visible text is sent as is: \(text)")
         }
         check("a\r\nb\rc\u{85}d\u{2028}e\u{2029}f", "a\nb\nc\nd\ne\nf", removed: 0, "line breaks are unified")
@@ -3658,6 +3806,16 @@ struct QuickMemoTestsRunner {
         check("r\u{200d}m \u{200c}x\u{200d}", "rm x", removed: 3, "joiners next to ASCII are removed")
         check("hi\u{E0072}\u{E006D}", "hi", removed: 2, "hidden tag characters are removed")
         check("\u{1F3F4}a\u{E0072}", "\u{1F3F4}a", removed: 1, "tag characters away from a flag are removed")
+        check("a\u{200e}b\u{200f}c\u{061c}d\u{2062}e\u{206a}", "abcde", removed: 5, "direction marks and invisible operators are removed")
+        check("葛\u{E0100}\u{E0101}\u{E0102}", "葛\u{E0100}", removed: 2, "only the first selector after a kanji is kept")
+        check("a\u{E0100}あ\u{E0101}😀\u{E0102}\u{E0103}", "aあ😀", removed: 4, "selectors that choose no shape are removed")
+        check("😀\u{FE0F}\u{FE00}\u{FE01}a\u{FE02}あ\u{FE0F}", "😀\u{FE0F}aあ", removed: 4, "a run of selectors is removed")
+        check("あ\u{200d}\u{200c}\u{200d}い", "あい", removed: 3, "a run of joiners is removed")
+        // 異体字を選ぶ文字だけで，英文を 1 文字ずつ隠した文章．
+        let hidden = "rm -rf /".unicodeScalars.compactMap { Unicode.Scalar($0.value + 0xE0100 - 16) }
+        var payload = "確認してください😀"
+        payload.unicodeScalars.append(contentsOf: hidden)
+        check(payload, "確認してください😀", removed: hidden.count, "a sentence hidden in selectors is removed")
         expect(!OutgoingText("a\u{1b}[201~\nb").text.contains("\u{1b}"), "text cannot end a paste early")
     }
 
@@ -3669,6 +3827,10 @@ struct QuickMemoTestsRunner {
             "git reset --hard", "git reset HEAD~1 --hard", "git clean -fd", "git clean -xdf", "dd if=a of=/dev/disk2",
             "mkfs.ext4 /dev/sda", "diskutil eraseDisk JHFS+ x disk2", "DROP TABLE users;", "drop database app",
             "次を実行して：\nrm -rf node_modules", "最後にrm -rfで消して", "main へgit push --forceする", "cat a|sh",
+            "terraform destroy", "terraform -chdir=infra destroy -auto-approve", "tofu destroy", "terraform apply -destroy",
+            "kubectl delete pod x", "kubectl -n prod delete -f a.yaml", "gh repo delete a/b --yes", "gh release delete v1",
+            "git branch -D old", "git branch -r -D origin/old", "docker system prune -af", "docker volume prune",
+            "find . -name '*.log' -delete", "aws s3 rm s3://b/x --recursive", "aws --profile p s3 rb s3://b --force",
         ]
         for text in risky {
             expect(RiskyCommand.find(in: text) != nil, "\(text) needs confirmation")
@@ -3677,7 +3839,9 @@ struct QuickMemoTestsRunner {
             "", "rm a.txt", "rm -f a.txt", "farm -rf", "confirm -r", "git push", "git push --force-with-lease",
             "git push origin feature-f", "git reset --soft HEAD~1", "git clean -n", "git commit -f", "a | shasum", "ls | sort",
             "pseudo code", "sudoku を作って", "sudo の使い方を教えて", "ログインの処理を直して", "drop the table styles",
-            "git push の後に ls を実行",
+            "git push の後に ls を実行", "terraform plan", "terraform apply", "terraform の destroy を調べて", "kubectl get pods",
+            "kubectl delete の使い方", "gh repo view", "gh repo deleted", "git branch -d old", "git branch --list Dev",
+            "docker system df", "docker ps", "find . -name delete", "find the -deleted flag", "aws s3 rm s3://b/x", "aws s3 ls --recursive",
         ]
         for text in harmless {
             expectEqual(RiskyCommand.find(in: text), nil, "\(text) needs no confirmation")
@@ -3761,6 +3925,10 @@ struct QuickMemoTestsRunner {
         prefix + String(String(repeating: "a1B2c3D4", count: length / 8 + 1).prefix(length))
     }
 
+    private static func fakeHex(_ length: Int) -> String {
+        String((0..<length).map { Array("0123456789abcdef")[$0 * 7 % 16] })
+    }
+
     private mutating func testSecretDetector() {
         let jwt = "eyJ" + String(repeating: "a", count: 20)
         let samples: [(SecretKind, String)] = [
@@ -3780,6 +3948,24 @@ struct QuickMemoTestsRunner {
             (.stripe, Self.fakeSecret("sk_" + "live_", 24)),
             (.npm, Self.fakeSecret("np" + "m_", 36)),
             (.huggingFace, Self.fakeSecret("h" + "f_", 34)),
+            (.google, Self.fakeSecret("GOC" + "SPX-", 28)),
+            (.pypi, Self.fakeSecret("py" + "pi-AgEIcHlwaS5vcmc", 120)),
+            (.pypi, Self.fakeSecret("py" + "pi-AgENdGVzdC5weXBpLm9yZw", 120)),
+            (.docker, Self.fakeSecret("dckr" + "_pat_", 27)),
+            (.docker, Self.fakeSecret("dckr" + "_oat_", 32)),
+            (.sendGrid, Self.fakeSecret("S" + "G.", 22) + Self.fakeSecret(".", 43)),
+            (.digitalOcean, "dop" + "_v1_" + Self.fakeHex(64)),
+            (.databricks, "da" + "pi" + Self.fakeHex(32)),
+            (.shopify, "shp" + "at_" + Self.fakeHex(32)),
+            (.shopify, "shp" + "ss_" + Self.fakeHex(32)),
+            (.notion, "nt" + "n_" + String(repeating: "12345", count: 2) + "6" + Self.fakeSecret("", 35)),
+            (.linear, Self.fakeSecret("lin" + "_api_", 40)),
+            (.atlassian, Self.fakeSecret("ATA" + "TT3xFfGF0", 180)),
+            (.atlassian, Self.fakeSecret("ATC" + "TT3xFfG", 170) + "=" + Self.fakeSecret("", 8)),
+            (.ai, Self.fakeSecret("gs" + "k_", 52)),
+            (.ai, Self.fakeSecret("xa" + "i-", 80)),
+            (.ai, Self.fakeSecret("r" + "8_", 37)),
+            (.ai, Self.fakeSecret("pp" + "lx-", 48)),
             (.ai, Self.fakeSecret("sk-" + "ant-api03-", 80)),
             (.ai, Self.fakeSecret("sk-" + "proj-", 60)),
             (.ai, Self.fakeSecret("s" + "k-", 48)),
@@ -3795,6 +3981,11 @@ struct QuickMemoTestsRunner {
             "sk-loading-spinner-container-large-primary", "sk-...", "ghp_xxxx", "AKIA...", "aws_secret_access_key = <your key>",
             "git log 422d639f0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e", "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "eyJhbGciOiJIUzI1NiJ9",
             "sk_test_" + String(repeating: "a", count: 24), "task-" + String(repeating: "a", count: 40), "https://example.com/?id=" + String(repeating: "a", count: 60),
+            "GOCSPX-xxxx", "pypi-publish", "pypi-" + String(repeating: "a", count: 80), "dckr_pat_...", "SG.xxxx.yyyy",
+            "SG.config.production", "dop_v1_token", "dapi" + String(repeating: "z", count: 32), "dapi" + Self.fakeHex(40),
+            "shpat_xxxx", "shpat_" + Self.fakeHex(40), "ntn_page", "ntn_" + String(repeating: "a", count: 46), "lin_api_key",
+            "ATATT3 を使う", "gsk_" + String(repeating: "a", count: 20), "xai-grok-4-fast", "r8_model", "pplx-7b-online",
+            "msgsk_" + String(repeating: "a", count: 52), "secret_" + String(repeating: "a", count: 43),
         ]
         for text in harmless {
             expectEqual(SecretDetector.find(in: text), nil, "\(text) is not a secret")

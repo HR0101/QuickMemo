@@ -167,6 +167,12 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
     }
 }
 
+/// バックグラウンドのアプリは自分では前面に出られないことがあるため，利用者が実行した CLI から前面に出す．
+private func activateIfNeeded(after response: IPCResponse, to request: IPCRequest, appURL: URL?) {
+    guard shouldActivateAfterResponse(request, response), let appURL else { return }
+    _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
+}
+
 private func formatSessionsList(_ sessions: [SessionSummary]) {
     if sessions.isEmpty {
         return
@@ -189,12 +195,8 @@ private func formatSearchResults(_ results: [MemoSearchResult]) {
     }
 }
 
-private func showsWindow(_ request: IPCRequest) -> Bool {
-    switch request.command {
-    case .open, .toggle, .restore, .undelete: return true
-    case .clear: return request.show == true
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent, .readForAI: return false
-    }
+private func unknownErrorMessage() -> String {
+    L10n.tr(ja: "原因が分からないエラーです", en: "unknown error")
 }
 
 /// 応答の内容を表示し，終了コードを返す．
@@ -217,22 +219,24 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     case .export where response.ok, .archive where response.ok:
         if let path = response.exportPath { print(path) }
     case .export:
-        fputs("Error exporting memo: \(response.message ?? "unknown error")\n", stderr)
+        let reason = response.message ?? unknownErrorMessage()
+        fputs(L10n.tr(ja: "Error: 書き出せませんでした: \(reason)", en: "Error exporting memo: \(reason)") + "\n", stderr)
     case .search, .restore, .undelete, .archive:
         if let message = response.message { fputs("\(message)\n", stderr) }
     default:
         if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
     }
-    if response.ok, response.hiddenForPrivacy == true, showsWindow(request) {
+    if response.ok, response.hiddenForPrivacy == true, request.command.showsMemo(show: request.show) {
         let message = L10n.tr(
             ja: "プライバシーモードのため，メモは表示していません．メニューバーの QuickMemo から解除できます",
             en: "The memo is hidden by Privacy Mode. Turn it off from QuickMemo in the menu bar"
         )
         fputs("\(message)\n", stderr)
     } else if response.ok, response.keptInBackground == true, request.focus {
+        // 使用中か，見ていないタブで実行したときに，メモが出ない理由を伝える．
         let message = L10n.tr(
-            ja: "QuickMemo を使用中のため，表示とカーソルを変えずに反映しました",
-            en: "QuickMemo is in use, so this was applied without moving the screen or the cursor"
+            ja: "ほかの作業を妨げないように，画面を変えず，このタブのメモに反映しました",
+            en: "Applied to this tab's memo without changing the screen, so as not to interrupt other work"
         )
         fputs("\(message)\n", stderr)
     }
@@ -260,7 +264,7 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
         return reportFailure(error.localizedDescription, asJSON: format == .json, exitCode: 1)
     }
     guard response.ok else {
-        return reportFailure(response.message ?? "unknown error", asJSON: format == .json, exitCode: 1)
+        return reportFailure(response.message ?? unknownErrorMessage(), asJSON: format == .json, exitCode: 1)
     }
     guard let tabs = response.tabs else {
         return reportFailure(oldAppMessage(), asJSON: format == .json, exitCode: 1)
@@ -283,7 +287,7 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
 private func runNotification(_ request: IPCRequest) -> Int32 {
     do {
         let response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
-        return response.ok ? 0 : reportFailure(response.message ?? "unknown error", asJSON: false, exitCode: 1)
+        return response.ok ? 0 : reportFailure(response.message ?? unknownErrorMessage(), asJSON: false, exitCode: 1)
     } catch let error as IPCSocketError where error.isNotRunning || error.isBlocked {
         // フックから何度も呼ばれるため，つながらないだけでは AI CLI の作業を妨げない．
         return 0
@@ -298,7 +302,7 @@ private func runReadForAI(_ request: IPCRequest) -> Int32 {
         let response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
         guard response.ok else {
             let isOldApp = response.message == IPCResponse.unknownRequestMessage
-            return reportFailure(isOldApp ? oldAppMessage() : response.message ?? "unknown error", asJSON: false, exitCode: 1)
+            return reportFailure(isOldApp ? oldAppMessage() : response.message ?? unknownErrorMessage(), asJSON: false, exitCode: 1)
         }
         if let text = response.text {
             print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
@@ -452,7 +456,10 @@ private func runCLI() -> Int32 {
             case .clear where request.show != true:
                 return 0
             case .copy, .export, .archive:
-                fputs("QuickMemo is not running (temporary memo is empty).\n", stderr)
+                let message = L10n.tr(
+                    ja: "QuickMemo が起動していないため，メモはありません", en: "QuickMemo is not running, so there is no memo"
+                )
+                fputs("\(message)\n", stderr)
                 return 1
             case .undelete:
                 let message = L10n.tr(
@@ -469,9 +476,7 @@ private func runCLI() -> Int32 {
         if alreadyRunning {
             do {
                 let response = try client.send(request, timeoutMs: responseTimeoutMs)
-                if shouldActivateAfterResponse(request, response), let appURL = resolveAppBundleURL() {
-                    _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
-                }
+                activateIfNeeded(after: response, to: request, appURL: resolveAppBundleURL())
                 return report(response, for: request)
             } catch {
                 return reportCommunicationFailure(error, for: request)
@@ -479,16 +484,22 @@ private func runCLI() -> Int32 {
         }
 
         guard let appURL = resolveAppBundleURL() else {
-            fputs("Error: QuickMemo.app not found. Run scripts/build.sh first.\n", stderr)
+            let message = L10n.tr(
+                ja: "QuickMemo.app が見つかりません．インストールし直すか，リポジトリの scripts/build.sh を実行してください",
+                en: "QuickMemo.app was not found. Install QuickMemo again, or run scripts/build.sh in the repository"
+            )
+            fputs("Error: \(message)\n", stderr)
             return 1
         }
 
-        let launched = launchViaOpen(
-            appBundleURL: appURL, focus: request.focus && !needsSavedMemos(request.command), waitForIPC: true
-        )
+        // 見ていないタブで実行したかどうかは，アプリが調べるまで分からない．前面に出すのは，返事を受け取ってからにする．
+        let launched = launchViaOpen(appBundleURL: appURL, focus: false, waitForIPC: true)
             || launchDirectDetached(appBundleURL: appURL, waitForIPC: true)
         guard launched else {
-            fputs("Error: Failed to launch QuickMemo.app at \(appURL.path)\n", stderr)
+            let message = L10n.tr(
+                ja: "QuickMemo.app を起動できませんでした: \(appURL.path)", en: "Failed to launch QuickMemo.app at \(appURL.path)"
+            )
+            fputs("Error: \(message)\n", stderr)
             return 1
         }
 
@@ -496,6 +507,7 @@ private func runCLI() -> Int32 {
             let response = try client.sendWhenReady(
                 request, readyTimeout: readyTimeout, responseTimeoutMs: firstResponseTimeoutMs
             )
+            activateIfNeeded(after: response, to: request, appURL: appURL)
             return report(response, for: request)
         } catch {
             guard (error as? IPCSocketError)?.isNotRunning == true else {

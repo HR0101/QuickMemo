@@ -511,6 +511,14 @@ public enum TerminalScripts {
     }
 }
 
+/// ターミナルへ直接送った結果．
+public enum TerminalSendOutcome: Sendable, Equatable {
+    case sent
+    /// 貼り付けた後，実行するキーだけを押せなかった．もう一度送ると，同じ文章が二重に入る．
+    case pastedOnly
+    case failed
+}
+
 /// `orca terminal send` に渡す引数の組み立て．
 public enum OrcaCLI {
     /// `--` で始まるメモがオプションとして解釈されないよう，値は `=` でつなぐ．

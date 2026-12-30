@@ -109,25 +109,28 @@ public enum TmuxCLI {
     /// - Parameters:
     ///   - submitKeys: 送信するときに押すキー．貼り付けるだけなら nil．
     ///   - showsPane: 送ったペインを表示するか．
-    public static func send(_ text: String, to pane: TmuxPane, submitKeys: SubmitKeys?, showsPane: Bool = true) -> Bool {
-        guard let details = details(of: pane), !details.isDead else { return false }
+    public static func send(
+        _ text: String, to pane: TmuxPane, submitKeys: SubmitKeys?, showsPane: Bool = true
+    ) -> TerminalSendOutcome {
+        guard let details = details(of: pane), !details.isDead else { return .failed }
         // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
         let key = submitKeys.map { keys in
             keys.key(for: TTYFolder.foregroundProgram(ttyPath: details.ttyPath).flatMap { AgentCLI.running(as: $0.pid) })
         }
         if details.isInMode {
             // 過去の出力を見ている間は，文字がその画面の操作として働いてしまうため，先に閉じる．
-            guard run(pane.server, ["copy-mode", "-q", "-t", pane.paneID], timeout: queryTimeout) != nil else { return false }
+            guard run(pane.server, ["copy-mode", "-q", "-t", pane.paneID], timeout: queryTimeout) != nil else { return .failed }
         }
-        guard paste(text, to: pane) else { return false }
+        guard paste(text, to: pane) else { return .failed }
         if showsPane, !details.isActive {
             // 表示を切り替えられなくても，文章は届いている．
             _ = run(pane.server, ["select-window", "-t", pane.paneID], timeout: queryTimeout)
             _ = run(pane.server, ["select-pane", "-t", pane.paneID], timeout: queryTimeout)
         }
-        guard let key else { return true }
+        guard let key else { return .sent }
         Thread.sleep(forTimeInterval: submitDelay)
-        return run(pane.server, keyArguments(key, paneID: pane.paneID), timeout: sendTimeout) != nil
+        let isSubmitted = run(pane.server, keyArguments(key, paneID: pane.paneID), timeout: sendTimeout) != nil
+        return isSubmitted ? .sent : .pastedOnly
     }
 
     private static func paste(_ text: String, to pane: TmuxPane) -> Bool {
