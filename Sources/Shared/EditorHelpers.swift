@@ -1,5 +1,82 @@
 import Foundation
 
+/// 標準入力から受け取った文章．UTF-8 でないログも，黙って捨てずに読む．
+public struct PipedText: Sendable, Equatable {
+    public enum Reading: Sendable, Equatable {
+        case unicode
+        /// UTF-8 ではないため，日本語の文字コードと推測して読んだ．
+        case guessedJapanese
+        /// 読めない文字を「�」に置き換えた．
+        case replacedCharacters
+    }
+
+    public let text: String
+    public let reading: Reading
+
+    private static let replacement: Unicode.Scalar = "\u{FFFD}"
+    private static let byteOrderMark = "\u{FEFF}"
+    /// 日本語の環境で，UTF-8 の次によく使われる文字コード．
+    private static let otherEncodings: [String.Encoding] = [.shiftJIS, .japaneseEUC]
+
+    public init(_ data: Data) {
+        if let text = Self.decodedUnicode(data) {
+            self.init(text: text, reading: .unicode)
+            return
+        }
+        let lossy = String(decoding: data, as: UTF8.self)
+        // 一部だけが壊れた UTF-8 か，別の文字コードかを，読めた文字の数で見分ける．
+        let broken = lossy.unicodeScalars.lazy.filter { $0 == Self.replacement }.count
+        let readable = lossy.unicodeScalars.lazy.filter { !$0.isASCII && $0 != Self.replacement }.count
+        if broken > readable, let text = Self.decodedJapanese(data) {
+            self.init(text: text, reading: .guessedJapanese)
+        } else {
+            self.init(text: lossy, reading: .replacedCharacters)
+        }
+    }
+
+    private init(text: String, reading: Reading) {
+        self.text = text.hasPrefix(Self.byteOrderMark) ? String(text.dropFirst()) : text
+        self.reading = reading
+    }
+
+    /// 元の文章と違うかもしれないときの説明．
+    public var notice: String? {
+        switch reading {
+        case .unicode:
+            return nil
+        case .guessedJapanese:
+            return L10n.tr(
+                ja: "UTF-8 ではないため，日本語の文字コードとして読みました",
+                en: "The input is not UTF-8, so it was read as Japanese text"
+            )
+        case .replacedCharacters:
+            return L10n.tr(ja: "読めない文字を「�」に置き換えました", en: "Unreadable characters were replaced with “�”")
+        }
+    }
+
+    private static func decodedUnicode(_ data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func decodedJapanese(_ data: Data) -> String? {
+        var text: NSString?
+        var isLossy: ObjCBool = false
+        let encoding = NSString.stringEncoding(
+            for: data,
+            encodingOptions: [
+                .suggestedEncodingsKey: otherEncodings.map(\.rawValue), .useOnlySuggestedEncodingsKey: true,
+                .allowLossyKey: false,
+            ],
+            convertedString: &text,
+            usedLossyConversion: &isLossy
+        )
+        return encoding == 0 || isLossy.boolValue ? nil : text as String?
+    }
+}
+
 public enum EditorTextHelpers {
     public static func toggleChecklist(in text: String, selectedRange: NSRange) -> (newText: String, newRange: NSRange) {
         let ns = text as NSString

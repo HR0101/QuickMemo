@@ -36,7 +36,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | Option | Description |
 | --- | --- |
 | `-r, --replace` | Replace current page instead of appending text |
-| `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab |
+| `--page <1..5>` | Target sub-page (`1..5`) in the current terminal tab. Adding text creates the page if needed; `--print`, `--copy`, `--export`, and `-c` fail if it does not exist |
 | `--color <name>` | Set color tag (`none`, `blue`, `green`, `amber`, `red`, `purple`) |
 | `--name <text>` | [Name the tab](#naming-a-tab) (`""` goes back to the terminal's name) |
 | `--export [path]` | Export current tab's memo to a Markdown file |
@@ -80,6 +80,23 @@ Type `m --co` and press Tab to complete options, colors, template names, and mor
 | zsh | `eval "$(quick-memo --completions zsh)"` in `~/.zshrc`, after `compinit` |
 | bash | `eval "$(quick-memo --completions bash)"` in `~/.bash_profile` |
 | fish | `quick-memo --completions fish \| source` in `~/.config/fish/config.fish` |
+
+### Commands that arrive while you are writing
+
+If an AI or a script runs `m` while you are using QuickMemo, the memo on screen and your cursor stay where they are.
+
+- **From another tab**: the text is added to that tab's memo, which is shown when you go there.
+- **To the memo on screen**: the text is added at the end. If you are composing Japanese or other text with an input method, it is added after you confirm it.
+- **When you run `!m` in a terminal**: that tab's memo is shown, as before.
+
+### When a command fails
+
+The reason goes to standard error, and the exit status is nonzero.
+
+- **No answer**: the command was delivered and will run later, so you do not need to run it again. Check whether macOS is asking for permission.
+- **Connection blocked**: inside an AI CLI's sandbox, commands may not be able to reach QuickMemo.
+- **Too large**: one command can hand over up to 1 MB of text, and `--print` can read up to 1 MB.
+- **Input that is not UTF-8**: Shift_JIS, EUC-JP, and UTF-16 on standard input are read too. Characters that cannot be read become “�”, and you are told so.
 
 ## Opening a memo while the AI is working
 
@@ -344,6 +361,7 @@ Choose **Rename This Tab…** in the memo's **⋯** menu, or run `!m --name revi
 - **Buttons at the top right**: a send button and a **⋯** menu with everything else. Choose **Choose Buttons…** in that menu to open the settings, where you can pick which buttons to show, or show them only while pointing at the memo.
 - **Mini-bar**: `⌘M` collapses the memo to its header.
 - **Opacity**: `⌘[` / `⌘]`, from 45% to 100%.
+- **Size**: the window size and the font size (`⌘+` / `⌘-`) are remembered, for memos you create later and the next time QuickMemo starts.
 - **Appearance and language**: light or dark, and English or Japanese, follow macOS. To fix the language, set the environment variable `QUICK_MEMO_LANG=en|ja`.
 
 ## Templates

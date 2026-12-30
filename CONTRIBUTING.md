@@ -31,4 +31,5 @@ make package
 - Keep `Sources/Shared/` free of `AppKit` dependencies so core parsing, session logic, and IPC remain unit-testable with `Foundation` alone.
 - Compile cleanly under `-swift-version 6` with zero warnings.
 - Update or add assertions in `Tests/QuickMemoTests.swift` for any changes to CLI parsing, editor helpers, IPC, or session behavior.
+- Update or add assertions in `Tests/MemoWindowTests.swift` for changes to the memo window or to saving. These tests use an invisible window and never touch your settings, clipboard, or keychain.
 - Use `L10n.tr(ja: ..., en: ...)` for user-facing strings so both English and Japanese environments remain supported.

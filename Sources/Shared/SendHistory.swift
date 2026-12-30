@@ -92,19 +92,37 @@ public struct SendHistoryFile: Sendable {
         self.url = url
     }
 
-    /// 読めない行は飛ばし，残りの履歴を使えるようにする．
-    /// 暗号化されていて鍵がないときは，ファイルに触れずに失敗する．
+    public struct Contents: Sendable, Equatable {
+        public var history: SendHistory
+        /// 壊れていたファイルを退避した場所．
+        public var setAsideURL: URL?
+    }
+
+    /// 退避したファイル．
+    public var corruptURLs: [URL] {
+        PrivateFile.setAsideURLs(of: url)
+    }
+
     public func load(cipher: MemoCipher? = nil) throws -> SendHistory {
-        guard var data = try? Data(contentsOf: url) else { return SendHistory() }
+        try loadContents(cipher: cipher).history
+    }
+
+    /// 読めない行は飛ばし，残りの履歴を使えるようにする．
+    /// 鍵がないときや開けないときは，ファイルに触れずに失敗する．
+    public func loadContents(cipher: MemoCipher? = nil) throws -> Contents {
+        guard var data = try PrivateFile.contents(of: url) else { return Contents(history: SendHistory()) }
         if MemoCipher.isSealed(data) {
             guard let cipher else { throw MemoKeyError.missing }
-            // 壊れた内容は，鍵があっても元に戻せない．
-            guard let plain = try? cipher.open(data) else { return SendHistory() }
+            // 鍵が合わないだけのこともあるため，上書きしないように退避する．
+            guard let plain = try? cipher.open(data) else {
+                return Contents(history: SendHistory(), setAsideURL: try PrivateFile.setAside(url))
+            }
             data = plain
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        return SendHistory(data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(SentText.self, from: $0) })
+        let items = data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(SentText.self, from: $0) }
+        return Contents(history: SendHistory(items))
     }
 
     public func save(_ history: SendHistory, cipher: MemoCipher? = nil) throws {
@@ -125,7 +143,13 @@ public struct SendHistoryFile: Sendable {
         try PrivateFile.excludeFromBackup(url)
     }
 
-    public func delete() throws {
+    /// 履歴を消すときに，退避したファイルも含めて消す．
+    public func deleteAll() throws {
+        try delete()
+        try corruptURLs.forEach { try FileManager.default.removeItem(at: $0) }
+    }
+
+    private func delete() throws {
         do {
             try FileManager.default.removeItem(at: url)
         } catch CocoaError.fileNoSuchFile {

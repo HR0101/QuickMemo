@@ -124,22 +124,35 @@ private func launchDirectDetached(appBundleURL: URL, waitForIPC: Bool) -> Bool {
     return rc == 0
 }
 
-private func waitForServerAndSend(client: IPCClient, request: IPCRequest, timeoutSeconds: TimeInterval = 3.0) throws -> IPCResponse {
-    let deadline = Date().addingTimeInterval(timeoutSeconds)
-    var lastError: Error?
-    while Date() < deadline {
-        do {
-            return try client.send(request, timeoutMs: 2500)
-        } catch {
-            lastError = error
-            Thread.sleep(forTimeInterval: 0.025)
-        }
+/// 起動したアプリが，受け付けを始めるまで待つ上限（秒）．
+private let readyTimeout: TimeInterval = 3
+/// 返事を待つ上限（ミリ秒）．起動した直後は，タブを調べるのに時間がかかることがある．
+private let responseTimeoutMs = 2500
+private let firstResponseTimeoutMs = 5000
+
+/// 届いた依頼を後で実行するか．読み取るだけのコマンドは，もう一度実行すればよい．
+private func isCarriedOutLater(_ command: MemoCommand) -> Bool {
+    switch command {
+    case .open, .toggle, .hide, .clear, .copy, .setPin, .export, .archive, .restore, .undelete, .quit, .agent: return true
+    case .print, .list, .search, .ping, .readForAI: return false
     }
-    throw lastError ?? IPCSocketError.connectFailed(ETIMEDOUT)
+}
+
+/// 失敗した理由を表示する．返事がないだけのときは，同じ文章を二重に加えないように知らせる．
+private func reportCommunicationFailure(_ error: Error, for request: IPCRequest) -> Int32 {
+    fputs("Error: \(error.localizedDescription)\n", stderr)
+    if case IPCSocketError.noResponse = error, isCarriedOutLater(request.command) {
+        let hint = L10n.tr(
+            ja: "コマンドは届いているため，後で実行されます．もう一度実行する必要はありません",
+            en: "The command was delivered and will run later. You do not need to run it again"
+        )
+        fputs("\(hint)\n", stderr)
+    }
+    return 1
 }
 
 private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCResponse) -> Bool {
-    guard request.focus, response.hiddenForPrivacy != true else { return false }
+    guard request.focus, response.hiddenForPrivacy != true, response.keptInBackground != true else { return false }
     switch request.command {
     case .open:
         return true
@@ -208,12 +221,18 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     case .search, .restore, .undelete, .archive:
         if let message = response.message { fputs("\(message)\n", stderr) }
     default:
-        break
+        if !response.ok, let message = response.message { fputs("\(message)\n", stderr) }
     }
     if response.ok, response.hiddenForPrivacy == true, showsWindow(request) {
         let message = L10n.tr(
             ja: "プライバシーモードのため，メモは表示していません．メニューバーの QuickMemo から解除できます",
             en: "The memo is hidden by Privacy Mode. Turn it off from QuickMemo in the menu bar"
+        )
+        fputs("\(message)\n", stderr)
+    } else if response.ok, response.keptInBackground == true, request.focus {
+        let message = L10n.tr(
+            ja: "QuickMemo を使用中のため，表示とカーソルを変えずに反映しました",
+            en: "QuickMemo is in use, so this was applied without moving the screen or the cursor"
         )
         fputs("\(message)\n", stderr)
     }
@@ -232,9 +251,9 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
     let isRunning: Bool
     let response: IPCResponse
     do {
-        response = try IPCClient().send(request, timeoutMs: 2500)
+        response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
         isRunning = true
-    } catch IPCSocketError.connectFailed {
+    } catch let error as IPCSocketError where error.isNotRunning {
         response = IPCResponse(ok: true, searchResults: [], tabs: [])
         isRunning = false
     } catch {
@@ -263,9 +282,10 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
 /// フックの出力は AI に渡ることがあるため，うまくいったときは何も表示しない．
 private func runNotification(_ request: IPCRequest) -> Int32 {
     do {
-        let response = try IPCClient().send(request, timeoutMs: 2500)
+        let response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
         return response.ok ? 0 : reportFailure(response.message ?? "unknown error", asJSON: false, exitCode: 1)
-    } catch IPCSocketError.connectFailed {
+    } catch let error as IPCSocketError where error.isNotRunning || error.isBlocked {
+        // フックから何度も呼ばれるため，つながらないだけでは AI CLI の作業を妨げない．
         return 0
     } catch {
         return reportFailure(error.localizedDescription, asJSON: false, exitCode: 1)
@@ -275,7 +295,7 @@ private func runNotification(_ request: IPCRequest) -> Int32 {
 /// メモの文章だけを標準出力に出す．AI が文章と取り違えないよう，ほかの知らせは標準エラーに出す．
 private func runReadForAI(_ request: IPCRequest) -> Int32 {
     do {
-        let response = try IPCClient().send(request, timeoutMs: 2500)
+        let response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
         guard response.ok else {
             let isOldApp = response.message == IPCResponse.unknownRequestMessage
             return reportFailure(isOldApp ? oldAppMessage() : response.message ?? "unknown error", asJSON: false, exitCode: 1)
@@ -286,7 +306,7 @@ private func runReadForAI(_ request: IPCRequest) -> Int32 {
             fputs("\(message)\n", stderr)
         }
         return 0
-    } catch IPCSocketError.connectFailed {
+    } catch let error as IPCSocketError where error.isNotRunning {
         let message = L10n.tr(ja: "QuickMemo が起動していないため，メモを読めません", en: "QuickMemo is not running, so there is no memo to read")
         return reportFailure(message, asJSON: false, exitCode: 1)
     } catch {
@@ -359,8 +379,9 @@ private func runCLI() -> Int32 {
             context: context,
             expandedTemplate: { expandedTemplate(try templates.text(named: $0), folder: context.workingDirectory) },
             stdinText: {
-                let data = FileHandle.standardInput.readDataToEndOfFile()
-                return String(data: data, encoding: .utf8) ?? ""
+                let piped = PipedText(FileHandle.standardInput.readDataToEndOfFile())
+                if let notice = piped.notice { fputs("\(notice)\n", stderr) }
+                return piped.text
             }
         )
     } catch {
@@ -398,7 +419,7 @@ private func runCLI() -> Int32 {
     case .saveTemplate(let name, let overwrite, let request):
         do {
             let client = IPCClient()
-            let response = client.isServerReachable() ? try client.send(request, timeoutMs: 2500) : nil
+            let response = try client.isServerRunning() ? try client.send(request, timeoutMs: responseTimeoutMs) : nil
             if let response, !response.ok { return report(response, for: request) }
             try templates.save(response?.text ?? "", named: name, overwrite: overwrite)
             return 0
@@ -416,7 +437,12 @@ private func runCLI() -> Int32 {
         }
     case .request(let request):
         let client = IPCClient()
-        let alreadyRunning = client.isServerReachable()
+        let alreadyRunning: Bool
+        do {
+            alreadyRunning = try client.isServerRunning()
+        } catch {
+            return reportCommunicationFailure(error, for: request)
+        }
         let hasSavedMemos = FileManager.default.fileExists(atPath: MemoArchiveFile().url.path)
 
         if !alreadyRunning, !(hasSavedMemos && needsSavedMemos(request.command)) {
@@ -442,14 +468,13 @@ private func runCLI() -> Int32 {
 
         if alreadyRunning {
             do {
-                let response = try client.send(request, timeoutMs: 2500)
+                let response = try client.send(request, timeoutMs: responseTimeoutMs)
                 if shouldActivateAfterResponse(request, response), let appURL = resolveAppBundleURL() {
                     _ = launchViaOpen(appBundleURL: appURL, focus: true, waitForIPC: false)
                 }
                 return report(response, for: request)
             } catch {
-                fputs("Error communicating with QuickMemo: \(error.localizedDescription)\n", stderr)
-                return 1
+                return reportCommunicationFailure(error, for: request)
             }
         }
 
@@ -468,9 +493,18 @@ private func runCLI() -> Int32 {
         }
 
         do {
-            return report(try waitForServerAndSend(client: client, request: request), for: request)
+            let response = try client.sendWhenReady(
+                request, readyTimeout: readyTimeout, responseTimeoutMs: firstResponseTimeoutMs
+            )
+            return report(response, for: request)
         } catch {
-            fputs("Error: QuickMemo launched but IPC did not respond: \(error.localizedDescription)\n", stderr)
+            guard (error as? IPCSocketError)?.isNotRunning == true else {
+                return reportCommunicationFailure(error, for: request)
+            }
+            let message = L10n.tr(
+                ja: "QuickMemo を起動しましたが，まだ受け付けを始めていません", en: "QuickMemo launched but is not ready yet"
+            )
+            fputs("Error: \(message)\n", stderr)
             if MemoCipher.isSealedFile(at: MemoArchiveFile().url) {
                 let hint = L10n.tr(
                     ja: "保存したメモは暗号化されています．キーチェーンの使用を許可する画面が出ていれば，答えてからもう一度実行してください",

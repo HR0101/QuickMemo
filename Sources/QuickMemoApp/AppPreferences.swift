@@ -34,6 +34,32 @@ final class AppPreferences {
         min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
     }
 
+    /// 最後に使った文字の大きさ．
+    var fontSize: Double {
+        get {
+            guard let value = defaults.object(forKey: Keys.fontSize) as? Double, value.isFinite else {
+                return SettingDefaults.fontSize
+            }
+            return Self.clampedFontSize(value)
+        }
+        set { defaults.set(Self.clampedFontSize(newValue), forKey: Keys.fontSize) }
+    }
+
+    private static func clampedFontSize(_ value: Double) -> Double {
+        min(max(value, SettingDefaults.fontSizeRange.lowerBound), SettingDefaults.fontSizeRange.upperBound)
+    }
+
+    /// 利用者が最後に変えた，メモのウインドウの大きさ．
+    var memoSize: CGSize {
+        get {
+            guard let lengths = defaults.array(forKey: Keys.memoSize) as? [Double], lengths.count == 2,
+                  lengths.allSatisfy(SettingDefaults.memoLengthRange.contains)
+            else { return SettingDefaults.memoSize }
+            return CGSize(width: lengths[0], height: lengths[1])
+        }
+        set { defaults.set([Double(newValue.width), Double(newValue.height)], forKey: Keys.memoSize) }
+    }
+
     /// すべてのメモに使うテーマ．
     var theme: MemoTheme {
         get { defaults.string(forKey: Keys.theme).flatMap(MemoTheme.init(rawValue:)) ?? .standard }

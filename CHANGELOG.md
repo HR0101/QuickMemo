@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- The window size and the font size are remembered, for memos you create later and after a restart.
+- `m --export --page <n>` exports only that page.
+
+### Changed
+- When an AI or a script runs `m` while you are using QuickMemo, the memo on screen, your cursor, and text you are composing are left alone. The text is added to its own tab's memo.
+- `--print`, `--copy`, `--export`, and `-c` with a `--page` that does not exist now fail instead of using another page or doing nothing.
+
+### Fixed
+- `m -c` and `m -H` could clear or close the current tab's memo instead of the memo of the tab they ran in.
+- A saved file that could not be opened, or that a newer version had saved, was treated as empty and could be overwritten. Saving now stops until it can be read. Damaged files are all kept, and QuickMemo shows where they are. The same applies to the send history.
+- Text sent while QuickMemo was starting could be added twice if macOS was asking for permission.
+- Piped text that was not UTF-8 was dropped without a message. Shift_JIS, EUC-JP, and UTF-16 are now read, and unreadable characters are replaced and reported.
+- Text over the 1 MB limit failed with an unclear message, some failed commands printed nothing, and a connection blocked by a sandbox was reported as "QuickMemo is not running".
+
 ## [0.14.1] - 2026-12-30
 
 ### Changed

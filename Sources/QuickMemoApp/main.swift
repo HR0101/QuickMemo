@@ -402,9 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openNoteMenuItem?.isHidden = AppPreferences.shared.noteFolder == nil
         exclusionMenuItem?.state = windowController.isActiveSessionExcludedFromSaving ? .on : .off
 
-        let failure = memoSaver?.lastErrorMessage ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage
-        failureMenuItem?.title = failure.map { L10n.tr(ja: "⚠️ 保存できませんでした: \($0)", en: "⚠️ Could not save: \($0)") } ?? ""
-        failureMenuItem?.isHidden = failure == nil
+        let warning = savingWarning()
+        failureMenuItem?.title = warning ?? ""
+        failureMenuItem?.isHidden = warning == nil
 
         quitMenuItem?.title = memoSaver?.isSaving == true
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
@@ -589,6 +589,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func savingWarning() -> String? {
+        if let failure = memoSaver?.memoFailure ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage {
+            return L10n.tr(ja: "⚠️ 保存できませんでした: \(failure)", en: "⚠️ Could not save: \(failure)")
+        }
+        if let failure = memoSaver?.historyFailure {
+            return L10n.tr(ja: "⚠️ 送信履歴を保存していません: \(failure)", en: "⚠️ Send History Is Not Being Saved: \(failure)")
+        }
+        guard memoSaver?.hasFoundDamagedFile == true else { return nil }
+        return L10n.tr(ja: "⚠️ 保存したファイルが壊れていました…", en: "⚠️ A Saved File Was Damaged…")
+    }
+
     private func openSession(_ contextID: String) {
         windowController?.openSessionFromList(contextID)
     }
@@ -736,9 +747,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
 
+            if request.command.needsExistingPage, request.show != true,
+               let message = windowController.missingPageMessage(request.pageIndex, for: contextID)
+            {
+                reply(IPCResponse(ok: false, message: message, contextID: contextID))
+                return
+            }
+
             switch request.command {
             case .open:
-                windowController.openSession(
+                let isKept = windowController.openSessionFromCommand(
                     contextID: contextID,
                     label: label,
                     terminalHandle: effectiveHandle,
@@ -757,12 +775,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         visible: windowController.isWindowVisible,
                         pinned: windowController.isPinned,
                         contextID: contextID,
-                        label: label
+                        label: label,
+                        keptInBackground: isKept ? true : nil
                     )
                 )
 
             case .toggle:
-                windowController.toggleSession(
+                let isKept = windowController.toggleSession(
                     contextID: contextID,
                     label: label,
                     terminalHandle: effectiveHandle,
@@ -781,7 +800,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         visible: windowController.isWindowVisible,
                         pinned: windowController.isPinned,
                         contextID: contextID,
-                        label: label
+                        label: label,
+                        keptInBackground: isKept ? true : nil
                     )
                 )
 
@@ -798,7 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
 
             case .clear:
-                windowController.clearSession(
+                let isKept = windowController.clearSession(
                     contextID: contextID,
                     pageIndexOneBased: request.pageIndex,
                     showWindow: request.show == true,
@@ -816,12 +836,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         visible: windowController.isWindowVisible,
                         pinned: windowController.isPinned,
                         contextID: contextID,
-                        label: label
+                        label: label,
+                        keptInBackground: isKept ? true : nil
                     )
                 )
 
             case .copy:
-                let copied = windowController.copySessionText(
+                _ = windowController.copySessionText(
                     contextID: contextID,
                     pageIndexOneBased: request.pageIndex
                 )
@@ -829,7 +850,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     IPCResponse(
                         ok: true,
                         message: "Copied",
-                        text: copied,
                         visible: windowController.isWindowVisible,
                         pinned: windowController.isPinned,
                         contextID: contextID,
@@ -851,7 +871,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
 
             case .export:
-                switch windowController.exportSessionToPath(contextID: contextID, explicitPath: request.exportPath) {
+                switch windowController.exportSessionToPath(
+                    contextID: contextID, explicitPath: request.exportPath, pageIndexOneBased: request.pageIndex
+                ) {
                 case .success(let url):
                     reply(
                         IPCResponse(

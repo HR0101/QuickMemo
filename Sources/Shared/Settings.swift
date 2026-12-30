@@ -26,11 +26,18 @@ public enum SettingKeys {
     public static let submitKey = "QuickMemo.submitKey"
     public static let showsSentState = "QuickMemo.showsSentState"
     public static let hasSentText = "QuickMemo.hasSentText"
+    public static let fontSize = "QuickMemo.fontSize"
+    public static let memoSize = "QuickMemo.memoSize"
 }
 
 public enum SettingDefaults {
     /// これより薄いと，メモを読めなくなる．
     public static let opacityRange = 0.45...1.0
+    public static let fontSize = 14.0
+    public static let fontSizeRange = 10.0...28.0
+    public static let memoSize = CGSize(width: 440, height: 320)
+    /// 大きな画面から持ち越した値でも使える上限．実際には，画面に収まる大きさにする．
+    public static let memoLengthRange: ClosedRange<Double> = 100...10_000
 
     public static var exportDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("QuickMemo/exports", isDirectory: true)
@@ -168,7 +175,9 @@ public struct SettingsReport {
     }
 
     /// 設定の画面にない，QuickMemo が覚えておくだけの値．
-    static let stateKeys: Set<String> = [SettingKeys.privacyMode, SettingKeys.hasSentText]
+    static let stateKeys: Set<String> = [
+        SettingKeys.privacyMode, SettingKeys.hasSentText, SettingKeys.fontSize, SettingKeys.memoSize,
+    ]
     private static let keyPrefix = "QuickMemo."
     /// 今の設定がないときに読み替える，以前の設定．
     private static let legacyKeys = [

@@ -34,6 +34,14 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
 - **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
 
+### If a saved file cannot be read
+
+QuickMemo never replaces a file it could not read with an empty one.
+
+- **If it is damaged**: it is kept under a name like `memos.corrupt.json`, and saving continues in a new file. Earlier copies are never overwritten. The warning in the menu bar and the Saving tab of Settings show where it is.
+- **If it cannot be opened, or a newer version saved it**: the file is left alone, and saving on this Mac stops. Fix the cause, then press **Try Again** on the Saving tab of Settings.
+- **If only the send history cannot be opened**: memos work as usual. The history is not saved until it can be opened.
+
 > **Memos are saved without encryption by default** ([you can turn it on](#encrypting-the-saved-files)). They are in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
 
 ### Encrypting the saved files
