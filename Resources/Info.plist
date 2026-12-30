@@ -13,6 +13,8 @@
     <string>QuickMemo</string>
     <key>CFBundleExecutable</key>
     <string>QuickMemo</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.hr0101.quickmemo</string>
     <key>CFBundleInfoDictionaryVersion</key>

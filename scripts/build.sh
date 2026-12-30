@@ -161,6 +161,7 @@ cp "$ROOT_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 rm -rf "$APP_RESOURCES/en.lproj" "$APP_RESOURCES/ja.lproj" "$APP_RESOURCES/Fonts"
 cp -R "$ROOT_DIR/Resources/en.lproj" "$APP_RESOURCES/en.lproj"
 cp -R "$ROOT_DIR/Resources/ja.lproj" "$APP_RESOURCES/ja.lproj"
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
 # テーマの書体と，そのライセンス文．
 cp -R "$ROOT_DIR/Resources/Fonts" "$APP_RESOURCES/Fonts"
 

@@ -1,0 +1,26 @@
+<!--
+  QuickMemo のアプリのアイコン．「!m」と書いた付箋の角がめくれて，下のターミナルが見える．
+  変更したら `make icon` で AppIcon.icns を作り直す．
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <path id="shape" d="M640.59,100.00C722.19,100.00 763.00,100.00 799.79,112.14L806.92,113.89C854.88,131.34 892.66,169.12 910.11,217.08C924.00,261.00 924.00,301.81 924.00,383.41L924.00,640.59C924.00,722.19 924.00,763.00 911.86,799.79L910.11,806.92C892.66,854.88 854.88,892.66 806.92,910.11C763.00,924.00 722.19,924.00 640.59,924.00L383.41,924.00C301.81,924.00 261.00,924.00 224.21,911.86L217.08,910.11C169.12,892.66 131.34,854.88 113.89,806.92C100.00,763.00 100.00,722.19 100.00,640.59L100.00,383.41C100.00,301.81 100.00,261.00 112.14,224.21L113.89,217.08C131.34,169.12 169.12,131.34 217.08,113.89C261.00,100.00 301.81,100.00 383.41,100.00Z"/>
+    <path id="fold" d="M924,688L688,924Q739.9,782.4 692.7,692.7Q806,735.2 924,688Z"/>
+    <clipPath id="body"><use href="#shape"/></clipPath>
+    <linearGradient id="terminal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#323A47"/><stop offset="1" stop-color="#12171E"/></linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0A0"/><stop offset="1" stop-color="#FFDF62"/></linearGradient>
+    <linearGradient id="curl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF6C8"/><stop offset=".5" stop-color="#E7BE3E"/><stop offset="1" stop-color="#C99A22"/></linearGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <use id="shadow" href="#shape" transform="translate(0 12)" opacity=".32" filter="url(#drop)"/>
+  <g clip-path="url(#body)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#terminal)"/>
+    <path d="M100,100H924V688L688,924H100Z" fill="url(#paper)"/>
+    <g id="rules" stroke="#3A3320" stroke-opacity=".13" stroke-width="8"><path d="M100,232H924"/><path d="M100,364H924"/><path d="M100,496H924"/><path d="M100,628H924"/><path d="M100,760H924"/></g>
+    <g id="command" fill="none" stroke="#245A9C" stroke-width="82" stroke-linecap="round" stroke-linejoin="round"><path d="M264,290Q264,412 274,522"/><path d="M424,662Q428,532 420,402M424,490C452,382 574,380 580,490Q584,576 582,656M580,490C608,382 730,384 740,496Q744,570 754,638"/><circle cx="278" cy="658" r="50" fill="#245A9C" stroke="none"/></g>
+    <use href="#fold" transform="translate(-14 -10)" fill="#7A5A10" opacity=".4" filter="url(#soft)"/>
+    <use href="#fold" fill="url(#curl)"/>
+    <use href="#shape" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="10"/>
+  </g>
+</svg>
