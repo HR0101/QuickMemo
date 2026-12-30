@@ -5,7 +5,7 @@ extension SessionSummary {
     var menuTitle: String {
         let color = colorTag == .none ? "" : "[\(colorTag.displayName)] "
         let page = pageCount > 1 ? " [P\(activePageIndex + 1)/\(pageCount)]" : ""
-        return "\(color)\(label)\(page) (\(L10n.charCount(charCount)))"
+        return "\(color)\(label)\(page) (\(details))"
     }
 }
 

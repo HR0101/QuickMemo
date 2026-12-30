@@ -52,6 +52,7 @@ AI CLI の中では先頭に `!` を付けます。普通のシェルでは `!` 
 | `--status` | 現在のタブの未完了と完了の件数を[1 行で表示](#外部のツールから使う)（メモがなければ何も表示しない） |
 | `--json` | `--list`、`--status`、`--print`、`--find`、`--templates` の結果を [JSON で出力](#外部のツールから使う) |
 | `--tab <id>` | `--status` と `--print --json` で、別のタブを指定（`active` は最後に使ったタブ） |
+| `--agent <state>` | タブで動いている AI CLI の状態（`running`、`done`、`idle`）を知らせる（[フック用](#ai-の進み具合を見る)） |
 | `doctor` | 許可、接続、ターミナルなどの[状態を調べる](terminals.ja.md#状態を調べる)（`--copy` で、場所などを除いた結果をコピー） |
 | `--pin` / `--unpin` | 現在のタブの常に最前面表示（ピン留め）をオン／オフ |
 | `--no-focus` | ターミナルからフォーカスを奪わずにメモを開く・更新 |
@@ -207,6 +208,49 @@ AI への指示をチェックリストに書いておくと、`⌥⌘↩` で�
 - **印が付かないとき**: 送れずにクリップボードへコピーしたときと、確認画面で「貼り付けだけ」を選んだときは、未完了のままです。
 - **Enter を改行に割り当てている場合**: `⇧⌘↩` と同じく最後に Enter を押すので、AI CLI では実行されず、入力欄に残ります。項目には完了の印が付きます。Ghostty と Claude Code の組み合わせなら、[送信キーを変えられます](terminals.ja.md#送信のしくみ)。
 
+## 複数のタブへ同じ文章を送る
+
+方針の変更や共通の制約を、並べて動かしている AI へまとめて伝えられます。文章の一部だけを送るときは、先に選択します。
+
+1. メモの「⋯」から「複数のタブへ送る…」を選びます。`⇧⌘P` で探すこともできます。
+2. 送り先のタブを選びます。最初は、どのタブも選ばれていません。
+3. 「貼り付けだけ」か「送信して実行」を押します。`Return` キーは「貼り付けだけ」です。
+
+- **選べるタブ**: メモを開いたことがあり、[直接送れる](terminals.ja.md#送信のしくみ)タブです。Terminal.app と Warp のタブは選べません。
+- **画面**: ターミナルを前面に出さず、見ているタブも変えません。Ghostty だけは、送る間、一瞬タブが切り替わります。
+- **送れなかったタブ**は、名前を知らせます。クリップボードにはコピーしません。
+- **確認**: 送信して実行するときは、`⇧⌘↩` と同じく、[元に戻しにくいコマンド](terminals.ja.md#送信のしくみ)と本番環境らしいタブを確かめます。
+
+## AI の進み具合を見る
+
+AI CLI のフックを設定すると、裏のタブで動いている AI が作業中か、終わったかを、メモの一覧で確かめられます。
+
+| 表示 | 意味 |
+| --- | --- |
+| `残り2件` | 送っていないチェック項目がある |
+| `処理中 3分・残り2件` | AI が作業している |
+| `完了 5分前` | AI が作業を終え、残りの項目もない |
+
+メニューバーの「タブ別メモ一覧」、「複数のタブへ送る…」の画面、`quick-memo --list` に表示します。AI が作業を終えても項目が残っていれば、`残り2件` に戻ります。
+
+Claude Code では `~/.claude/settings.json` に、Codex CLI では `~/.codex/hooks.json` に、次の設定を加えます。すでに `hooks` があるときは、中身を足してください。Codex CLI は、最初にフックを信頼するかを尋ねます。
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent running || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent done || true" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent done || true" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent idle || true" }] }]
+  }
+}
+```
+- **`|| true`** は、QuickMemo に問題があっても AI の作業を止めないためのものです。QuickMemo が起動していなければ、何もしません。
+- **渡す情報**: タブの状態だけです。指示や AI の回答は読みません。Mac の中だけでやり取りし、ネットワークは使いません。
+- **`Interrupt`** は `Esc` で中断したときに使います。Claude Code では 2.1.335 以降が必要です。
+- **表示するタブ**: メモを開いたことのあるタブです。Warp と、タブの端末を取得できない Ghostty では、どのタブの AI か分からないため表示しません。
+- **記録**: Mac には保存しません。QuickMemo を起動し直すと、次の知らせまで表示しません。
+
 ## 送った後の Git の変化を見る
 
 ターミナルへ送ると、そのときのブランチ、コミット、変更したファイルの数を記録します。後でメモを表示したときに変わっていれば、メモの下に 1 行で示します。
@@ -315,13 +359,14 @@ AI への指示をチェックリストに書いておくと、`⌥⌘↩` で�
 | `quick-memo --templates --json` | `templates` に、テンプレートの名前 |
 
 ```json
-{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"updatedAt":"2026-12-30T01:23:45Z"}}
+{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"stage":"inFlight","stageSince":"2026-12-30T01:20:00Z","updatedAt":"2026-12-30T01:23:45Z"}}
 ```
 
 - **起動していないとき**: `isRunning` が `false` になり、`tab` は `null`、`tabs` は空です。終了コードは 0 です。
 - **エラー**: `{"error":{"message":"…"},"schemaVersion":1}` を標準出力に出し、0 以外の終了コードを返します。
 - **互換性**: 項目を削除したり意味を変えたりするときだけ、`schemaVersion` を上げます。項目が増えることはあります。
 - **コードブロックの中**のチェック項目は、件数に含みません。
+- **進み具合**: `stage` は `staged`（送っていない項目がある）、`inFlight`（[AI が作業中](#ai-の進み具合を見る)）、`done`（完了）のどれかです。どれでもなければ、項目そのものがありません。作業中は、`--status` の先頭にも `処理中` と出ます。
 
 Starship（`~/.config/starship.toml`）では、プロンプトを出したタブの件数を表示できます。
 

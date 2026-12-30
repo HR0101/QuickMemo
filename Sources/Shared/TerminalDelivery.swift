@@ -1,5 +1,15 @@
 import Foundation
 
+/// 送るときに，ターミナルでの表示をどう変えるか．
+public enum TabPresentation: Sendable {
+    /// タブを選び，ターミナルを前面に出す．
+    case front
+    /// タブを選ぶが，メモを前面に残す．
+    case select
+    /// 表示しているタブを変えない．
+    case keep
+}
+
 /// メモの送信先．タブを確実に特定できる場合だけ直接送信し，それ以外はクリップボードへコピーする．
 public enum TerminalSendRoute: Sendable, Equatable {
     case ghostty(tabID: String)
@@ -8,6 +18,17 @@ public enum TerminalSendRoute: Sendable, Equatable {
     case wezterm(paneID: Int)
     case tmux(TmuxPane)
     case clipboard(activateBundleID: String?)
+
+    /// 操作するアプリ．tmux とクリップボードでは nil．
+    public var bundleID: String? {
+        switch self {
+        case .ghostty: return TerminalBundleID.ghostty
+        case .orca: return TerminalBundleID.orca
+        case .iterm2: return TerminalBundleID.iTerm2
+        case .wezterm: return TerminalBundleID.wezterm
+        case .tmux, .clipboard: return nil
+        }
+    }
 }
 
 /// 送信して実行するときに，ターミナルで押すキー．
@@ -212,11 +233,12 @@ public enum TerminalScripts {
     /// 指定したタブへ送信する．タブが見つからなければ何も送らず false を返す．
     /// - Parameters:
     ///   - submitKey: 貼り付けた後に押すキー．貼り付けるだけなら nil．
-    ///   - activates: Ghostty を前面に出すか．
     public static func ghosttySend(
-        text: String, tabID: String, submitKey: SubmitKey?, activates: Bool = true
+        text: String, tabID: String, submitKey: SubmitKey?, presentation: TabPresentation = .front
     ) -> String {
-        let activatePart = activates ? "activate window w" : ""
+        let activatePart = presentation == .front ? "activate window w" : ""
+        // 入力はタブを選んでから行い，終わったら元のタブに戻す．
+        let restorePart = presentation == .keep ? "select tab shownTab" : ""
         let submitPart = submitKey.map { key in
             """
             delay 0.05
@@ -231,10 +253,12 @@ public enum TerminalScripts {
                     repeat with t in tabs of w
                         if (id of t) is wantedTabID then
                             set targetTerm to focused terminal of t
+                            set shownTab to selected tab of w
                             select tab t
                             \(activatePart)
                             input text \(EditorTextHelpers.appleScriptStringLiteral(text)) to targetTerm
                             \(submitPart)
+                            \(restorePart)
                             return true
                         end if
                     end repeat
@@ -274,7 +298,14 @@ public enum TerminalScripts {
     }
 
     /// 指定したセッションへ送信する．セッションが見つからなければ何も送らず false を返す．
-    public static func iTerm2Send(text: String, sessionID: String, submit: Bool) -> String {
+    public static func iTerm2Send(
+        text: String, sessionID: String, submit: Bool, presentation: TabPresentation = .front
+    ) -> String {
+        let selectPart = presentation == .keep ? "" : """
+            select w
+                                select t
+                                select s
+            """
         // `write text` は貼り付けとして扱われないため，複数行は自分で囲む．
         let payload = EditorTextHelpers.appleScriptStringLiteral(BracketedPaste.wrapIfMultiline(text))
         // Enter は貼り付けの一部として扱われないよう，別に送る．
@@ -290,9 +321,7 @@ public enum TerminalScripts {
                     repeat with t in tabs of w
                         repeat with s in sessions of t
                             if (unique ID of s) is wantedID then
-                                select w
-                                select t
-                                select s
+                                \(selectPart)
                                 tell s to write text \(payload) newline NO
                                 \(submitPart)
                                 return true

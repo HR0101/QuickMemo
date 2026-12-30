@@ -109,6 +109,7 @@ public struct SessionSummary: Codable, Sendable, Equatable {
     public var pageCount: Int
     public var activePageIndex: Int
     public var isCollapsed: Bool
+    public var progress: PromptProgress?
 
     public init(
         contextID: String,
@@ -119,7 +120,8 @@ public struct SessionSummary: Codable, Sendable, Equatable {
         colorTag: MemoColorTag = .none,
         pageCount: Int = 1,
         activePageIndex: Int = 0,
-        isCollapsed: Bool = false
+        isCollapsed: Bool = false,
+        progress: PromptProgress? = nil
     ) {
         self.contextID = contextID
         self.label = label
@@ -130,6 +132,12 @@ public struct SessionSummary: Codable, Sendable, Equatable {
         self.pageCount = pageCount
         self.activePageIndex = activePageIndex
         self.isCollapsed = isCollapsed
+        self.progress = progress
+    }
+
+    /// 一覧に出す，文字数と指示の進み具合．
+    public var details: String {
+        ([L10n.charCount(charCount)] + [progress?.text()].compactMap { $0 }).joined(separator: L10n.tr(ja: "・", en: ", "))
     }
 }
 
@@ -149,6 +157,8 @@ public enum MemoCommand: String, Codable, Sendable {
     case undelete
     case quit
     case ping
+    /// AI CLI が処理を始めたか終えたことを知らせる．
+    case agent
 }
 
 /// 復元するメモが，タブの最大のページ数に入り切らないときの扱い．
@@ -182,6 +192,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var isQuery: Bool?
     /// 問い合わせるタブの ID．省略すると，コマンドを実行したタブ．
     public var tabID: String?
+    /// AI CLI の新しい状態．
+    public var agentState: AgentActivity.State?
     public var context: TerminalContextHint?
 
     public init(
@@ -202,6 +214,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         cursorOffset: Int? = nil,
         isQuery: Bool? = nil,
         tabID: String? = nil,
+        agentState: AgentActivity.State? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -221,6 +234,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.cursorOffset = cursorOffset
         self.isQuery = isQuery
         self.tabID = tabID
+        self.agentState = agentState
         self.context = context
     }
 }
@@ -378,6 +392,8 @@ public struct MemoSession: Sendable, Equatable {
     public var customName: String?
     /// 最後にターミナルへ送ったときの，Git の状態．
     public var sentState: GitState?
+    /// タブで動いている AI CLI の状態．知らせがないか，AI CLI を終了したら nil．起動し直した後は分からないため，保存しない．
+    public var agent: AgentActivity?
 
     public init(
         contextID: String,
@@ -632,6 +648,11 @@ public struct MemoSessionStore: Sendable {
         sessions[contextID]?.sentState = state
     }
 
+    /// メモの内容は変わらないため，更新日時は変えない．メモを開いたことのないタブでは何もしない．
+    public mutating func setAgentState(_ state: AgentActivity.State, for contextID: String, at date: Date = Date()) {
+        sessions[contextID]?.agent = state == .idle ? nil : AgentActivity(state: state, since: date)
+    }
+
     public mutating func removeSentStates() {
         for contextID in sessions.keys {
             sessions[contextID]?.sentState = nil
@@ -717,7 +738,8 @@ public struct MemoSessionStore: Sendable {
                     colorTag: $0.colorTag,
                     pageCount: $0.pages.count,
                     activePageIndex: $0.activePageIndex,
-                    isCollapsed: $0.isCollapsed
+                    isCollapsed: $0.isCollapsed,
+                    progress: PromptProgress(session: $0)
                 )
             }
     }
@@ -850,6 +872,8 @@ public enum CLIAction: Sendable, Equatable {
     case request(IPCRequest)
     /// 状態を読み取るだけの操作．QuickMemo が起動していなくても，起動しない．
     case query(IPCRequest, format: QueryFormat)
+    /// フックからの知らせ．起動していなければ何もせず，成功したときは何も表示しない．
+    case notify(IPCRequest)
     case listTemplates(asJSON: Bool = false)
     /// 現在のページの本文を request で取得し，テンプレートとして保存する．
     case saveTemplate(name: String, overwrite: Bool, request: IPCRequest)
@@ -880,6 +904,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 public enum CLIParser {
     public static let versionString = "0.12.0"
     public static let jsonOption = "--json"
+    public static let agentOption = "--agent"
     private static let doctorCommand = "doctor"
     /// `--tab` で，最後に使ったタブを指す名前．
     public static let activeTabName = "active"
@@ -1009,6 +1034,13 @@ public enum CLIParser {
                 saveTemplateName = try value("a template name")
             case "--delete-template":
                 deleteTemplateName = try value("a template name")
+            case agentOption:
+                let name = try value("running, done, or idle")
+                guard let state = AgentActivity.State(rawValue: name) else {
+                    throw CLIParseError("Unknown state '\(name)'. Use running, done, or idle.")
+                }
+                // フックは，続く引数や標準入力で詳しい情報を渡すことがある．メモに書く文章ではないため，読まない．
+                return .notify(IPCRequest(command: .agent, focus: false, agentState: state, context: context))
             case "--completions":
                 let name = try value("zsh, bash, or fish")
                 guard let shell = CompletionShell(rawValue: name) else {
@@ -1331,6 +1363,7 @@ public enum CLIParser {
           -a, --all              Apply --clear or --export to all tabs
               --status           Print current tab's open and completed task counts (nothing without a memo)
               --json             Print JSON with --list, --status, --print, --find, or --templates
+              --agent <state>    Tell QuickMemo that the AI CLI in this tab is running, done, or idle (for hooks)
               --tab <id>         With --status or --print --json: another tab, or "active" for the last used one
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27

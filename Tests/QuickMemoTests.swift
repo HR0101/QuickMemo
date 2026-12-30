@@ -73,6 +73,8 @@ struct QuickMemoTestsRunner {
             testControllingTTY()
             testSendQueue()
             testTerminalSendRouter()
+            testPromptProgress()
+            try testAgentCommand()
             testTmuxPane()
             testTmuxParsing()
             try testTmuxServer()
@@ -939,6 +941,92 @@ struct QuickMemoTestsRunner {
         }
     }
 
+    private mutating func testPromptProgress() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func progress(open: Int = 0, completed: Int = 0, _ state: AgentActivity.State? = nil) -> PromptProgress? {
+            PromptProgress(
+                openTaskCount: open, completedTaskCount: completed, agent: state.map { AgentActivity(state: $0, since: start) }
+            )
+        }
+        func text(_ progress: PromptProgress?, after seconds: TimeInterval = 0) -> String? {
+            progress?.text(now: start.addingTimeInterval(seconds))
+        }
+
+        expectEqual(progress(), nil, "nothing to report")
+        expectEqual(progress(open: 2, completed: 1)?.stage, .staged, "unfinished items wait to be sent")
+        expectEqual(progress(completed: 1)?.stage, .done, "every item is checked")
+        expectEqual(progress(open: 2, .running)?.stage, .inFlight, "working wins over the remaining items")
+        expectEqual(progress(open: 2, .done)?.stage, .staged, "the next item can be sent")
+        expectEqual(progress(.done)?.stage, .done, "finished without a checklist")
+        expectEqual(progress(open: 2)?.since, nil, "a checklist alone has no time")
+
+        expectEqual(text(progress(open: 2)), L10n.tr(ja: "残り2件", en: "2 left"), "staged")
+        expectEqual(text(progress(open: 2, .done), after: 60), L10n.tr(ja: "残り2件", en: "2 left"), "staged again")
+        expectEqual(text(progress(.running), after: 59), L10n.tr(ja: "処理中 1分未満", en: "In flight <1 min"), "just started")
+        expectEqual(
+            text(progress(open: 1, .running), after: 185), L10n.tr(ja: "処理中 3分・残り1件", en: "In flight 3 min, 1 left"),
+            "in flight with items left"
+        )
+        expectEqual(text(progress(completed: 1)), L10n.tr(ja: "完了", en: "Done"), "done without a time")
+        expectEqual(text(progress(.done), after: 7_300), L10n.tr(ja: "完了 2時間前", en: "Done 2 h ago"), "hours")
+        expectEqual(text(progress(.done), after: 180_000), L10n.tr(ja: "完了 2日前", en: "Done 2 d ago"), "days")
+        expectEqual(
+            text(progress(.done), after: -5), L10n.tr(ja: "完了 1分未満前", en: "Done <1 min ago"), "a clock set back"
+        )
+
+        var store = MemoSessionStore()
+        store.setAgentState(.running, for: "tab", at: start)
+        expect(store.session(for: "tab") == nil, "a tab that never opened a memo is not added")
+        _ = store.ensureSession(contextID: "tab", label: "claude")
+        store.applyText("- [x] a\n- [ ] b\n```\n- [ ] code\n```", replace: true, for: "tab")
+        let updatedAt = store.session(for: "tab")?.updatedAt
+        store.setAgentState(.running, for: "tab", at: start)
+        expectEqual(store.session(for: "tab")?.updatedAt, updatedAt, "a notification does not change the memo")
+        expectEqual(store.report(for: "tab")?.stage, .inFlight, "the report has the stage")
+        expectEqual(store.report(for: "tab")?.stageSince, start, "and the time")
+        expectEqual(
+            store.report(for: "tab")?.statusLine,
+            L10n.tr(ja: "処理中・未完了 1・完了 1", en: "in flight, 1 open, 1 done"), "the status line"
+        )
+        expectEqual(store.summaries().first?.progress?.openTaskCount, 1, "boxes in a code block are not counted")
+        expect(store.summaries().first?.details.contains(L10n.tr(ja: "処理中", en: "In flight")) == true, "the list shows it")
+        store.setAgentState(.done, for: "tab", at: start)
+        expectEqual(store.report(for: "tab")?.stage, .staged, "one item is left")
+        store.setAgentState(.idle, for: "tab", at: start)
+        expectEqual(store.session(for: "tab")?.agent, nil, "the AI CLI was closed")
+        store.setAgentState(.running, for: "tab", at: start)
+        store.clearSession(for: "tab")
+        expectEqual(store.session(for: "tab")?.agent?.state, .running, "clearing the memo does not stop the AI CLI")
+        store.applyText("x", replace: true, for: "tab")
+        let detached = store.detachSession("tab")
+        expectEqual(detached.flatMap { store.session(for: $0) }?.agent, nil, "a closed tab runs nothing")
+    }
+
+    private mutating func testAgentCommand() throws {
+        let context = TerminalContextHint(terminalKind: .ghostty, bundleIdentifier: nil)
+        for state in AgentActivity.State.allCases {
+            let action = try CLIParser.parse(arguments: ["--agent", state.rawValue], context: context)
+            expectEqual(
+                action, .notify(IPCRequest(command: .agent, focus: false, agentState: state, context: context)), state.rawValue
+            )
+        }
+        // Codex の notify は，最後の引数に JSON を加える．
+        let withPayload = try CLIParser.parse(
+            arguments: ["--agent", "done", #"{"type":"agent-turn-complete"}"#, "-"],
+            stdinText: { fatalError("the hook's input is not read") }
+        )
+        expectEqual(withPayload, .notify(IPCRequest(command: .agent, focus: false, agentState: .done)), "extra input is ignored")
+        for arguments in [["--agent"], ["--agent", "stop"]] {
+            expect((try? CLIParser.parse(arguments: arguments)) == nil, "\(arguments) is an error")
+        }
+        // 前の版のアプリの応答には，進み具合がない．
+        let old = #"{"contextID":"a","label":"a","charCount":1,"isOpen":true,"isActive":true,"colorTag":"none","#
+            + #""pageCount":1,"activePageIndex":0,"isCollapsed":false}"#
+        expectEqual(
+            try JSONDecoder().decode(SessionSummary.self, from: Data(old.utf8)).progress, nil, "an older app has no progress"
+        )
+    }
+
     private mutating func testTmuxPane() {
         func pane(_ value: String?, _ paneID: String? = "%3") -> TmuxPane? {
             TmuxPane(environment: ["TMUX": value, "TMUX_PANE": paneID].compactMapValues { $0 })
@@ -1099,6 +1187,12 @@ struct QuickMemoTestsRunner {
         }
         check("日本語; $(id) `id` #{pid};", "日本語; $(id) `id` #{pid};", "a line arrives as it is")
         expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, first, "and its pane is shown")
+        _ = tmux("select-window", "-t", second.paneID)
+        _ = tmux("select-pane", "-t", second.paneID)
+        expected += "背景"
+        expect(TmuxCLI.send("背景", to: first, submitKey: nil, showsPane: false), "sent to a pane that is not shown")
+        expect(waitUntil { text().utf8.count >= expected.utf8.count }, "it arrives")
+        expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, second, "and the shown pane stays")
         check("-l a\\;", "-l a\\;", "a line that looks like an option")
         check("一\n\ttwo;\n", "\u{1b}[200~一\r\ttwo;\r\u{1b}[201~", "several lines arrive as one paste")
         let long = String(repeating: "あ", count: 9_000)
@@ -1128,9 +1222,16 @@ struct QuickMemoTestsRunner {
         expect(ghostty.contains("send key \"enter\""), "submit presses Enter")
         expect(!ghostty.contains("front window"), "Ghostty send never falls back to the front window")
         expect(ghostty.contains("activate window"), "sending shows the terminal")
-        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, activates: false)
+        let quiet = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, presentation: .select)
         expect(!quiet.contains("activate"), "sending item by item keeps the memo in front")
         expect(quiet.contains("select tab") && quiet.contains("send key"), "the tab is still selected and Enter is pressed")
+        let background = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .enter, presentation: .keep)
+        expect(!background.contains("activate"), "sending to several tabs does not bring the terminal to the front")
+        let isRestoredLast = background.range(of: "select tab shownTab").flatMap { restored in
+            background.range(of: "send key").map { $0.upperBound < restored.lowerBound }
+        }
+        expectEqual(isRestoredLast, true, "the tab shown before is selected again after the key is pressed")
+        expect(!ghostty.contains("select tab shownTab"), "a usual send stays on the tab")
         let pasteOnly = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: nil)
         expect(!pasteOnly.contains("send key") && !pasteOnly.contains("perform action"), "paste-only does not press a key")
         let controlEnter = TerminalScripts.ghosttySend(text: "x", tabID: "tab-1", submitKey: .controlEnter)
@@ -2454,7 +2555,7 @@ struct QuickMemoTestsRunner {
 
         let tab = #"{"activePage":2,"characterCount":46,"color":"blue","completedTaskCount":2,"id":"ghostty:a/b","isActive":true,"#
             + #""isCollapsed":false,"isOpen":false,"isPinned":true,"name":"名前","openTaskCount":1,"pageCount":2,"#
-            + #""updatedAt":"2027-01-15T08:00:00Z"}"#
+            + #""stage":"staged","updatedAt":"2027-01-15T08:00:00Z"}"#
         let count = report?.characterCount ?? 0
         let expected = tab.replacingOccurrences(of: #""characterCount":46"#, with: #""characterCount":\#(count)"#)
         expectEqual(try MemoJSON.tab(report, isRunning: true), #"{"isRunning":true,"schemaVersion":1,"tab":\#(expected)}"#, "a tab")
@@ -2559,7 +2660,8 @@ struct QuickMemoTestsRunner {
             .appendingPathComponent("Sources/Shared/IPCProtocol.swift")
         let parser = try String(contentsOf: source, encoding: .utf8)
         let cases = parser.components(separatedBy: "\n").filter { $0.contains("case \"-") }
-        let accepted = Set(cases.flatMap { $0.components(separatedBy: "\"").filter { $0.hasPrefix("-") && $0 != "--" } } + ["--json"])
+        let accepted = Set(cases.flatMap { $0.components(separatedBy: "\"").filter { $0.hasPrefix("-") && $0 != "--" } }
+            + [CLIParser.jsonOption, CLIParser.agentOption])
         expectEqual(documented.subtracting(accepted), [], "every documented option is accepted")
         expectEqual(accepted.subtracting(documented), [], "every accepted option is documented")
 

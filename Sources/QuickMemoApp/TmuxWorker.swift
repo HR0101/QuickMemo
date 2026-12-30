@@ -49,10 +49,11 @@ final class TmuxWorker: @unchecked Sendable {
 
     /// - Parameter completion: 送れたかと，送った後のペインの状態．
     func sendText(
-        _ text: String, to pane: TmuxPane, submitKey: SubmitKey?, completion: @escaping @Sendable (Bool, TmuxPaneState?) -> Void
+        _ text: String, to pane: TmuxPane, submitKey: SubmitKey?, showsPane: Bool,
+        completion: @escaping @Sendable (Bool, TmuxPaneState?) -> Void
     ) {
         queue.async { [self] in
-            let isSent = TmuxCLI.send(text, to: pane, submitKey: submitKey)
+            let isSent = TmuxCLI.send(text, to: pane, submitKey: submitKey, showsPane: showsPane)
             // 送ると，表示しているペインが変わることがある．
             latest = nil
             completion(isSent, TmuxCLI.state(of: pane))

@@ -93,15 +93,26 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
     /// TTY が一致するタブを探す．見つからない場合や，TTY を取得できない古い Ghostty では前面のタブを返す．
     func queryTab(ttyPath: String?, completion: @escaping @Sendable (TabQueryResult) -> Void) {
         queue.async { [self] in
-            if let ttyPath,
-               case .success(let descriptor) = AppleScriptRunner.run(TerminalScripts.ghosttyFindTab(ttyPath: ttyPath)),
-               let found = Self.parseTab(descriptor, idIndex: 1)
-            {
-                completion(found)
+            completion(ttyPath.flatMap(Self.findTab) ?? activeTab())
+        }
+    }
+
+    /// TTY が一致するタブの ID を探す．見つからなければ，前面のタブで代用せず nil を返す．
+    func findTabID(ttyPath: String, completion: @escaping @Sendable (String?) -> Void) {
+        queue.async {
+            guard case .resolved(let contextID, _, _) = Self.findTab(ttyPath: ttyPath) else {
+                completion(nil)
                 return
             }
-            completion(activeTab())
+            completion(contextID)
         }
+    }
+
+    private static func findTab(ttyPath: String) -> TabQueryResult? {
+        guard case .success(let descriptor) = AppleScriptRunner.run(TerminalScripts.ghosttyFindTab(ttyPath: ttyPath)) else {
+            return nil
+        }
+        return parseTab(descriptor, idIndex: 1)
     }
 
     func listTabs(completion: @escaping @Sendable ([String]?) -> Void) {
@@ -114,13 +125,13 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
         _ text: String,
         tabID: String,
         submitKey: SubmitKey?,
-        activates: Bool,
+        presentation: TabPresentation,
         completion: @escaping @Sendable (Bool) -> Void
     ) {
         queue.async {
             // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
             let key = submitKey.map { Self.resolve($0, tabID: tabID) }
-            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submitKey: key, activates: activates)
+            let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submitKey: key, presentation: presentation)
             completion(AppleScriptRunner.runReturningBool(source))
         }
     }
@@ -299,10 +310,13 @@ private final class AppleTerminalScriptWorker: @unchecked Sendable {
         text: String,
         sessionID: String,
         submit: Bool,
+        presentation: TabPresentation,
         completion: @escaping @Sendable (Bool) -> Void
     ) {
         queue.async {
-            let source = TerminalScripts.iTerm2Send(text: text, sessionID: sessionID, submit: submit)
+            let source = TerminalScripts.iTerm2Send(
+                text: text, sessionID: sessionID, submit: submit, presentation: presentation
+            )
             completion(AppleScriptRunner.runReturningBool(source))
         }
     }
@@ -613,69 +627,7 @@ final class TerminalContextWatcher {
             knownBundleID: contextID.flatMap { ownersByContext[$0]?.bundleID }
         )
 
-        // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
-        let complete: @MainActor @Sendable (Bool, @MainActor () -> Void) -> Void = { ok, activate in
-            let result: TerminalSendResult = ok
-                ? .sent
-                : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
-            // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
-            if !ok || !staysInMemo {
-                activate()
-            }
-            completion(result)
-        }
-        func finish(bundleID: String) -> @Sendable (Bool) -> Void {
-            { [weak self] ok in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        complete(ok) { Self.activate(bundleID: bundleID) }
-                        if !ok {
-                            AutomationAccess.checkDenial(bundleID: bundleID) { self?.onSendDenied?($0) }
-                        }
-                    }
-                }
-            }
-        }
-
-        switch route {
-        case .ghostty(let tabID):
-            ghosttyWorker.sendText(
-                text, tabID: tabID, submitKey: submit ? AppPreferences.shared.submitKey : nil, activates: !staysInMemo,
-                completion: finish(bundleID: TerminalBundleID.ghostty)
-            )
-
-        case .orca(let handle):
-            orcaWorker.sendText(
-                handle: handle, text: text, submit: submit, completion: finish(bundleID: TerminalBundleID.orca)
-            )
-
-        case .iterm2(let sessionID):
-            appleScriptWorker.sendToITerm2(
-                text: text, sessionID: sessionID, submit: submit, completion: finish(bundleID: TerminalBundleID.iTerm2)
-            )
-
-        case .wezterm(let paneID):
-            let done = finish(bundleID: TerminalBundleID.wezterm)
-            // ペイン ID は WezTerm のプロセスごとに振られる．複数起動しているときは送信先を特定できない．
-            let running = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.wezterm)
-            guard running.count == 1, let app = running.first else {
-                done(false)
-                return
-            }
-            weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: done)
-
-        case .tmux(let pane):
-            let submitKey = submit ? AppPreferences.shared.submitKey : nil
-            tmuxWorker.sendText(text, to: pane, submitKey: submitKey) { ok, state in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        // ペインを表示しているターミナルがなければ，どのアプリも前面に出さない．
-                        complete(ok) { state?.clientPID.flatMap(TmuxHost.application(ofClient:))?.activate() }
-                    }
-                }
-            }
-
-        case .clipboard(let bundleID):
+        if case .clipboard(let bundleID) = route {
             let isTemporary = TerminalClipboard().write(text)
             if let bundleID {
                 Self.activate(bundleID: bundleID)
@@ -684,6 +636,140 @@ final class TerminalContextWatcher {
             }
             // 非対応ターミナルのメモでは何も前面に出さない．無関係なターミナルに貼り付けてしまうのを防ぐ．
             completion(.copiedToClipboardFallback(isTemporary: isTemporary))
+            return
+        }
+
+        deliver(text, via: route, submit: submit, presentation: staysInMemo ? .select : .front) { [weak self] delivery in
+            // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
+            let result: TerminalSendResult = delivery.isSent
+                ? .sent
+                : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
+            // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
+            if !delivery.isSent || !staysInMemo {
+                delivery.host?.activate()
+            }
+            completion(result)
+            if !delivery.isSent, let bundleID = route.bundleID {
+                AutomationAccess.checkDenial(bundleID: bundleID) { self?.onSendDenied?($0) }
+            }
+        }
+    }
+
+    private struct Delivery {
+        var isSent: Bool
+        /// 送り先のタブを表示しているアプリ．
+        var host: NSRunningApplication?
+    }
+
+    /// タブへ直接送る．クリップボードは使わず，送れなければそのことだけを伝える．completion は必ず 1 回呼ぶ．
+    private func deliver(
+        _ text: String,
+        via route: TerminalSendRoute,
+        submit: Bool,
+        presentation: TabPresentation,
+        completion: @escaping @MainActor (Delivery) -> Void
+    ) {
+        let finish: @Sendable (Bool) -> Void = { isSent in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    completion(Delivery(isSent: isSent, host: route.bundleID.flatMap(Self.runningApplication)))
+                }
+            }
+        }
+        let submitKey = submit ? AppPreferences.shared.submitKey : nil
+
+        switch route {
+        case .ghostty(let tabID):
+            ghosttyWorker.sendText(
+                text, tabID: tabID, submitKey: submitKey, presentation: presentation, completion: finish
+            )
+
+        case .orca(let handle):
+            orcaWorker.sendText(handle: handle, text: text, submit: submit, completion: finish)
+
+        case .iterm2(let sessionID):
+            appleScriptWorker.sendToITerm2(
+                text: text, sessionID: sessionID, submit: submit, presentation: presentation, completion: finish
+            )
+
+        case .wezterm(let paneID):
+            // ペイン ID は WezTerm のプロセスごとに振られる．複数起動しているときは送信先を特定できない．
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.wezterm)
+            guard running.count == 1, let app = running.first else {
+                finish(false)
+                return
+            }
+            weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: finish)
+
+        case .tmux(let pane):
+            tmuxWorker.sendText(
+                text, to: pane, submitKey: submitKey, showsPane: presentation != .keep
+            ) { isSent, state in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // ペインを表示しているターミナルがなければ，どのアプリも前面に出さない．
+                        let host = state?.clientPID.flatMap(TmuxHost.application(ofClient:))
+                        completion(Delivery(isSent: isSent, host: host))
+                    }
+                }
+            }
+
+        case .clipboard:
+            finish(false)
+        }
+    }
+
+    // MARK: - 一斉送信
+
+    /// クリップボードを使わずに送れる，開いているタブか．
+    func canSendDirectly(to contextID: String, terminalHandle: String?) -> Bool {
+        guard ownersByContext[contextID]?.isStillRunning == true else { return false }
+        if case .clipboard = directRoute(for: contextID, terminalHandle: terminalHandle) { return false }
+        return true
+    }
+
+    private func directRoute(for contextID: String, terminalHandle: String?) -> TerminalSendRoute {
+        TerminalSendRouter.route(
+            contextID: contextID, terminalHandle: terminalHandle ?? cachedOrcaTerminalHandles[contextID],
+            knownBundleID: nil
+        )
+    }
+
+    /// 同じ文章を，タブを 1 つずつ順に送る．表示しているタブも，前面のアプリも変えない．
+    /// - Parameter completion: 送れたタブを渡す．
+    func broadcast(
+        _ text: String,
+        to targets: [BroadcastTarget],
+        submit: Bool,
+        completion: @escaping @MainActor (_ sent: Set<String>) -> Void
+    ) {
+        sendNext(text, to: targets[...], submit: submit, sent: [], completion: completion)
+    }
+
+    private func sendNext(
+        _ text: String,
+        to targets: ArraySlice<BroadcastTarget>,
+        submit: Bool,
+        sent: Set<String>,
+        completion: @escaping @MainActor (Set<String>) -> Void
+    ) {
+        guard let target = targets.first else {
+            completion(sent)
+            return
+        }
+        // 選んでいる間にタブが閉じられることがある．
+        guard canSendDirectly(to: target.contextID, terminalHandle: target.terminalHandle) else {
+            sendNext(text, to: targets.dropFirst(), submit: submit, sent: sent, completion: completion)
+            return
+        }
+        let route = directRoute(for: target.contextID, terminalHandle: target.terminalHandle)
+        deliver(text, via: route, submit: submit, presentation: .keep) { [weak self] delivery in
+            let sent = delivery.isSent ? sent.union([target.contextID]) : sent
+            guard let self else {
+                completion(sent)
+                return
+            }
+            self.sendNext(text, to: targets.dropFirst(), submit: submit, sent: sent, completion: completion)
         }
     }
 
@@ -960,6 +1046,40 @@ final class TerminalContextWatcher {
         case .other:
             let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "global"
             completion(ctxID, hint.label ?? "Quick Memo", hint.bundleIdentifier, nil)
+        }
+    }
+
+    /// AI CLI のフックを実行したタブ．裏のタブであることが多いため，特定できないときは，前面のタブで代用せず nil を返す．
+    func identifyTab(of hint: TerminalContextHint?, completion: @escaping @MainActor (String?) -> Void) {
+        guard let hint else {
+            completion(nil)
+            return
+        }
+        if let pane = hint.tmuxPane {
+            completion(pane.contextID)
+            return
+        }
+        switch hint.terminalKind {
+        case .ghostty:
+            // 終了したアプリを AppleScript が起動してしまわないようにする．
+            guard let ttyPath = hint.ttyPath, Self.runningApplication(TerminalBundleID.ghostty) != nil else {
+                completion(nil)
+                return
+            }
+            ghosttyWorker.findTabID(ttyPath: ttyPath) { contextID in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        completion(contextID)
+                    }
+                }
+            }
+        case .orca, .terminalApp, .iterm2, .wezterm:
+            completion(hint.explicitContextID)
+        case .other:
+            completion(hint.explicitContextID == TerminalContextID.global ? nil : hint.explicitContextID)
+        case .warp:
+            // Warp はタブを区別できない．
+            completion(nil)
         }
     }
 

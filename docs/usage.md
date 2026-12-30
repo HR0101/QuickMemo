@@ -52,6 +52,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--status` | Print the open and completed task counts of the current tab [on one line](#using-quickmemo-from-other-tools) (nothing without a memo) |
 | `--json` | Print [JSON](#using-quickmemo-from-other-tools) with `--list`, `--status`, `--print`, `--find`, or `--templates` |
 | `--tab <id>` | With `--status` or `--print --json`: another tab (`active` is the last used one) |
+| `--agent <state>` | Report the state of the AI CLI in the tab (`running`, `done`, or `idle`), [for hooks](#seeing-how-far-each-ai-is) |
 | `doctor` | [Check](terminals.md#checking-your-setup) permissions, the connection, and the terminal (`--copy` copies the result without paths) |
 | `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
 | `--no-focus` | Open or update memo without stealing focus from terminal |
@@ -207,6 +208,49 @@ Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and
 - **When it is not checked off**: if the text was copied to the clipboard because it could not be sent, or if you chose **Paste Only** in the confirmation.
 - **If Enter inserts a newline in your AI CLI**: like `⇧⌘↩`, this presses Enter last, so the text stays in the input box instead of running. The item is still checked off. With Claude Code in Ghostty, you can [change the submit key](terminals.md#how-sending-works).
 
+## Sending the same text to several tabs
+
+Tell every AI you are running about a change of plan or a shared constraint at once. To send only part of the memo, select it first.
+
+1. Choose **Send to Several Tabs…** in the memo's **⋯** menu, or find it with `⇧⌘P`.
+2. Choose the tabs. None is selected at first.
+3. Press **Paste Only** or **Send and Run**. The `Return` key means **Paste Only**.
+
+- **Tabs you can choose**: those where you have opened a memo and that can be [reached directly](terminals.md#how-sending-works). Terminal.app and Warp tabs are not listed.
+- **Your screen**: the terminal does not come to the front, and the tab you are looking at stays. Only Ghostty switches tabs for a moment while sending.
+- **Tabs that did not receive the text** are listed by name. Nothing is copied to the clipboard.
+- **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo](terminals.md#how-sending-works) and tabs that look like production.
+
+## Seeing how far each AI is
+
+With hooks in your AI CLI, the memo list shows whether the AI in a background tab is working or finished.
+
+| Shown | Meaning |
+| --- | --- |
+| `2 left` | Some checklist items have not been sent |
+| `In flight 3 min, 2 left` | The AI is working |
+| `Done 5 min ago` | The AI has finished and no items are left |
+
+This appears in **Tab Memos** in the menu bar, in **Send to Several Tabs…**, and in `quick-memo --list`. If items are left when the AI finishes, it goes back to `2 left`.
+
+Add this to `~/.claude/settings.json` for Claude Code, or `~/.codex/hooks.json` for Codex CLI. If you already have `hooks`, add to them. Codex CLI asks you to trust the hooks first.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent running || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent done || true" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent done || true" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "quick-memo --agent idle || true" }] }]
+  }
+}
+```
+- **`|| true`** keeps a problem in QuickMemo from stopping the AI. If QuickMemo is not running, nothing happens.
+- **What is passed**: only the state of the tab. Your instructions and the AI's answers are not read. It stays on your Mac and uses no network.
+- **`Interrupt`** is for stopping with `Esc`. Claude Code needs version 2.1.335 or later.
+- **Tabs shown**: those where you have opened a memo. Warp, and versions of Ghostty that do not report a tab's TTY, are not shown, because QuickMemo cannot tell which tab the AI is in.
+- **Storage**: nothing is saved on your Mac. After QuickMemo restarts, the state appears with the next notification.
+
 ## Seeing what changed in Git after you sent
 
 When you send text to the terminal, QuickMemo records the branch, the commit, and the number of changed files. If any of them is different when the memo is shown later, one line at the bottom of the memo says so.
@@ -315,13 +359,14 @@ Review the changes on {{branch}}. Look closely at: $CURSOR
 | `quick-memo --templates --json` | Template names in `templates` |
 
 ```json
-{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"updatedAt":"2026-12-30T01:23:45Z"}}
+{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"stage":"inFlight","stageSince":"2026-12-30T01:20:00Z","updatedAt":"2026-12-30T01:23:45Z"}}
 ```
 
 - **When QuickMemo is not running**: `isRunning` is `false`, `tab` is `null`, and `tabs` is empty. The exit status is 0.
 - **Errors**: `{"error":{"message":"…"},"schemaVersion":1}` goes to standard output, with a nonzero exit status.
 - **Compatibility**: `schemaVersion` changes only when a field is removed or its meaning changes. New fields may be added.
 - Checklist items inside code blocks are not counted.
+- **Progress**: `stage` is `staged` (items not sent yet), `inFlight` (the [AI is working](#seeing-how-far-each-ai-is)), or `done`. It is left out when none applies. While the AI is working, `--status` starts with `in flight`.
 
 In Starship (`~/.config/starship.toml`), this shows the counts for the tab with the prompt.
 
