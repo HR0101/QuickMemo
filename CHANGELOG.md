@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- An app icon: a sticky note with `!m` on it. It appears in Finder, System Settings, and dialogs.
+
 ## [0.16.0] - 2026-12-31
 
 ### Added

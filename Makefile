@@ -1,4 +1,4 @@
-.PHONY: build test test-shared test-window install package clean
+.PHONY: build test test-shared test-window install package clean icon
 
 build:
 	bash scripts/build.sh
@@ -63,6 +63,19 @@ test-window:
 		Tests/MemoWindowTests.swift \
 		-o build/quick-memo-window-tests
 	./build/quick-memo-window-tests
+
+# アイコンの絵（Resources/AppIcon.svg）を変えたときだけ使う．rsvg-convert（brew install librsvg）が必要．
+# 小さい画像では，罫線を消して文字を太くする．16 と 32 ピクセルは，macOS 26 が灰色の台に載せて表示するため入れない．
+icon:
+	rm -rf build/AppIcon.iconset
+	mkdir -p build/AppIcon.iconset
+	sed -e '/id="rules"/d' -e 's/stroke-width="82"/stroke-width="90"/' Resources/AppIcon.svg > build/AppIcon-small.svg
+	rsvg-convert -w 64 -h 64 build/AppIcon-small.svg -o build/AppIcon.iconset/icon_32x32@2x.png
+	for size in 128 256 512; do \
+		rsvg-convert -w $$size -h $$size Resources/AppIcon.svg -o build/AppIcon.iconset/icon_$${size}x$${size}.png && \
+		rsvg-convert -w $$((size * 2)) -h $$((size * 2)) Resources/AppIcon.svg -o build/AppIcon.iconset/icon_$${size}x$${size}@2x.png || exit 1; \
+	done
+	iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 
 install: build
 	bash scripts/install.sh
