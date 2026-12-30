@@ -91,6 +91,10 @@ struct QuickMemoTestsRunner {
             try testMemoArchiveFile()
             try testCloudMemos()
             try testInterruptedSave()
+            try testMemoCipher()
+            try testEncryptedFiles()
+            testRestoringIntoUsedTabs()
+            try testKeychain()
             try testExport()
             try testMomentDateFormat()
             try testNoteArchive()
@@ -1833,7 +1837,7 @@ struct QuickMemoTestsRunner {
         defer { try? FileManager.default.removeItem(at: root) }
         let directory = root.appendingPathComponent("data", isDirectory: true)
         let file = MemoArchiveFile(url: directory.appendingPathComponent("memos.json"))
-        expectEqual(file.load(), [], "a missing file loads as empty")
+        expectEqual(try file.load(), [], "a missing file loads as empty")
 
         let updatedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let memo = SavedMemo(
@@ -1848,7 +1852,7 @@ struct QuickMemoTestsRunner {
             terminal: TerminalOwner(bundleID: TerminalBundleID.ghostty, pid: getpid())
         )
         try file.save([memo])
-        expectEqual(file.load(), [memo], "saved memos round-trip")
+        expectEqual(try file.load(), [memo], "saved memos round-trip")
         expectEqual(permissions(of: file.url), 0o600, "the memo file is private")
         expectEqual(permissions(of: directory), 0o700, "the data folder is private")
         let backupValues = try file.url.resourceValues(forKeys: [.isExcludedFromBackupKey])
@@ -1860,7 +1864,7 @@ struct QuickMemoTestsRunner {
         expectEqual(names, ["memos.json"], "no temporary files are left behind")
 
         try Data("{broken".utf8).write(to: file.url)
-        expectEqual(file.load(), [], "a corrupt file does not prevent startup")
+        expectEqual(try file.load(), [], "a corrupt file does not prevent startup")
         expect(FileManager.default.fileExists(atPath: file.corruptURL.path), "a corrupt file is set aside")
         expectEqual(permissions(of: file.corruptURL), 0o600, "the corrupt copy is private")
 
@@ -1871,6 +1875,121 @@ struct QuickMemoTestsRunner {
         try file.save([memo])
         try file.save([])
         expect(!FileManager.default.fileExists(atPath: file.url.path), "clearing all memos removes the file")
+    }
+
+    private mutating func testMemoCipher() throws {
+        let key = MemoCipher.makeKey()
+        expectEqual(key.count, 32, "a 256-bit key")
+        expect(key != MemoCipher.makeKey(), "every key is different")
+        let cipher = MemoCipher(key: key)
+        let plain = Data("秘密のメモ".utf8)
+        let sealed = try cipher.seal(plain)
+        expect(MemoCipher.isSealed(sealed) && !MemoCipher.isSealed(plain) && !MemoCipher.isSealed(Data()), "told apart by content")
+        expect(sealed.range(of: plain) == nil, "the text is not in the file")
+        expectEqual(try cipher.open(sealed), plain, "opened with the same key")
+        let again = try cipher.seal(plain)
+        expect(again != sealed, "sealing twice gives different bytes")
+        expect((try? MemoCipher(key: MemoCipher.makeKey()).open(sealed)) == nil, "another key does not open it")
+        for index in [0, sealed.count / 2, sealed.count - 1] {
+            var changed = sealed
+            changed[index] ^= 1
+            // 先頭が変わったファイルは，暗号化したものとみなさない．
+            expect((try? cipher.open(changed)) == nil || !MemoCipher.isSealed(changed), "a changed file is refused")
+        }
+        expect((try? cipher.open(sealed.dropLast(1))) == nil, "a cut file is refused")
+        expect((try? cipher.open(sealed.prefix(30))) == nil, "a very short file is refused")
+    }
+
+    /// 鍵を読めないまま使い始めた後で，保存したメモを戻す．
+    private mutating func testRestoringIntoUsedTabs() {
+        guard let terminal = TerminalOwner(bundleID: TerminalBundleID.ghostty, pid: getpid()) else {
+            expect(false, "this process has an identity")
+            return
+        }
+        let memos = ["global", "ghostty:a", "ghostty:b"].map {
+            SavedMemo(session: MemoSession(contextID: $0, label: $0, pages: [MemoPage(text: $0)]), terminal: terminal)
+        }
+        let restored = MemoArchiver.restoredMemos(
+            from: memos, retention: .forever, now: Date(), occupied: ["global", "ghostty:a"], isRunning: { _ in true }
+        )
+        expectEqual(restored.map(\.session.pages[0].text), ["global", "ghostty:a", "ghostty:b"], "no memo is dropped")
+        expectEqual(restored.map { MemoArchiver.isDetached($0.session.contextID) }, [true, true, false], "used tabs keep their memo")
+        expectEqual(restored.map { $0.terminal == nil }, [true, true, false], "only the free tab keeps its terminal")
+    }
+
+    private mutating func testEncryptedFiles() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = MemoArchiveFile(url: directory.appendingPathComponent("memos.json"))
+        let historyFile = SendHistoryFile(url: directory.appendingPathComponent("history.jsonl"))
+        let cipher = MemoCipher(key: MemoCipher.makeKey())
+        let updatedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let memo = SavedMemo(
+            session: MemoSession(contextID: "global", label: "x", pages: [MemoPage(text: "合言葉")], updatedAt: updatedAt), terminal: nil
+        )
+        let history = SendHistory([SentText(sentAt: updatedAt, contextID: "global", tabName: "x", text: "合言葉")])
+        func isReadable(_ url: URL) -> Bool {
+            (try? Data(contentsOf: url))?.range(of: Data("合言葉".utf8)) != nil
+        }
+
+        try file.save([memo], cipher: cipher)
+        try historyFile.save(history, cipher: cipher)
+        for url in [file.url, historyFile.url] {
+            expect(MemoCipher.isSealedFile(at: url) && !isReadable(url), "\(url.lastPathComponent) is encrypted")
+            expectEqual(permissions(of: url), 0o600, "and still private")
+            let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            expectEqual(values.isExcludedFromBackup, true, "and out of backups")
+        }
+        expectEqual(try file.load(cipher: cipher), [memo], "memos round-trip")
+        expectEqual(try historyFile.load(cipher: cipher), history, "the history round-trips")
+
+        let before = try [file.url, historyFile.url].map { try Data(contentsOf: $0) }
+        for load in [{ _ = try file.load() }, { _ = try historyFile.load() }] {
+            do {
+                try load()
+                expect(false, "loading without the key must fail")
+            } catch {
+                expectEqual(error as? MemoKeyError, .missing, "without the key")
+            }
+        }
+        expectEqual(try [file.url, historyFile.url].map { try Data(contentsOf: $0) }, before, "the files are not touched")
+
+        let other = MemoCipher(key: MemoCipher.makeKey())
+        expectEqual(try historyFile.load(cipher: other), SendHistory(), "a history that cannot be opened is empty")
+        expectEqual(try file.load(cipher: other), [], "memos that cannot be opened do not prevent startup")
+        expectEqual(try Data(contentsOf: file.corruptURL), before[0], "and are set aside as they are")
+
+        // 暗号化する前に退避した，壊れたファイル．
+        try Data("{合言葉".utf8).write(to: file.corruptURL)
+        try file.convertCorruptFile(from: nil, to: cipher)
+        expect(MemoCipher.isSealedFile(at: file.corruptURL) && !isReadable(file.corruptURL), "a damaged copy is encrypted too")
+        try file.convertCorruptFile(from: other, to: nil)
+        expect(MemoCipher.isSealedFile(at: file.corruptURL), "it is kept if the key does not fit")
+        try file.convertCorruptFile(from: cipher, to: nil)
+        expectEqual(try String(contentsOf: file.corruptURL, encoding: .utf8), "{合言葉", "and restored with the right key")
+        try Data("{合言葉".utf8).write(to: file.url)
+        expectEqual(try file.load(cipher: cipher), [], "a damaged plain file while encryption is on")
+        expect(!isReadable(file.corruptURL), "is set aside encrypted")
+
+        try file.save([memo])
+        expectEqual(try file.load(cipher: cipher), [memo], "a plain file can be read while encryption is on")
+        expect(!MemoCipher.isSealedFile(at: directory.appendingPathComponent("none")), "a missing file is not encrypted")
+    }
+
+    /// 利用者のキーチェーンには触れないよう，CI でだけ確かめる．
+    private mutating func testKeychain() throws {
+        guard ProcessInfo.processInfo.environment["QUICK_MEMO_TEST_KEYCHAIN"] == "1" else { return }
+        let store = KeychainMemoKeyStore(service: "io.github.hr0101.quickmemo.tests.\(UUID().uuidString)")
+        defer { try? store.delete() }
+        expectEqual(try store.load(), nil, "no key at first")
+        try store.delete()
+        let key = MemoCipher.makeKey()
+        try store.save(key)
+        expectEqual(try store.load(), key, "the key is read back")
+        expect((try? store.save(MemoCipher.makeKey())) == nil, "a key is never replaced")
+        expectEqual(try store.load(), key, "the first key stays")
+        try store.delete()
+        expectEqual(try store.load(), nil, "deleted")
     }
 
     /// 書き込み中にアプリが落ちた状態から起動し直す．
@@ -1890,7 +2009,7 @@ struct QuickMemoTestsRunner {
         }
         try leaveOrphans()
         try Data("mine".utf8).write(to: directory.appendingPathComponent("notes.tmp"))
-        expectEqual(file.load().map { $0.pages }, [["kept"]], "the last complete save survives a crash")
+        expectEqual(try file.load().map { $0.pages }, [["kept"]], "the last complete save survives a crash")
         expectEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
             ["memos.json", "notes.tmp"],
@@ -3489,13 +3608,13 @@ struct QuickMemoTestsRunner {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = SendHistoryFile(url: directory.appendingPathComponent("data/history.jsonl"))
-        expectEqual(file.load(), SendHistory(), "no file means no history")
+        expectEqual(try file.load(), SendHistory(), "no file means no history")
 
         let first = SentText(sentAt: Date(timeIntervalSince1970: 100), contextID: "t:1", tabName: "api", text: "1行目\n2行目")
         let second = SentText(sentAt: Date(timeIntervalSince1970: 200), contextID: "t:2", tabName: "docs", text: "次")
         let history = SendHistory([first, second])
         try file.save(history)
-        expectEqual(file.load(), history, "the history survives a restart")
+        expectEqual(try file.load(), history, "the history survives a restart")
         let lines = try String(contentsOf: file.url, encoding: .utf8).split(separator: "\n")
         expectEqual(lines.count, 2, "one line per item")
         expect(lines.first?.contains("1行目") == true, "the oldest item comes first")
@@ -3508,7 +3627,7 @@ struct QuickMemoTestsRunner {
 
         let whole = try Data(contentsOf: file.url)
         try whole.dropLast(20).write(to: file.url)
-        expectEqual(file.load().items, [first], "a half-written line does not lose the others")
+        expectEqual(try file.load().items, [first], "a half-written line does not lose the others")
 
         try file.save(SendHistory())
         expect(!FileManager.default.fileExists(atPath: file.url.path), "an empty history leaves no file")

@@ -62,7 +62,7 @@ make install
 xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo
 ```
 
-`make install` と `install.sh` を使う場合は、`~/.local/bin` に PATH を通してください。取り除くときや、Homebrew に切り替えるときは、QuickMemo を終了してから `uninstall.sh` を実行します（ソースからなら `./scripts/uninstall.sh`）。保存したメモと設定は残り、`--delete-data` を付けると削除します。
+`make install` と `install.sh` を使う場合は、`~/.local/bin` に PATH を通してください。取り除くときや、Homebrew に切り替えるときは、QuickMemo を終了してから `uninstall.sh` を実行します（ソースからなら `./scripts/uninstall.sh`）。保存したメモと設定は残り、`--delete-data` を付けると、暗号化の鍵も含めて削除します。
 
 コマンドの補完は、Homebrew では自動で入ります。ほかの入れ方では[設定が必要です](docs/usage.ja.md#コマンドを補完する)。
 
@@ -148,7 +148,7 @@ xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-m
 ## 知っておいてほしいこと
 
 - **メモは、初期設定では保存されません。** QuickMemo を終了するか Mac を再起動すると消えます。残したいときは、メニューバーの「設定…」→「保存」で期間（1 日から「ずっと保存」まで）を選んでください。その間は、ターミナルへ送った文章も[送信履歴](docs/saving.ja.md#送信履歴の保存)に残ります。
-- **保存したメモは暗号化されません。** Mac への保存、iCloud Drive へのコピー、ノートへの追記のいずれも同じです。形式が決まっている API キーや秘密鍵を見つけると、そのメモの[保存を自動で止めます](docs/saving.ja.md#秘密の情報を見つけたとき)が、すべては見つけられません。確実に残したくないメモには `!m --no-save` を使ってください。
+- **保存したメモは、初期設定では暗号化されません。** Mac に保存するメモと送信履歴は、設定で[暗号化できます](docs/saving.ja.md#保存ファイルを暗号化する)。iCloud Drive へのコピーとノートへの追記は、暗号化できません。形式が決まっている API キーや秘密鍵を見つけると、そのメモの[保存を自動で止めます](docs/saving.ja.md#秘密の情報を見つけたとき)が、すべては見つけられません。確実に残したくないメモには `!m --no-save` を使ってください。
 - **アクセシビリティと入力監視の許可は不要です。** Ghostty、iTerm2、Terminal.app では、タブを見分けて文章を送るときと、[出力を取り込む](docs/usage.ja.md#ターミナルの出力を取り込む)ときに、オートメーションの許可を使います。
 
 メモがいつ消えるか、タブを閉じたときの動作、iCloud Drive については[メモの保存](docs/saving.ja.md)にまとめています。

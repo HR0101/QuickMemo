@@ -10,6 +10,7 @@ final class MemoSaver {
     let cloud: CloudMemoSaver
     private let file: MemoArchiveFile
     private let historyFile: SendHistoryFile
+    private let keyStore: any MemoKeyStore
     private weak var controller: MemoWindowController?
     private weak var watcher: TerminalContextWatcher?
     private var pendingSave: DispatchWorkItem?
@@ -18,6 +19,14 @@ final class MemoSaver {
     private(set) var history = SendHistory()
     /// 「保存しない」にしたメモのうち，送った文章を履歴から消し終えたもの．
     private var excludedContextIDs: Set<String> = []
+    /// 暗号化しないとき，または鍵をまだ読んでいないときは nil．
+    private var cipher: MemoCipher?
+    /// 保存したファイルを開けない理由．あるときは，読めない内容を上書きしないように，何も保存しない．
+    private var lockError: Error? {
+        didSet { onErrorChanged?() }
+    }
+    /// 暗号化の設定を変えられなかった理由．
+    private(set) var encryptionErrorMessage: String?
     private var memoErrorMessage: String? {
         didSet { if memoErrorMessage != oldValue { onErrorChanged?() } }
     }
@@ -25,7 +34,7 @@ final class MemoSaver {
         didSet { if historyErrorMessage != oldValue { onErrorChanged?() } }
     }
     var lastErrorMessage: String? {
-        memoErrorMessage ?? historyErrorMessage
+        lockError?.localizedDescription ?? memoErrorMessage ?? historyErrorMessage
     }
     /// 失敗した理由が変わったときに呼ぶ．
     var onErrorChanged: (() -> Void)?
@@ -34,12 +43,14 @@ final class MemoSaver {
         controller: MemoWindowController,
         watcher: TerminalContextWatcher,
         file: MemoArchiveFile = MemoArchiveFile(),
-        historyFile: SendHistoryFile = SendHistoryFile()
+        historyFile: SendHistoryFile = SendHistoryFile(),
+        keyStore: any MemoKeyStore = KeychainMemoKeyStore()
     ) {
         self.controller = controller
         self.watcher = watcher
         self.file = file
         self.historyFile = historyFile
+        self.keyStore = keyStore
         cloud = CloudMemoSaver(controller: controller)
         cloud.onRecordsChanged = { [weak self] in
             self?.saveToDisk()
@@ -53,11 +64,34 @@ final class MemoSaver {
         AppPreferences.shared.memoRetention
     }
 
+    /// 保存したファイルを開けず，保存を止めているか．
+    var isLocked: Bool { lockError != nil }
+
+    /// メモが Mac に残る状態か．
+    var isSaving: Bool { retention.isEnabled && !isLocked }
+
+    /// 鍵の使用を許可する画面が出ている間は，利用者が答えるまで戻らない．
+    /// 先にタブのメモを作ると，保存したメモを戻せなくなるため，操作を受け付ける前に終える．
     func restore() {
         guard retention.isEnabled else { return }
-        history = historyFile.load()
-        updateHistory { $0.removeExpired(retention: retention, now: Date()) }
-        let restored = MemoArchiver.restoredMemos(from: file.load(), retention: retention, now: Date())
+        let memos: [SavedMemo]
+        do {
+            try unlock()
+            let saved = try historyFile.load(cipher: cipher)
+            memos = try file.load(cipher: cipher)
+            let current = history.items.reversed()
+            history = saved
+            updateHistory { history in
+                current.forEach { history.add($0) }
+                history.removeExpired(retention: retention, now: Date())
+            }
+        } catch {
+            lockError = error
+            fputs("QuickMemo could not open the saved memos: \(error.localizedDescription)\n", stderr)
+            return
+        }
+        let occupied = Set(controller?.allSessions().map(\.contextID) ?? [])
+        let restored = MemoArchiver.restoredMemos(from: memos, retention: retention, now: Date(), occupied: occupied)
         for memo in restored {
             guard let terminal = memo.terminal else { continue }
             watcher?.registerOwner(terminal, for: memo.session.contextID)
@@ -65,11 +99,25 @@ final class MemoSaver {
         let sessions = restored.map(\.session)
         cloud.adopt(sessions)
         controller?.addRestoredSessions(sessions)
+        encryptPlainFiles()
+    }
+
+    /// 設定だけを別の Mac から移したときや，書き直しの途中で終わったときに，読める形のファイルを残さない．
+    private func encryptPlainFiles() {
+        let hasPlainFile = [file.url, historyFile.url, file.corruptURL].contains {
+            FileManager.default.fileExists(atPath: $0.path) && !MemoCipher.isSealedFile(at: $0)
+        }
+        guard let cipher, hasPlainFile else { return }
+        do {
+            try rewriteFiles(from: nil, to: cipher)
+        } catch {
+            encryptionErrorMessage = error.localizedDescription
+        }
     }
 
     func scheduleSave() {
         cloud.scheduleSync()
-        guard retention.isEnabled, pendingSave == nil else { return }
+        guard isSaving, pendingSave == nil else { return }
         let item = DispatchWorkItem { [weak self] in
             self?.saveToDisk()
         }
@@ -92,19 +140,13 @@ final class MemoSaver {
     private func saveToDisk() {
         pendingSave?.cancel()
         pendingSave = nil
-        guard retention.isEnabled, let controller else { return }
+        guard isSaving, let controller else { return }
 
-        let sessions = controller.allSessions()
-        pruneHistory(for: sessions)
-        let memos = MemoArchiver.savedMemos(
-            from: sessions,
-            retention: retention,
-            now: Date(),
-            terminal: { [weak watcher] in watcher?.terminalOwner(for: $0) }
-        )
+        pruneHistory(for: controller.allSessions())
+        let memos = savableMemos()
         guard memos != lastSaved else { return }
         do {
-            try file.save(memos)
+            try file.save(memos, cipher: cipher)
             lastSaved = memos
             memoErrorMessage = nil
         } catch {
@@ -113,12 +155,28 @@ final class MemoSaver {
         }
     }
 
+    private func savableMemos() -> [SavedMemo] {
+        MemoArchiver.savedMemos(
+            from: controller?.allSessions() ?? [],
+            retention: retention,
+            now: Date(),
+            terminal: { [weak watcher] in watcher?.terminalOwner(for: $0) }
+        )
+    }
+
     func setRetention(_ newValue: MemoRetention) {
         AppPreferences.shared.memoRetention = newValue
         lastSaved = nil
         memoErrorMessage = nil
         historyErrorMessage = nil
         if newValue.isEnabled {
+            if !isLocked {
+                do {
+                    try unlock()
+                } catch {
+                    lockError = error
+                }
+            }
             saveNow()
             return
         }
@@ -126,10 +184,76 @@ final class MemoSaver {
         pendingSave = nil
         do {
             try file.deleteAll()
+            lockError = nil
         } catch {
             memoErrorMessage = error.localizedDescription
         }
         deleteHistory()
+    }
+
+    // MARK: - 暗号化
+
+    /// 鍵を読む．暗号化したファイルがあるのに鍵がないときは，新しい鍵を作らずに失敗する．
+    private func unlock() throws {
+        let hasSealedFile = [file.url, historyFile.url].contains(where: MemoCipher.isSealedFile)
+        if hasSealedFile { AppPreferences.shared.encryptsMemos = true }
+        guard AppPreferences.shared.encryptsMemos, cipher == nil else { return }
+        cipher = try makeCipher(allowsNewKey: !hasSealedFile)
+    }
+
+    private func makeCipher(allowsNewKey: Bool) throws -> MemoCipher {
+        if let key = try keyStore.load() { return MemoCipher(key: key) }
+        guard allowsNewKey else { throw MemoKeyError.missing }
+        let key = MemoCipher.makeKey()
+        try keyStore.save(key)
+        // 次の起動で開けなくならないように，読み戻せることを確かめてから使う．
+        guard try keyStore.load() == key else { throw MemoKeyError.missing }
+        return MemoCipher(key: key)
+    }
+
+    /// 鍵を読めずに止めた保存を，やり直す．
+    func retryUnlocking() {
+        guard isLocked else { return }
+        lockError = nil
+        restore()
+        saveNow()
+    }
+
+    /// 保存済みのファイルも書き直す．途中で失敗したときは，元の状態に戻す．
+    func setEncryption(_ isOn: Bool) {
+        guard isSaving, isOn != AppPreferences.shared.encryptsMemos else { return }
+        saveNow()
+        let previous = cipher
+        do {
+            let new = isOn ? try makeCipher(allowsNewKey: true) : nil
+            do {
+                try rewriteFiles(from: previous, to: new)
+            } catch {
+                try? rewriteFiles(from: new, to: previous)
+                throw error
+            }
+            cipher = new
+            AppPreferences.shared.encryptsMemos = isOn
+            encryptionErrorMessage = nil
+            if !isOn, !MemoCipher.isSealedFile(at: file.corruptURL) {
+                // 残っても害はなく，次にオンにしたときに使う．
+                try? keyStore.delete()
+            }
+        } catch {
+            encryptionErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func rewriteFiles(from current: MemoCipher?, to new: MemoCipher?) throws {
+        let memos = savableMemos()
+        try file.save(memos, cipher: new)
+        try historyFile.save(history, cipher: new)
+        try file.convertCorruptFile(from: current, to: new)
+        // 日時は書き出すと端数が変わることがあるため，文章だけを比べる．
+        guard try file.load(cipher: new).map(\.pages) == memos.map(\.pages),
+              try historyFile.load(cipher: new).items.map(\.text) == history.items.map(\.text)
+        else { throw CocoaError(.fileWriteUnknown) }
+        lastSaved = memos
     }
 
     // MARK: - 送信履歴
@@ -170,8 +294,9 @@ final class MemoSaver {
         change(&updated)
         guard updated != history else { return }
         history = updated
+        guard !isLocked else { return }
         do {
-            try historyFile.save(updated)
+            try historyFile.save(updated, cipher: cipher)
             historyErrorMessage = nil
         } catch {
             historyErrorMessage = error.localizedDescription

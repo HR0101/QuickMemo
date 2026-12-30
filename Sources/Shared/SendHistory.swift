@@ -84,7 +84,7 @@ public struct SendHistory: Sendable, Equatable {
     }
 }
 
-/// 履歴のファイル．1 行に 1 件の JSON を，古い順に書く（JSON Lines）．
+/// 履歴のファイル．1 行に 1 件の JSON を，古い順に書く（JSON Lines）．暗号化するときは，全体をまとめて暗号化する．
 public struct SendHistoryFile: Sendable {
     public let url: URL
 
@@ -93,14 +93,21 @@ public struct SendHistoryFile: Sendable {
     }
 
     /// 読めない行は飛ばし，残りの履歴を使えるようにする．
-    public func load() -> SendHistory {
-        guard let data = try? Data(contentsOf: url) else { return SendHistory() }
+    /// 暗号化されていて鍵がないときは，ファイルに触れずに失敗する．
+    public func load(cipher: MemoCipher? = nil) throws -> SendHistory {
+        guard var data = try? Data(contentsOf: url) else { return SendHistory() }
+        if MemoCipher.isSealed(data) {
+            guard let cipher else { throw MemoKeyError.missing }
+            // 壊れた内容は，鍵があっても元に戻せない．
+            guard let plain = try? cipher.open(data) else { return SendHistory() }
+            data = plain
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return SendHistory(data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(SentText.self, from: $0) })
     }
 
-    public func save(_ history: SendHistory) throws {
+    public func save(_ history: SendHistory, cipher: MemoCipher? = nil) throws {
         guard !history.items.isEmpty else {
             try delete()
             return
@@ -114,7 +121,7 @@ public struct SendHistoryFile: Sendable {
             data.append(UInt8(ascii: "\n"))
         }
         try PrivateFile.ensureDirectory(url.deletingLastPathComponent())
-        try PrivateFile.write(data, to: url)
+        try PrivateFile.write(cipher?.seal(data) ?? data, to: url)
         try PrivateFile.excludeFromBackup(url)
     }
 

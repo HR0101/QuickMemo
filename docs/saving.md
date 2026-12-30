@@ -34,7 +34,19 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
 - **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
 
-> **Memos are saved without encryption** in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
+> **Memos are saved without encryption by default** ([you can turn it on](#encrypting-the-saved-files)). They are in `~/Library/Application Support/QuickMemo/memos.json`, readable only by your macOS account and excluded from Time Machine. For memos containing API keys or other secrets, use `!m --no-save` or **Don't Save This Memo**. This lasts until QuickMemo quits, so set it again after a restart.
+
+### Encrypting the saved files
+
+Turn on **Encrypt Saved Memos and Send History** under **Settings > Saving** to encrypt `memos.json` and `history.jsonl` with AES-256-GCM. It is off by default. Files already saved are rewritten right away.
+
+- **The key** is random and kept in the login keychain of this Mac. It is not synced with iCloud Keychain, and there is no password to choose.
+- **After an update**, macOS asks at the next launch whether QuickMemo may use the keychain. Enter your login keychain password and choose **Always Allow**, and it will not ask again until the next update. This happens because QuickMemo is not signed with a Developer ID.
+- **If you do not allow it**, the saved files are left untouched and nothing is saved on this Mac. **Try Again** under **Settings > Saving** opens them. Memos you wrote in the meantime are kept as well, but they are lost if you quit QuickMemo first.
+- **If the key is lost** from the keychain, nobody can open the saved memos. Choosing **Do Not Save** deletes the files so that you can start over.
+- **Turning it off** rewrites the files without encryption and deletes the key. Do this before going back to an older version that does not support encryption. Homebrew's `--zap` does not delete the key, so turn encryption off before uninstalling if you do not want to leave it behind.
+
+> **Only these two files are encrypted.** Copies in iCloud Drive, memos appended to notes, [recorded constraints and dead-ends](#keeping-constraints-and-dead-ends), templates, exported files, and pasted images are not. While QuickMemo is running, the text of your memos is in memory. Use FileVault as well to protect the whole Mac.
 
 ### When there are more than 5 pages
 
@@ -54,7 +66,7 @@ While saving memos is on, text you send to a terminal is kept for the same perio
 - **Clearing a memo does not clear the history.** Use **Settings > Saving > Send History > Delete All…**. Choosing **Do Not Save** for memos deletes it too.
 - It is not copied to iCloud Drive, and `!m --find` does not search it.
 
-> **The history is not encrypted either.** It is stored in `~/Library/Application Support/QuickMemo/history.jsonl` (one JSON object per line), readable only by your macOS account and excluded from Time Machine.
+> **The history is not encrypted by default either** ([it can be, together with memos](#encrypting-the-saved-files)). It is stored in `~/Library/Application Support/QuickMemo/history.jsonl` (one JSON object per line), readable only by your macOS account and excluded from Time Machine.
 
 ## When a secret is found
 
@@ -81,7 +93,7 @@ Turn on **Also Copy to iCloud Drive** under **Settings > Saving** to write each 
 - **Memos marked Don't Save This Memo (`--no-save`) are not copied.** Files already copied are deleted.
 - Changes are copied after about 10 seconds.
 
-> **QuickMemo does not encrypt these files.** Use `!m --no-save` for memos containing API keys or other secrets.
+> **QuickMemo does not encrypt these files**, even when **Encrypt Saved Memos and Send History** is on. Use `!m --no-save` for memos containing API keys or other secrets.
 
 ## When a tab closes
 

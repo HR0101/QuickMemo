@@ -688,8 +688,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
         }
         menu.addItem(.separator())
+        let preferences = AppPreferences.shared
+        let isFullyEncrypted = preferences.encryptsMemos && !preferences.copiesToCloud && preferences.noteFolder == nil
         let allowItem = menu.addItem(
-            withTitle: L10n.tr(ja: "このメモを保存する（暗号化されません）", en: "Save This Memo Anyway (Not Encrypted)"),
+            withTitle: isFullyEncrypted
+                ? L10n.tr(ja: "このメモを保存する", en: "Save This Memo Anyway")
+                : L10n.tr(ja: "このメモを保存する（暗号化されません）", en: "Save This Memo Anyway (Not Encrypted)"),
             action: #selector(allowSavingSecrets),
             keyEquivalent: ""
         )

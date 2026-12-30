@@ -277,6 +277,15 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    var encryptsMemos: Bool {
+        get { AppPreferences.shared.encryptsMemos }
+        set { update { saver.setEncryption(newValue) } }
+    }
+
+    func retryUnlocking() {
+        update { saver.retryUnlocking() }
+    }
+
     var copiesToCloud: Bool {
         get { saver.cloud.isEnabled }
         set {
@@ -680,14 +689,40 @@ private struct SavingSettingsView: View {
                     SettingLabel(
                         title: L10n.tr(ja: "このMacに保存", en: "Save on This Mac"),
                         note: L10n.tr(
-                            ja: "暗号化しません．「保存しない」にすると，保存分を消します．",
-                            en: "Not encrypted. Choosing Do Not Save deletes the saved file."
+                            ja: "「保存しない」にすると，保存分を消します．",
+                            en: "Choosing Do Not Save deletes the saved file."
                         ),
                         error: model.saver.lastErrorMessage.map {
                             L10n.tr(ja: "保存に失敗しました: \($0)", en: "Could not save: \($0)")
                         }
                     )
                 }
+                if model.saver.isLocked {
+                    LabeledContent {
+                        Button(L10n.tr(ja: "もう一度試す", en: "Try Again"), action: model.retryUnlocking)
+                    } label: {
+                        SettingLabel(
+                            title: L10n.tr(ja: "保存したメモを開けません", en: "Saved Memos Cannot Be Opened"),
+                            note: L10n.tr(
+                                ja: "開けるまで，この Mac には保存しません．「保存しない」にすると，開けないメモも消えます．",
+                                en: "Nothing is saved on this Mac until then. Choosing Do Not Save also deletes these memos."
+                            )
+                        )
+                    }
+                }
+                Toggle(isOn: $model.encryptsMemos) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "保存したメモと送信履歴を暗号化", en: "Encrypt Saved Memos and Send History"),
+                        note: L10n.tr(
+                            ja: "鍵はキーチェーンに置きます．QuickMemo を更新するたびに，キーチェーンの許可が必要です．",
+                            en: "The key is kept in your keychain. After each QuickMemo update, macOS asks you to allow access."
+                        ),
+                        error: model.saver.encryptionErrorMessage.map {
+                            L10n.tr(ja: "変更できませんでした: \($0)", en: "Could not change this: \($0)")
+                        }
+                    )
+                }
+                .disabled(!model.saver.isSaving)
                 Toggle(isOn: $model.copiesToCloud) {
                     SettingLabel(
                         title: L10n.tr(ja: "iCloud Drive にもコピー", en: "Also Copy to iCloud Drive"),
@@ -713,8 +748,8 @@ private struct SavingSettingsView: View {
                     SettingLabel(
                         title: L10n.tr(ja: "送信履歴", en: "Send History"),
                         note: L10n.tr(
-                            ja: "送った文章を，メモと同じ期間だけ残します．暗号化しません．",
-                            en: "Text you sent to a terminal, kept as long as memos. Not encrypted."
+                            ja: "送った文章を，メモと同じ期間だけ残します．",
+                            en: "Text you sent to a terminal, kept as long as memos."
                         )
                     )
                 }

@@ -27,6 +27,7 @@ test:
 		Sources/Shared/SendQueue.swift \
 		Sources/Shared/ChecklistTidy.swift \
 		Sources/Shared/MarkdownEditing.swift \
+		Sources/Shared/MemoCipher.swift \
 		Sources/Shared/MemoArchive.swift \
 		Sources/Shared/MemoSearch.swift \
 		Sources/Shared/Decisions.swift \

@@ -406,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         failureMenuItem?.title = failure.map { L10n.tr(ja: "⚠️ 保存できませんでした: \($0)", en: "⚠️ Could not save: \($0)") } ?? ""
         failureMenuItem?.isHidden = failure == nil
 
-        quitMenuItem?.title = AppPreferences.shared.memoRetention.isEnabled
+        quitMenuItem?.title = memoSaver?.isSaving == true
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
             : L10n.tr(ja: "QuickMemo を終了 (全メモ破棄)", en: "Quit QuickMemo (Discard All Memos)")
 
@@ -610,6 +610,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hasReceivedIPC = true
             fallbackShowWorkItem?.cancel()
             fallbackShowWorkItem = nil
+        }
+
+        // 保存したメモを開けないときは，見つからない理由を伝える．
+        if let memoSaver, memoSaver.isLocked,
+           request.command == .search || (request.command == .restore && windowController.detachedSessions.isEmpty) {
+            reply(IPCResponse(ok: false, message: memoSaver.lastErrorMessage))
+            return
         }
 
         switch request.command {

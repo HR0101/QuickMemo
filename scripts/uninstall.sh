@@ -33,7 +33,8 @@ Options:
   --install-dir <dir>   Where the commands are (default: ~/.local/bin)
   --app-dir <dir>       Where QuickMemo.app is (default: ~/Applications)
   --delete-data         Also delete saved memos, templates, the send history,
-                        recorded constraints and dead-ends, and settings
+                        recorded constraints and dead-ends, settings, and the
+                        encryption key in the keychain
 EOF
       exit 0
       ;;
@@ -106,6 +107,10 @@ if [[ "$DELETE_DATA" -eq 1 ]]; then
     echo "Deleted: $DATA_DIR"
   fi
   if defaults delete "$BUNDLE_ID" 2>/dev/null; then echo "Deleted: settings"; fi
+  # メモの暗号化をオンにしたときだけある．
+  if security delete-generic-password -s "$BUNDLE_ID" -a memo-encryption-key >/dev/null 2>&1; then
+    echo "Deleted: encryption key in the keychain"
+  fi
   echo "Copies in iCloud Drive and your note folder are kept."
 elif [[ -d "$DATA_DIR" ]]; then
   echo "Kept: $DATA_DIR (use --delete-data to delete it and the settings)"

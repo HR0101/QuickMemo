@@ -416,6 +416,13 @@ private func runCLI() -> Int32 {
             return report(try waitForServerAndSend(client: client, request: request), for: request)
         } catch {
             fputs("Error: QuickMemo launched but IPC did not respond: \(error.localizedDescription)\n", stderr)
+            if MemoCipher.isSealedFile(at: MemoArchiveFile().url) {
+                let hint = L10n.tr(
+                    ja: "保存したメモは暗号化されています．キーチェーンの使用を許可する画面が出ていれば，答えてからもう一度実行してください",
+                    en: "Saved memos are encrypted. If macOS is asking for keychain access, answer it, then run this again"
+                )
+                fputs("\(hint)\n", stderr)
+            }
             return 1
         }
     }
