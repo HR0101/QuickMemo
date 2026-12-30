@@ -15,6 +15,16 @@ final class NoteArchiver {
     private(set) var lastErrorMessage: String? {
         didSet { if lastErrorMessage != oldValue { onErrorChanged?() } }
     }
+    /// ノートを開く方法．
+    var open: (URL) -> Void = { link in
+        // Obsidian がなければ，既定のアプリで開く．
+        let file = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value
+        if let file, NSWorkspace.shared.urlForApplication(toOpen: link) == nil {
+            NSWorkspace.shared.open(URL(fileURLWithPath: file))
+        } else {
+            NSWorkspace.shared.open(link)
+        }
+    }
     /// 失敗した理由が変わったときに呼ぶ．
     var onErrorChanged: (() -> Void)?
 
@@ -44,6 +54,32 @@ final class NoteArchiver {
         }
         lastErrorMessage = nil
         updateTimer()
+    }
+
+    private func noteArchive(in folder: URL) -> NoteArchive {
+        NoteArchive(
+            folder: folder,
+            destination: AppPreferences.shared.noteDestination,
+            addsMetadata: AppPreferences.shared.addsNoteMetadata
+        )
+    }
+
+    /// 名前を使う設定のときだけ調べる．書類フォルダなどを読むと，macOS が許可を求めることがある．
+    private func location(of contextID: String, isTabClosed: Bool) -> GitLocation? {
+        guard AppPreferences.shared.noteDestination != .daily || AppPreferences.shared.addsNoteMetadata else { return nil }
+        return watcher?.workingFolder(for: contextID, isTabClosed: isTabClosed).flatMap(GitLocation.init(folder:))
+    }
+
+    /// 表示中のメモを追記するノートを開く．
+    /// - Returns: ノートがまだなければ false．
+    func openNote(for contextID: String) -> Result<Bool, Error> {
+        guard let folder else { return .failure(NoteFolderNotSetError()) }
+        return Result {
+            let note = try noteArchive(in: folder).note(at: location(of: contextID, isTabClosed: false))
+            guard FileManager.default.fileExists(atPath: note.path) else { return false }
+            open(NoteArchive.link(to: note))
+            return true
+        }
     }
 
     func setTabCloseAction(_ action: TabCloseAction) {
@@ -76,7 +112,9 @@ final class NoteArchiver {
             return .failure(SecretInMemoError(secret: secret))
         }
         do {
-            let note = try NoteArchive(folder: folder).append(session)
+            let note = try noteArchive(in: folder).append(
+                session, at: location(of: contextID, isTabClosed: isTabClosed)
+            )
             controller.discardFinishedMemo(contextID, isTabClosed: isTabClosed, isRecoverable: false)
             detector.forget(contextID)
             lastErrorMessage = nil

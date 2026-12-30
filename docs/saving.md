@@ -114,6 +114,21 @@ Choose a folder under **Settings > Saving > Notes Folder**. Then use **Done** in
 
 > **Notes are not encrypted**, and a synced vault uploads them. Do not append memos containing API keys or other secrets.
 
+### One note per repository
+
+After you choose a folder, **Which Note** below it offers other ways to split your notes.
+
+| Which Note | Where memos go, inside the folder you chose |
+| --- | --- |
+| One per Day (default) | As in the table above |
+| One per Repository | `QuickMemo/<repository>.md`. Folders added with `git worktree` share the note |
+| One per Worktree | `QuickMemo/<repository> - <folder>.md` for added folders, and `QuickMemo/<repository>.md` for the original one |
+
+- **How the repository is found**: from the [working folder](usage.md#adding-files-and-images) of the memo's tab. Tabs outside a Git repository, and tabs whose folder is unknown (such as SSH sessions and Warp), use one note per day.
+- **Repositories with the same name** share a note, even if they are in different places.
+- **Add Tags and Branch** (off by default) adds `#quickmemo/<repository>` and the branch below the heading of each memo. New repository notes also start with properties (`repository`, `created`, and `tags`). Properties of existing notes are never changed.
+- **Opening the note**: **Open the Note for This Memo** in the memo's **⋯** menu, or under **This Memo** in the menu bar, opens the note this tab's memo goes to. Notes in a vault open in Obsidian, others in the default app.
+
 ## Hiding memos while screen sharing
 
 - **Privacy Mode** (`⇧⌘H`, the memo's **⋯** menu, or the menu bar): hides every memo at once and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.

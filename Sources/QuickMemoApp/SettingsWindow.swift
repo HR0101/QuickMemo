@@ -300,6 +300,16 @@ final class SettingsModel: ObservableObject {
         TabCloseAction.allCases.filter { $0 != .archive || archiver.folder != nil }
     }
 
+    var noteDestination: NoteDestination {
+        get { AppPreferences.shared.noteDestination }
+        set { update { AppPreferences.shared.noteDestination = newValue } }
+    }
+
+    var addsNoteMetadata: Bool {
+        get { AppPreferences.shared.addsNoteMetadata }
+        set { update { AppPreferences.shared.addsNoteMetadata = newValue } }
+    }
+
     func openCloudFolder() {
         // メモをまだ書き出していないと，フォルダがないことがある．
         let folder = saver.cloud.folderURL
@@ -735,6 +745,30 @@ private struct SavingSettingsView: View {
                         Button(L10n.tr(ja: "解除", en: "Remove")) { model.setNoteFolder(nil) }
                     }
                     Button(L10n.tr(ja: "選択…", en: "Choose…"), action: model.chooseNoteFolder)
+                }
+                if model.archiver.folder != nil {
+                    Picker(selection: $model.noteDestination) {
+                        ForEach(NoteDestination.allCases, id: \.self) { Text($0.displayName) }
+                    } label: {
+                        SettingLabel(
+                            title: L10n.tr(ja: "追記するノート", en: "Which Note"),
+                            note: model.noteDestination == .daily
+                                ? nil
+                                : L10n.tr(
+                                    ja: "Git の外で作業しているタブは，日付ごとのノートを使います．",
+                                    en: "Tabs outside a Git repository use one note per day."
+                                )
+                        )
+                    }
+                    Toggle(isOn: $model.addsNoteMetadata) {
+                        SettingLabel(
+                            title: L10n.tr(ja: "タグとブランチ名を付ける", en: "Add Tags and Branch"),
+                            note: L10n.tr(
+                                ja: "リポジトリごとの新しいノートには，プロパティも付けます．",
+                                en: "New repository notes also get properties."
+                            )
+                        )
+                    }
                 }
                 FolderRow(
                     label: SettingLabel(

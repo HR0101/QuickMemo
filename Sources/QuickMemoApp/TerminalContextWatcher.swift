@@ -478,13 +478,15 @@ final class TerminalContextWatcher {
     }
 
     /// タブで作業しているフォルダ．分からないときと，SSH の接続先では nil．
-    func workingFolder(for contextID: String) -> String? {
-        workingFolders.folder(for: contextID)
+    func workingFolder(for contextID: String, isTabClosed: Bool = false) -> String? {
+        isTabClosed ? workingFolders.lastFolder(for: contextID) : workingFolders.folder(for: contextID)
     }
 
     /// 作業フォルダを調べるために，タブの端末を覚える．
     private func recordTTY(_ ttyPath: String?, bundleID: String, for contextID: String) {
         workingFolders.observe(contextID, ttyPath: ttyPath)
+        // タブを閉じた後にも使えるように，最後のフォルダを更新しておく．
+        _ = workingFolders.folder(for: contextID)
         // WezTerm の前面のペインを調べる命令は，端末を返さない．
         guard bundleID == TerminalBundleID.wezterm, let app = Self.runningApplication(bundleID),
               listedPanes.insert(contextID).inserted

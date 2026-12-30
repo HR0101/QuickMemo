@@ -63,6 +63,8 @@ final class AppPreferences {
         static let hidesOnLock = "QuickMemo.hidesOnLock"
         static let excludeFromCapture = "QuickMemo.excludeFromCapture"
         static let noteFolder = "QuickMemo.noteFolder"
+        static let noteDestination = "QuickMemo.noteDestination"
+        static let addsNoteMetadata = "QuickMemo.addsNoteMetadata"
         /// v0.7.0 以前の「タブを閉じたら自動で追記」の設定．
         static let archivesClosedTabs = "QuickMemo.archivesClosedTabs"
         static let copiesToCloud = "QuickMemo.copiesToCloud"
@@ -138,6 +140,18 @@ final class AppPreferences {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         set { defaults.set(newValue?.path, forKey: Keys.noteFolder) }
+    }
+
+    /// 追記するノートの選び方．
+    var noteDestination: NoteDestination {
+        get { defaults.string(forKey: Keys.noteDestination).flatMap(NoteDestination.init(rawValue:)) ?? .daily }
+        set { defaults.set(newValue.rawValue, forKey: Keys.noteDestination) }
+    }
+
+    /// 追記するときに，リポジトリとブランチの名前，タグを書き加える．
+    var addsNoteMetadata: Bool {
+        get { defaults.bool(forKey: Keys.addsNoteMetadata) }
+        set { defaults.set(newValue, forKey: Keys.addsNoteMetadata) }
     }
 
     /// メモを iCloud Drive にも書き出す．暗号化されないため，既定はオフ．

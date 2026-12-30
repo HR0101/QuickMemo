@@ -408,6 +408,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var onReturnFocusToTerminal: (() -> Void)?
     /// 指定したメモをノートへ追記してクリアする．
     var onFinishRequested: ((_ contextID: String) -> Result<URL, Error>)?
+    /// 追記先のノートを開く．まだなければ false を返す．
+    var onOpenNoteRequested: ((_ contextID: String) -> Result<Bool, Error>)?
     var onSendToTerminalRequested: ((
         _ request: TerminalSendRequest, _ completion: @escaping @MainActor (TerminalSendResult) -> Void
     ) -> Void)?
@@ -839,6 +841,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             withTitle: L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), action: #selector(renameTab), keyEquivalent: ""
         )
         renameItem.target = self
+        if AppPreferences.shared.noteFolder != nil {
+            menu.addItem(withTitle: Self.openNoteTitle, action: #selector(openNote), keyEquivalent: "").target = self
+        }
         if ChecklistTidy.hasCompleted(in: textView.string) {
             let completedItem = menu.addItem(
                 withTitle: L10n.tr(ja: "完了した項目", en: "Completed Items"), action: nil, keyEquivalent: ""
@@ -956,6 +961,34 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let alert = NSAlert()
         alert.messageText = L10n.tr(ja: "メモを追記できませんでした．メモは残っています", en: "The memo was not appended. It has been kept")
         alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    static var openNoteTitle: String {
+        L10n.tr(ja: "追記先のノートを開く", en: "Open the Note for This Memo")
+    }
+
+    @objc func openNote() {
+        guard let contextID = store.activeContextID ?? loadedContextID, let result = onOpenNoteRequested?(contextID) else { return }
+        switch result {
+        case .success(true):
+            break
+        case .success(false):
+            showNoteProblem(L10n.tr(ja: "ノートはまだありません", en: "There is no note yet"), detail: L10n.tr(
+                ja: "「完了」でメモを追記すると作られます．", en: "It is created when you append a memo with Done."
+            ))
+        case .failure(let error):
+            showNoteProblem(
+                L10n.tr(ja: "ノートを開けませんでした", en: "The note could not be opened"), detail: error.localizedDescription
+            )
+        }
+    }
+
+    private func showNoteProblem(_ message: String, detail: String) {
+        activateCurrentApp()
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
         alert.runModal()
     }
 
@@ -2751,6 +2784,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             return !deletedMemos.items.isEmpty
         case #selector(renameTab), #selector(importTerminalOutput):
             return loadedContextID != nil
+        case #selector(openNote):
+            return AppPreferences.shared.noteFolder != nil
         case #selector(movePageLeft), #selector(mergePageIntoPrevious):
             return shownPageIndex > 0
         case #selector(movePageRight):

@@ -100,12 +100,18 @@ public struct WorkingFolders: Sendable {
                 entries[contextID, default: Entry()].folder = folder
                 return folder
             case .remote:
+                entries[contextID]?.folder = nil
                 return nil
             case .multiplexer, .unknown:
                 continue
             }
         }
         return entry?.folder
+    }
+
+    /// 閉じたタブのフォルダ．端末の名前はほかのタブで使われていることがあるため，最後に調べた結果を使う．
+    public func lastFolder(for contextID: String) -> String? {
+        MemoArchiver.isTabIndependent(contextID) ? nil : entries[contextID]?.folder
     }
 
     private mutating func release(_ ttyPath: String, except contextID: String) {

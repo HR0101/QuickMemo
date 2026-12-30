@@ -86,6 +86,9 @@ struct QuickMemoTestsRunner {
             try testMomentDateFormat()
             try testNoteArchive()
             try testNoteArchiveFailures()
+            try testGitLocation()
+            try testProjectNotes()
+            try testNoteLink()
             testClosedTabDetector()
             testResetSession()
             testContextFallback()
@@ -1795,8 +1798,10 @@ struct QuickMemoTestsRunner {
         expectEqual(folder(&folders, "ghostty:a"), "/moved", "cd is followed")
         results["/dev/ttys001"] = .unknown
         expectEqual(folder(&folders, "ghostty:a"), "/moved", "the last known folder is kept after the tab closes")
+        expectEqual(folders.lastFolder(for: "ghostty:a"), "/moved", "without asking the terminal")
         results["/dev/ttys001"] = .remote
         expectEqual(folder(&folders, "ghostty:a"), nil, "a local folder is not used for an SSH session")
+        expectEqual(folders.lastFolder(for: "ghostty:a"), nil, "even after the tab closes")
 
         folders.observe("ghostty:a", ttyPath: "/dev/ttys002")
         results = ["/dev/ttys002": .multiplexer, "/dev/ttys001": .folder("/pane")]
@@ -1921,6 +1926,129 @@ struct QuickMemoTestsRunner {
         expectEqual(try Data(contentsOf: kept), Data([3]), "with its contents")
         expectEqual(kept.pathExtension, "jpg", "and its extension")
         expectEqual(try store.keepingShortLivedFile(other, now: now), other, "other files stay where they are")
+    }
+
+    private mutating func testGitLocation() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ text: String, _ path: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        func location(_ path: String) -> GitLocation? { GitLocation(folder: root.appendingPathComponent(path).path) }
+        func expected(_ path: String, _ name: String, worktree: String? = nil, branch: String? = nil) -> GitLocation {
+            GitLocation(root: root.appendingPathComponent(path).path, repositoryName: name, worktreeName: worktree, branch: branch)
+        }
+
+        try write("ref: refs/heads/feat/x\n", "src/api/.git/HEAD")
+        try write("", "src/api/a/b.txt")
+        expectEqual(location("src/api/a"), expected("src/api", "api", branch: "feat/x"), "a folder in a repository")
+        expectEqual(location("src"), nil, "outside")
+        try write("0123456789\n", "src/api/.git/HEAD")
+        expectEqual(location("src/api"), expected("src/api", "api"), "a detached commit has no branch")
+        try write("ref: refs/heads/.invalid\n", "src/api/.git/HEAD")
+        expectEqual(location("src/api")?.branch, nil, "the placeholder of the new format is not a branch")
+
+        for (common, name) in [("src/api/.git", "api"), ("bare/web/.bare", "web"), ("bare/tool.git", "tool"), ("bare/plain", "plain")] {
+            let data = "\(common)/worktrees/w"
+            try write("gitdir: \(root.appendingPathComponent(data).path)\n", "work/login/.git")
+            try write("../..\n", "\(data)/commondir")
+            try write("ref: refs/heads/login\n", "\(data)/HEAD")
+            expectEqual(
+                location("work/login"), expected("work/login", name, worktree: "login", branch: "login"), "a worktree of \(common)"
+            )
+        }
+        try write("gitdir: ../../src/api/.git/modules/lib\n", "work/lib/.git")
+        try write("ref: refs/heads/main\n", "src/api/.git/modules/lib/HEAD")
+        expectEqual(location("work/lib"), expected("work/lib", "lib", branch: "main"), "a submodule is a repository of its own")
+
+        // 実際の Git が作る内容でも確かめる．
+        guard let git = GitReader.installedPath() else { return }
+        let environment = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"]
+        for arguments in [
+            ["init", "-q", "-b", "main", "real"],
+            ["-C", "real", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"],
+            ["-C", "real", "worktree", "add", "-q", "-b", "feat/日本語", "../real-login"],
+        ] {
+            let output = ProcessRunner.run(
+                executablePath: git, arguments: ["-C", root.path] + arguments, extraEnvironment: environment, timeout: 10
+            )
+            expect(output?.succeeded == true, arguments.joined(separator: " "))
+        }
+        expectEqual(location("real"), expected("real", "real", branch: "main"), "written by Git")
+        expectEqual(
+            location("real-login"), expected("real-login", "real", worktree: "real-login", branch: "feat/日本語"), "and its worktree"
+        )
+    }
+
+    private mutating func testProjectNotes() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+        func archive(_ destination: NoteDestination, metadata: Bool = false) -> NoteArchive {
+            NoteArchive(folder: root, destination: destination, addsMetadata: metadata, timeZone: Self.utc)
+        }
+        let main = GitLocation(root: "/src/api", repositoryName: "api", branch: "main")
+        let login = GitLocation(root: "/work/login", repositoryName: "api", worktreeName: "login", branch: "feat/`x`")
+
+        let first = try archive(.repository).append(noteSession(["一"]), at: main, now: Self.noteDate)
+        expectEqual(first.path, root.path + "/QuickMemo/api.md", "a note named after the repository")
+        expectEqual(try read(first), "## QuickMemo: proj (2027-01-03 08:05)\n\n一\n", "the heading has the date")
+        try archive(.repository, metadata: true).append(noteSession(["二"]), at: login, now: Self.noteDate)
+        expectEqual(
+            try read(first),
+            "## QuickMemo: proj (2027-01-03 08:05)\n\n一\n\n## QuickMemo: proj (2027-01-03 08:05)\n\n"
+                + "#quickmemo/api · `feat/'x'`\n\n二\n",
+            "its worktrees share the note, and an existing note gets no properties"
+        )
+
+        let second = try archive(.worktree, metadata: true).append(noteSession(["三"]), at: login, now: Self.noteDate)
+        expectEqual(second.lastPathComponent, "api - login.md", "a note for the worktree")
+        expectEqual(
+            try read(second),
+            "---\nrepository: \"api\"\nworktree: \"login\"\ncreated: 2027-01-03\ntags:\n  - \"quickmemo/api\"\n---\n\n"
+                + "## QuickMemo: proj (2027-01-03 08:05)\n\n#quickmemo/api · `feat/'x'`\n\n三\n",
+            "a new note starts with properties"
+        )
+        expectEqual(try archive(.worktree).note(at: main), first, "the original folder uses the repository's note")
+
+        for destination in NoteDestination.allCases {
+            let daily = try archive(destination, metadata: true).append(noteSession(["四"]), now: Self.noteDate)
+            expectEqual(daily.path, root.path + "/2027-01-03.md", "outside Git, one note per day (\(destination))")
+        }
+        let daily = root.appendingPathComponent("2027-01-03.md")
+        expect((try? read(daily))?.hasPrefix("## QuickMemo: proj (08:05)\n\n#quickmemo\n\n四\n") == true, "without properties")
+        try archive(.daily, metadata: true).append(noteSession(["五"]), at: main, now: Self.noteDate)
+        expect((try? read(daily))?.hasSuffix("#quickmemo/api · `main`\n\n五\n") == true, "a daily note says which repository")
+
+        // ファイル名，タグ，プロパティに使えない文字
+        for (name, file, tag) in [
+            ("a/b: #1 [x]", "a-b- -1 -x-", "a-b---1--x-"), ("..", "repository", "--"), ("日本語 アプリ", "日本語 アプリ", "日本語-アプリ"),
+            (String(repeating: "長", count: 200), String(repeating: "長", count: 80), String(repeating: "長", count: 200)),
+        ] {
+            let location = GitLocation(root: "/x", repositoryName: name)
+            let note = try archive(.repository, metadata: true).append(noteSession(["x"]), at: location, now: Self.noteDate)
+            expectEqual(note.path, root.path + "/QuickMemo/\(file).md", "the file name for \(name.prefix(20))")
+            expect((try? read(note))?.contains("#quickmemo/\(tag)\n") == true, "the tag for \(name.prefix(20))")
+        }
+        let odd = GitLocation(root: "/x", repositoryName: "q\"\\\n---: x")
+        let note = try archive(.repository, metadata: true).append(noteSession(["x"]), at: odd, now: Self.noteDate)
+        let text = try read(note)
+        expect(text.contains("repository: \"q\\\"\\\\ ---: x\"\n"), "properties are quoted: \(text.prefix(60))")
+    }
+
+    private mutating func testNoteLink() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let note = root.appendingPathComponent("a/日 & #1?.md")
+        expectEqual(NoteArchive.link(to: note), note, "a note outside a vault is opened as a file")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
+        let link = NoteArchive.link(to: note)
+        expect(link.absoluteString.hasPrefix("obsidian://open?path=%2F"), "a note in a vault opens in Obsidian")
+        expect(link.absoluteString.hasSuffix("%2Fa%2F%E6%97%A5%20%26%20%231%3F.md"), "with every symbol encoded: \(link)")
+        let path = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
+        expectEqual(path, note.path, "and the same path when decoded")
     }
 
     private mutating func testAttachDetachedSession() {

@@ -24,6 +24,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/ClosedTabDetector.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/GitReader.swift"
+  "$ROOT_DIR/Sources/Shared/GitLocation.swift"
   "$ROOT_DIR/Sources/Shared/TemplateVariables.swift"
   "$ROOT_DIR/Sources/Shared/EditorHelpers.swift"
   "$ROOT_DIR/Sources/Shared/OutgoingText.swift"
