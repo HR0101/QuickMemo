@@ -104,6 +104,35 @@ public struct GitReader: Sendable {
         }
     }
 
+    /// 利用者の操作を待たずに調べるための状態．Git で管理していないフォルダと，macOS の許可が必要になりうるフォルダでは nil．
+    public func state(in folder: String, protected: ProtectedFolders = ProtectedFolders()) -> GitState? {
+        // ホームフォルダ自体を Git で管理していると，作業フォルダだけが対象のフォルダの中にあることがある．
+        guard !protected.contain(folder), let root = Self.repositoryRoot(of: folder), !protected.contain(root),
+              !protected.contain(GitLocation.gitDirectory(of: URL(fileURLWithPath: root, isDirectory: true)).path),
+              case .success(let head) = head(in: folder)
+        else { return nil }
+        return GitState(
+            root: root, branch: head.branch, commit: head.commit,
+            changedFileCount: protected.areInside(root) ? nil : changedFileCount(in: folder)
+        )
+    }
+
+    /// 変わったファイルの数．変更を調べると，リポジトリの設定にあるコマンドが動く場合は調べない．
+    private func changedFileCount(in folder: String) -> Int? {
+        guard case .success(let filters) = run(
+            ["config", "--show-scope", "--get-regexp", #"^filter\..*\.(clean|process)$"#], in: folder, allowsNoResult: true
+        ) else { return nil }
+        // 利用者自身の設定にあるもの（Git LFS など）は，ふだんの `git status` でも動いている．
+        let trustedScopes = ["global", "system"]
+        let hasOwnFilter = (filters ?? "").split(separator: "\n").contains { line in
+            !trustedScopes.contains { line.hasPrefix($0 + "\t") }
+        }
+        guard !hasOwnFilter, case .success(let files) = run(
+            ["status", "--porcelain", "--ignore-submodules=dirty"], in: folder
+        ) else { return nil }
+        return (files ?? "").split(separator: "\n").count
+    }
+
     /// - Parameter allowsNoResult: 該当するものがないことを表す終了コード 1 を，失敗とみなさない．
     private func run(
         _ arguments: [String], in folder: String, allowsNoResult: Bool = false

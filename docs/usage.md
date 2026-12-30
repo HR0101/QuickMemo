@@ -191,6 +191,21 @@ Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and
 - **When it is not checked off**: if the text was copied to the clipboard because it could not be sent, or if you chose **Paste Only** in the confirmation.
 - **If Enter inserts a newline in your AI CLI**: like `⇧⌘↩`, this presses Enter last, so the text stays in the input box instead of running. The item is still checked off. With Claude Code in Ghostty, you can [change the submit key](terminals.md#how-sending-works).
 
+## Seeing what changed in Git after you sent
+
+When you send text to the terminal, QuickMemo records the branch, the commit, and the number of changed files. If any of them is different when the memo is shown later, one line at the bottom of the memo says so.
+
+```text
+At send: feat/auth @ a1b2c3d → Now: +4 files
+```
+
+- **When it checks**: when you switch to the tab and its memo appears, and when you click the memo. If the tab is now working in another repository, the line shows its name and branch.
+- **When nothing is shown**: without a change, outside a Git repository, or when the [working folder](#adding-files-and-images) is unknown. The **x** at the right hides the line until you send again.
+- **The number of files** is the number of entries in `git status`. If the number is the same, changes to other files are not shown. If the repository's own `.git/config` defines a filter, files are not counted, so that its command does not run.
+- **Folders that are not checked**: repositories in Documents, Desktop, Downloads, Library, Pictures, Music, Movies, or on external disks, because macOS may ask for permission.
+- **Where it is stored**: the record is part of the memo. If you [save memos on your Mac](saving.md#saving-on-your-mac), it is saved with them, including the location of the repository and the branch name.
+- **Turning it off**: turn off **Settings… > General > Show Git Changes Since You Sent**. This also deletes the records.
+
 ## Edit mode and view mode
 
 Switch with `⌘E` or **View Mode** in the memo's **⋯** menu. Each memo remembers its mode, and new memos open in edit mode.

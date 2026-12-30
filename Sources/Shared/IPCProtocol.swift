@@ -340,6 +340,8 @@ public struct MemoSession: Sendable, Equatable {
     public var cloudDigest: String?
     /// 利用者がタブに付けた名前．ターミナルが付けた名前は label に残す．
     public var customName: String?
+    /// 最後にターミナルへ送ったときの，Git の状態．
+    public var sentState: GitState?
 
     public init(
         contextID: String,
@@ -359,7 +361,8 @@ public struct MemoSession: Sendable, Equatable {
         isViewMode: Bool = false,
         cloudFileName: String? = nil,
         cloudDigest: String? = nil,
-        customName: String? = nil
+        customName: String? = nil,
+        sentState: GitState? = nil
     ) {
         self.contextID = contextID
         self.label = label
@@ -379,6 +382,7 @@ public struct MemoSession: Sendable, Equatable {
         self.cloudFileName = cloudFileName
         self.cloudDigest = cloudDigest
         self.customName = customName
+        self.sentState = sentState
     }
 
     /// 画面や書き出しに使う，タブの名前．
@@ -582,8 +586,20 @@ public struct MemoSessionStore: Sendable {
         existing.isViewMode = false
         existing.cloudFileName = nil
         existing.cloudDigest = nil
+        existing.sentState = nil
         existing.updatedAt = Date()
         sessions[contextID] = existing
+    }
+
+    /// メモの内容は変わらないため，更新日時は変えない．
+    public mutating func setSentState(_ state: GitState?, for contextID: String) {
+        sessions[contextID]?.sentState = state
+    }
+
+    public mutating func removeSentStates() {
+        for contextID in sessions.keys {
+            sessions[contextID]?.sentState = nil
+        }
     }
 
     public mutating func setCloudFileName(_ name: String?, for contextID: String) {

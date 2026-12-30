@@ -365,6 +365,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let scrollView: NSScrollView
     private let preview = MarkdownPreview()
     private let paper: MemoPaperView
+    private let sentStateBar = SentStateBar()
+    let sentStateTracker = SentStateTracker()
     private let separator: NSBox
     private let accentStrip: NSView
     private let colorButton: NSButton
@@ -556,6 +558,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                 undoManagers[page.id] = nil
             }
         }
+        sentStateTracker.discardCapture(for: contextID)
         if isTabClosed {
             store.removeSession(contextID)
         } else {
@@ -1509,6 +1512,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
         scrollView.documentView = textView
 
+        sentStateBar.onDismiss = { [weak self] in
+            guard let self, let contextID = self.loadedContextID else { return }
+            self.setSentState(nil, for: contextID)
+        }
+
         preview.translatesAutoresizingMaskIntoConstraints = false
         preview.isHidden = true
         preview.textView.delegate = self
@@ -1535,6 +1543,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         rootView.addSubview(separator)
         rootView.addSubview(scrollView)
         rootView.addSubview(preview)
+        rootView.addSubview(sentStateBar)
 
         NSLayoutConstraint.activate([
             paper.topAnchor.constraint(equalTo: rootView.topAnchor),
@@ -1572,7 +1581,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: sentStateBar.topAnchor),
+
+            sentStateBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            sentStateBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            sentStateBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
 
             preview.topAnchor.constraint(equalTo: scrollView.topAnchor),
             preview.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
@@ -1647,6 +1660,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     private func applyHeaderColors(for session: MemoSession?) {
         titleLabel.textColor = style.secondaryInk
+        sentStateBar.apply(style)
         for button in [sendButton, finishButton, privacyButton, copyButton, clearButton, moreButton] {
             button.contentTintColor = style.secondaryInk
         }
@@ -2178,6 +2192,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             // 貼り付けだけのときは，続きをターミナルで操作する．
             staysInMemo: staysInMemo && isSubmitted
         )
+        let sentState = captureSentState(for: targetID)
         // 送り終える前にメモが変わることがあるため，履歴に残してよいかは先に決める．
         let source = sourceID.flatMap { store.session(for: $0) }
         let record = SentText.isRecordable(payload.text, source: source, target: target)
@@ -2187,6 +2202,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             )
             : nil
         onSendToTerminalRequested?(request) { [weak self] result in
+            if case .sent = result { self?.recordSentState(sentState, for: targetID) }
             switch result {
             case .sent, .copiedToClipboardFallback:
                 // 送っている間に「保存しない」に変えたときも残さない．
@@ -2197,6 +2213,56 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             completion(result, isSubmitted)
         }
         return true
+    }
+
+    // MARK: - 送ったときの Git の状態
+
+    /// - Returns: 設定がオフのときと，送り先がタブではないときは nil．
+    private func captureSentState(for contextID: String?) -> SentStateTracker.Capture? {
+        guard let contextID, AppPreferences.shared.showsSentState, store.session(for: contextID) != nil else { return nil }
+        return sentStateTracker.capture(in: onWorkingFolderRequested?(contextID))
+    }
+
+    private func recordSentState(_ capture: SentStateTracker.Capture?, for contextID: String?) {
+        guard let capture, let contextID else { return }
+        sentStateTracker.record(capture, for: contextID) { [weak self] state in
+            guard AppPreferences.shared.showsSentState else { return }
+            self?.setSentState(state, for: contextID)
+        }
+    }
+
+    private func setSentState(_ state: GitState?, for contextID: String) {
+        store.setSentState(state, for: contextID)
+        if loadedContextID == contextID {
+            sentStateBar.text = nil
+        }
+        onStateChanged?()
+    }
+
+    /// メモを表示したときと，操作し始めたときに，送ったときからの変化を調べ直す．
+    private func refreshSentState() {
+        guard AppPreferences.shared.showsSentState, let contextID = loadedContextID,
+              let sent = store.session(for: contextID)?.sentState, let folder = onWorkingFolderRequested?(contextID)
+        else {
+            sentStateBar.text = nil
+            return
+        }
+        sentStateTracker.readCurrentState(in: folder, for: contextID) { [weak self] current in
+            // 調べている間に，タブを切り替えたり，もう一度送ったりしていることがある．
+            guard let self, self.loadedContextID == contextID, self.store.session(for: contextID)?.sentState == sent,
+                  AppPreferences.shared.showsSentState
+            else { return }
+            self.sentStateBar.text = current?.changes(since: sent)
+        }
+    }
+
+    /// オフにしたら，記録も消す．
+    func setShowsSentState(_ isOn: Bool) {
+        AppPreferences.shared.showsSentState = isOn
+        guard !isOn else { return }
+        store.removeSentStates()
+        sentStateBar.text = nil
+        onStateChanged?()
     }
 
     /// どれかのメモが，今「保存しない」になっているか．
@@ -2711,6 +2777,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let wasEditorHidden = scrollView.isHidden
         let wasPreviewHidden = preview.isHidden
         updateHeaderLines(isCollapsed: session.isCollapsed)
+        sentStateBar.isCollapsed = session.isCollapsed
         scrollView.isHidden = session.isCollapsed || session.isViewMode
         preview.isHidden = session.isCollapsed || !session.isViewMode
         refreshPreview()
@@ -2839,6 +2906,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         isApplyingProgrammaticState = true
         defer { isApplyingProgrammaticState = false }
 
+        if loadedContextID != session.contextID {
+            sentStateBar.text = nil
+        }
         loadedContextID = session.contextID
         loadedPageID = session.currentPage.id
         textView.string = session.currentPage.text
@@ -2966,6 +3036,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         } else {
             panel.orderFrontRegardless()
         }
+        refreshSentState()
     }
 
     private func applyIncomingTextToLoadedSession(_ incoming: String, replace: Bool) {
@@ -3244,6 +3315,10 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         closeCurrentSession()
         return false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshSentState()
     }
 
     func windowDidMove(_ notification: Notification) {

@@ -40,7 +40,7 @@ public struct GitLocation: Sendable, Equatable {
     }
 
     /// 増やした作業コピーとサブモジュールの `.git` は，本体の場所を書いたファイル．
-    private static func gitDirectory(of root: URL) -> URL {
+    static func gitDirectory(of root: URL) -> URL {
         let url = root.appendingPathComponent(".git")
         let prefix = "gitdir: "
         guard let line = firstLine(of: url), line.hasPrefix(prefix) else { return url }

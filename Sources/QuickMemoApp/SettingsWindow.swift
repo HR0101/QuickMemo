@@ -200,6 +200,11 @@ final class SettingsModel: ObservableObject {
         set { update { AppPreferences.shared.confirmsRiskySend = newValue } }
     }
 
+    var showsSentState: Bool {
+        get { AppPreferences.shared.showsSentState }
+        set { update { controller.setShowsSentState(newValue) } }
+    }
+
     var submitKey: SubmitKey {
         get { AppPreferences.shared.submitKey }
         set { update { AppPreferences.shared.submitKey = newValue } }
@@ -499,6 +504,15 @@ private struct GeneralSettingsView: View {
                         note: L10n.tr(
                             ja: "⇧⌘↩ と ⌥⌘↩ で最後に押すキーです．Ghostty で使えます．Claude Code 以外には Enter を押します．",
                             en: "Pressed last by ⇧⌘↩ and ⌥⌘↩. Works in Ghostty. Anything other than Claude Code gets Enter."
+                        )
+                    )
+                }
+                Toggle(isOn: $model.showsSentState) {
+                    SettingLabel(
+                        title: L10n.tr(ja: "送った後の Git の変化を表示", en: "Show Git Changes Since You Sent"),
+                        note: L10n.tr(
+                            ja: "ブランチ，コミット，変更したファイルの数が，送ったときから変わっていたら，メモの下に表示します．",
+                            en: "Shows a line at the bottom of the memo when the branch, commit, or number of changed files is different."
                         )
                     )
                 }
