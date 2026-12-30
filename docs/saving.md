@@ -129,6 +129,29 @@ After you choose a folder, **Which Note** below it offers other ways to split yo
 - **Add Tags and Branch** (off by default) adds `#quickmemo/<repository>` and the branch below the heading of each memo. New repository notes also start with properties (`repository`, `created`, and `tags`). Properties of existing notes are never changed.
 - **Opening the note**: **Open the Note for This Memo** in the memo's **⋯** menu, or under **This Memo** in the menu bar, opens the note this tab's memo goes to. Notes in a vault open in Obsidian, others in the default app.
 
+## Keeping constraints and dead-ends
+
+Record what you decided while working with an AI, separately for each repository. After you start a new session, the AI is less likely to suggest the same rejected idea again.
+
+Write lines like these in a memo. `Constraint:` is a rule to follow, and `Dead-End:` is an idea you rejected. The Japanese `制約:` and `却下案:` work too.
+
+```markdown
+Constraint: do not add external libraries
+Dead-End: caching with Redis, because nobody can operate it
+```
+
+1. **Record**: choose **Record Constraints and Dead-Ends** in the memo's **⋯** menu. Only these lines are recorded. If text is selected, only the selection is used.
+2. **Add them to an instruction**: choose **Constraints and Dead-Ends…** in the **⋯** menu, select the ones you need, and press **Add to Memo**. A summary of 2–3 lines is inserted at the cursor, so you can check it before sending with `⌘↩`.
+3. **Export to notes**: **Export to Notes** in the same window adds them to `QuickMemo/<repository> - Decisions.md` in your notes folder, apart from the notes for memos. Lines already in the note are not added again.
+
+- **Nothing is automatic.** Records are made and added to instructions only when you choose to.
+- **How the summary is made**: no AI is used. The newest records that fit on one line are listed, followed by the number left out.
+- **Which repository**: folders added with `git worktree` count as the same repository. Repositories with the same name in different places are separate. If you move a repository's folder, its earlier records are no longer shown.
+- **Exported notes** are shared by repositories with the same name.
+- **When nothing is recorded**: memos marked **Don't Save This Memo** are never recorded. If any of the lines contains a [secret](#when-a-secret-is-found), none of them is recorded and the reason is shown.
+
+> **Records are not encrypted.** They stay in `~/Library/Application Support/QuickMemo/decisions.json` even when saving memos is off. Only your macOS account can read the file. Unlike memos, it is included in Time Machine backups, because records are meant to last. Delete the ones you no longer need with **Delete…** in **Constraints and Dead-Ends…**.
+
 ## Hiding memos while screen sharing
 
 - **Privacy Mode** (`⇧⌘H`, the memo's **⋯** menu, or the menu bar): hides every memo at once and keeps them hidden, even when you switch tabs, run `!m`, or restart QuickMemo. Text added with `!m` is still stored. While it is on, the menu bar icon becomes a crossed-out eye; choose **Privacy Mode** there to turn it off.

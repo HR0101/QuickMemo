@@ -32,7 +32,8 @@ Saved memos, templates, and settings are kept unless you add --delete-data.
 Options:
   --install-dir <dir>   Where the commands are (default: ~/.local/bin)
   --app-dir <dir>       Where QuickMemo.app is (default: ~/Applications)
-  --delete-data         Also delete saved memos, templates, the send history, and settings
+  --delete-data         Also delete saved memos, templates, the send history,
+                        recorded constraints and dead-ends, and settings
 EOF
       exit 0
       ;;
