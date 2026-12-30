@@ -10,6 +10,8 @@ struct SendWarning: Equatable {
 
     private static let commandLimit = 80
 
+    /// 文章の中で見つかった，送ると危険な情報．
+    let secret: SecretKind?
     /// 文章の中で見つかった，元に戻しにくいコマンド．
     let command: String?
     /// 管理者や本番環境，別のコンピュータにつながっていそうなタブの名前．
@@ -17,17 +19,27 @@ struct SendWarning: Equatable {
 
     /// 確認が必要なければ nil．
     init?(text: String, tabLabels: [String]) {
+        secret = SecretDetector.find(in: text)
         command = RiskyCommand.find(in: text)
         tabLabel = tabLabels.first(where: RiskyCommand.isSensitiveTab)
-        if command == nil && tabLabel == nil {
+        if secret == nil && command == nil && tabLabel == nil {
             return nil
         }
     }
 
     var explanation: String {
         var lines: [String] = []
+        if let secret {
+            lines.append(L10n.tr(
+                ja: "秘密の情報（\(secret.displayName)）が含まれています．AI のサービスや履歴に残ることがあります．",
+                en: "It contains a secret (\(secret.displayName)). It may be kept by the AI service or in a history."
+            ))
+        }
         if let command {
-            let shown = command.count > Self.commandLimit ? command.prefix(Self.commandLimit) + "…" : command
+            // 秘密の情報は，確認の画面にも表示しない．
+            let shown = SecretDetector.find(in: command) != nil
+                ? L10n.tr(ja: "（秘密の情報を含むため，表示しません）", en: "(not shown because it contains a secret)")
+                : command.count > Self.commandLimit ? command.prefix(Self.commandLimit) + "…" : command
             lines.append(L10n.tr(ja: "元に戻しにくい操作が含まれています：\n\(shown)", en: "It contains a command that is hard to undo:\n\(shown)"))
         }
         if let tabLabel {

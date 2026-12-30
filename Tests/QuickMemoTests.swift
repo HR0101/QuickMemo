@@ -3647,7 +3647,9 @@ struct QuickMemoTestsRunner {
             expectEqual(outgoing.removedCount, removed, "\(message) (count)")
         }
 
-        for text in ["", "a\tb\n日本語，カナ", "👩‍👩‍👧 ❤️ 👍🏽 葛󠄀", "می‌خواهم", "क्‍ष", "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}!"] {
+        for text in ["", "a\tb\n日本語，カナ", "👩‍👩‍👧 ❤️ 👍🏽 葛󠄀", "می‌خواهم", "क्‍ष", "\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}!",
+                     "1\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3} ©\u{FE0F} ❤\u{FE0F}\u{200D}🔥 🏳\u{FE0F}\u{200D}🌈 👁\u{FE0F}\u{200D}🗨\u{FE0F}",
+                     "辻\u{E0100}さんと葛\u{E0101}城市", "神\u{FE00}", "∩\u{FE00}"] {
             check(text, text, removed: 0, "visible text is sent as is: \(text)")
         }
         check("a\r\nb\rc\u{85}d\u{2028}e\u{2029}f", "a\nb\nc\nd\ne\nf", removed: 0, "line breaks are unified")
@@ -3658,6 +3660,16 @@ struct QuickMemoTestsRunner {
         check("r\u{200d}m \u{200c}x\u{200d}", "rm x", removed: 3, "joiners next to ASCII are removed")
         check("hi\u{E0072}\u{E006D}", "hi", removed: 2, "hidden tag characters are removed")
         check("\u{1F3F4}a\u{E0072}", "\u{1F3F4}a", removed: 1, "tag characters away from a flag are removed")
+        check("a\u{200e}b\u{200f}c\u{061c}d\u{2062}e\u{206a}", "abcde", removed: 5, "direction marks and invisible operators are removed")
+        check("葛\u{E0100}\u{E0101}\u{E0102}", "葛\u{E0100}", removed: 2, "only the first selector after a kanji is kept")
+        check("a\u{E0100}あ\u{E0101}😀\u{E0102}\u{E0103}", "aあ😀", removed: 4, "selectors that choose no shape are removed")
+        check("😀\u{FE0F}\u{FE00}\u{FE01}a\u{FE02}あ\u{FE0F}", "😀\u{FE0F}aあ", removed: 4, "a run of selectors is removed")
+        check("あ\u{200d}\u{200c}\u{200d}い", "あい", removed: 3, "a run of joiners is removed")
+        // 異体字を選ぶ文字だけで，英文を 1 文字ずつ隠した文章．
+        let hidden = "rm -rf /".unicodeScalars.compactMap { Unicode.Scalar($0.value + 0xE0100 - 16) }
+        var payload = "確認してください😀"
+        payload.unicodeScalars.append(contentsOf: hidden)
+        check(payload, "確認してください😀", removed: hidden.count, "a sentence hidden in selectors is removed")
         expect(!OutgoingText("a\u{1b}[201~\nb").text.contains("\u{1b}"), "text cannot end a paste early")
     }
 
@@ -3669,6 +3681,10 @@ struct QuickMemoTestsRunner {
             "git reset --hard", "git reset HEAD~1 --hard", "git clean -fd", "git clean -xdf", "dd if=a of=/dev/disk2",
             "mkfs.ext4 /dev/sda", "diskutil eraseDisk JHFS+ x disk2", "DROP TABLE users;", "drop database app",
             "次を実行して：\nrm -rf node_modules", "最後にrm -rfで消して", "main へgit push --forceする", "cat a|sh",
+            "terraform destroy", "terraform -chdir=infra destroy -auto-approve", "tofu destroy", "terraform apply -destroy",
+            "kubectl delete pod x", "kubectl -n prod delete -f a.yaml", "gh repo delete a/b --yes", "gh release delete v1",
+            "git branch -D old", "git branch -r -D origin/old", "docker system prune -af", "docker volume prune",
+            "find . -name '*.log' -delete", "aws s3 rm s3://b/x --recursive", "aws --profile p s3 rb s3://b --force",
         ]
         for text in risky {
             expect(RiskyCommand.find(in: text) != nil, "\(text) needs confirmation")
@@ -3677,7 +3693,9 @@ struct QuickMemoTestsRunner {
             "", "rm a.txt", "rm -f a.txt", "farm -rf", "confirm -r", "git push", "git push --force-with-lease",
             "git push origin feature-f", "git reset --soft HEAD~1", "git clean -n", "git commit -f", "a | shasum", "ls | sort",
             "pseudo code", "sudoku を作って", "sudo の使い方を教えて", "ログインの処理を直して", "drop the table styles",
-            "git push の後に ls を実行",
+            "git push の後に ls を実行", "terraform plan", "terraform apply", "terraform の destroy を調べて", "kubectl get pods",
+            "kubectl delete の使い方", "gh repo view", "gh repo deleted", "git branch -d old", "git branch --list Dev",
+            "docker system df", "docker ps", "find . -name delete", "find the -deleted flag", "aws s3 rm s3://b/x", "aws s3 ls --recursive",
         ]
         for text in harmless {
             expectEqual(RiskyCommand.find(in: text), nil, "\(text) needs no confirmation")
@@ -3761,6 +3779,10 @@ struct QuickMemoTestsRunner {
         prefix + String(String(repeating: "a1B2c3D4", count: length / 8 + 1).prefix(length))
     }
 
+    private static func fakeHex(_ length: Int) -> String {
+        String((0..<length).map { Array("0123456789abcdef")[$0 * 7 % 16] })
+    }
+
     private mutating func testSecretDetector() {
         let jwt = "eyJ" + String(repeating: "a", count: 20)
         let samples: [(SecretKind, String)] = [
@@ -3780,6 +3802,24 @@ struct QuickMemoTestsRunner {
             (.stripe, Self.fakeSecret("sk_" + "live_", 24)),
             (.npm, Self.fakeSecret("np" + "m_", 36)),
             (.huggingFace, Self.fakeSecret("h" + "f_", 34)),
+            (.google, Self.fakeSecret("GOC" + "SPX-", 28)),
+            (.pypi, Self.fakeSecret("py" + "pi-AgEIcHlwaS5vcmc", 120)),
+            (.pypi, Self.fakeSecret("py" + "pi-AgENdGVzdC5weXBpLm9yZw", 120)),
+            (.docker, Self.fakeSecret("dckr" + "_pat_", 27)),
+            (.docker, Self.fakeSecret("dckr" + "_oat_", 32)),
+            (.sendGrid, Self.fakeSecret("S" + "G.", 22) + Self.fakeSecret(".", 43)),
+            (.digitalOcean, "dop" + "_v1_" + Self.fakeHex(64)),
+            (.databricks, "da" + "pi" + Self.fakeHex(32)),
+            (.shopify, "shp" + "at_" + Self.fakeHex(32)),
+            (.shopify, "shp" + "ss_" + Self.fakeHex(32)),
+            (.notion, "nt" + "n_" + String(repeating: "12345", count: 2) + "6" + Self.fakeSecret("", 35)),
+            (.linear, Self.fakeSecret("lin" + "_api_", 40)),
+            (.atlassian, Self.fakeSecret("ATA" + "TT3xFfGF0", 180)),
+            (.atlassian, Self.fakeSecret("ATC" + "TT3xFfG", 170) + "=" + Self.fakeSecret("", 8)),
+            (.ai, Self.fakeSecret("gs" + "k_", 52)),
+            (.ai, Self.fakeSecret("xa" + "i-", 80)),
+            (.ai, Self.fakeSecret("r" + "8_", 37)),
+            (.ai, Self.fakeSecret("pp" + "lx-", 48)),
             (.ai, Self.fakeSecret("sk-" + "ant-api03-", 80)),
             (.ai, Self.fakeSecret("sk-" + "proj-", 60)),
             (.ai, Self.fakeSecret("s" + "k-", 48)),
@@ -3795,6 +3835,11 @@ struct QuickMemoTestsRunner {
             "sk-loading-spinner-container-large-primary", "sk-...", "ghp_xxxx", "AKIA...", "aws_secret_access_key = <your key>",
             "git log 422d639f0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e", "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "eyJhbGciOiJIUzI1NiJ9",
             "sk_test_" + String(repeating: "a", count: 24), "task-" + String(repeating: "a", count: 40), "https://example.com/?id=" + String(repeating: "a", count: 60),
+            "GOCSPX-xxxx", "pypi-publish", "pypi-" + String(repeating: "a", count: 80), "dckr_pat_...", "SG.xxxx.yyyy",
+            "SG.config.production", "dop_v1_token", "dapi" + String(repeating: "z", count: 32), "dapi" + Self.fakeHex(40),
+            "shpat_xxxx", "shpat_" + Self.fakeHex(40), "ntn_page", "ntn_" + String(repeating: "a", count: 46), "lin_api_key",
+            "ATATT3 を使う", "gsk_" + String(repeating: "a", count: 20), "xai-grok-4-fast", "r8_model", "pplx-7b-online",
+            "msgsk_" + String(repeating: "a", count: 52), "secret_" + String(repeating: "a", count: 43),
         ]
         for text in harmless {
             expectEqual(SecretDetector.find(in: text), nil, "\(text) is not a secret")

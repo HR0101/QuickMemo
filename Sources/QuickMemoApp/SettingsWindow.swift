@@ -499,10 +499,10 @@ private struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $model.confirmsRiskySend) {
                     SettingLabel(
-                        title: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands"),
+                        title: L10n.tr(ja: "危険なコマンドや秘密の情報を送る前に確認", en: "Confirm Before Sending Risky Commands or Secrets"),
                         note: L10n.tr(
-                            ja: "⇧⌘↩ で rm -rf や sudo などを送るときと，root や本番環境のタブへ送るときに確認します．",
-                            en: "Asks when ⇧⌘↩ would run commands such as rm -rf or sudo, or send to a root or production tab."
+                            ja: "⇧⌘↩ で rm -rf や sudo，API キーなどを送るときと，root や本番環境のタブへ送るときに確認します．",
+                            en: "Asks when ⇧⌘↩ would send commands such as rm -rf or sudo, an API key, or anything to a root or production tab."
                         )
                     )
                 }

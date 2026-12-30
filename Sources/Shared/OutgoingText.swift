@@ -13,6 +13,10 @@ public struct OutgoingText: Sendable, Equatable {
     /// 旗の絵文字の一部として使われる文字．それ以外では，見えない文章を埋め込むために使われる．
     private static let tags: ClosedRange<UInt32> = 0xE0000...0xE007F
     private static let flagBase: UInt32 = 0x1F3F4
+    /// 直前の文字の形を選ぶ文字．続けて並べると，見えない文章を埋め込める．
+    private static let variationSelectors: ClosedRange<UInt32> = 0xFE00...0xFE0F
+    /// 「葛󠄀」のような，漢字の異体字を選ぶ文字．
+    private static let ideographicSelectors: ClosedRange<UInt32> = 0xE0100...0xE01EF
 
     public init(_ raw: String) {
         let scalars = Array(raw.unicodeScalars)
@@ -41,6 +45,8 @@ public struct OutgoingText: Sendable, Equatable {
                 isKept = isInFlag
             } else if Self.joiners.contains(value) {
                 isKept = Self.joins(scalars, at: index)
+            } else if Self.variationSelectors.contains(value) || Self.ideographicSelectors.contains(value) {
+                isKept = Self.selectsVariation(scalars, at: index)
             } else {
                 isKept = !Self.isInvisible(value)
             }
@@ -67,15 +73,25 @@ public struct OutgoingText: Sendable, Equatable {
         // 幅のない空白など．
         case 0xAD, 0x200B, 0x2060, 0xFEFF:
             return true
+        // 文字の向きの目印と，数式の見えない記号など．
+        case 0x061C, 0x200E, 0x200F, 0x2061...0x2064, 0x206A...0x206F:
+            return true
         default:
             return false
         }
     }
 
-    /// 前後が ASCII 以外の文字のときだけ，つなぐ役割があるとみなす．
+    /// 前後が ASCII 以外の文字のときだけ，つなぐ役割があるとみなす．つなぐ文字だけが続くことはない．
     private static func joins(_ scalars: [Unicode.Scalar], at index: Int) -> Bool {
         guard index > 0, index + 1 < scalars.count else { return false }
-        return !scalars[index - 1].isASCII && !scalars[index + 1].isASCII
+        return [scalars[index - 1], scalars[index + 1]].allSatisfy { !$0.isASCII && !joiners.contains($0.value) }
+    }
+
+    /// 形を選べる文字の直後の 1 つだけを残す．
+    private static func selectsVariation(_ scalars: [Unicode.Scalar], at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let base = scalars[index - 1].properties
+        return base.isIdeographic || (variationSelectors.contains(scalars[index].value) && (base.isEmoji || base.isMath))
     }
 }
 
@@ -102,6 +118,14 @@ public enum RiskyCommand {
         #"mkfs(?:\.[a-z0-9]+)?\s+[-/]\S+"#,
         #"diskutil\s+(?:erase|partition|secureErase|zero)[A-Za-z]*"#,
         #"(?i:drop\s+(?:table|database|schema)\s+[A-Za-z0-9_`"]+)"#,
+        // 小文字の -d は，取り込んでいない変更があれば止まる．
+        git + "branch" + arguments + "(?:-[A-Za-z]*D[A-Za-z]*)" + wordEnd,
+        #"(?:terraform|tofu)\s+(?:-\S+\s+)*(?:destroy|apply"# + arguments + "--?destroy)" + wordEnd,
+        #"(?:kubectl|oc)\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*delete\s+[-A-Za-z]\S*"#,
+        #"gh\s+(?:repo|release)\s+delete"# + wordEnd,
+        #"docker\s+(?:system|volume)\s+prune"# + wordEnd,
+        #"find\s"# + #"[^\n;&|]{0,200}\s-delete"# + wordEnd,
+        #"aws\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*s3\s+(?:rm"# + arguments + "--recursive|rb" + arguments + "--force)" + wordEnd,
     ]
     private static let patterns = (commands.map { wordStart + $0 } + [pipeToShell])
         .compactMap { try? NSRegularExpression(pattern: $0) }

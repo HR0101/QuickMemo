@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Keys for PyPI, Docker, SendGrid, DigitalOcean, Databricks, Shopify, Notion, Linear, Atlassian, Groq, xAI, Replicate, Perplexity, and Google OAuth are recognized as secrets.
+- `⇧⌘↩` asks before sending text that contains a secret, and pasting one with `⌘↩` shows a notice.
+- `terraform destroy`, `kubectl delete`, `gh repo delete`, `git branch -D`, `docker system prune`, `find -delete`, `aws s3 rm --recursive`, and similar commands are confirmed before they are run.
+
+### Fixed
+- Runs of variation selectors and joiners, direction marks, and invisible operators, which can hide text from you, are removed before sending.
+- `⇧⌘C`, `m -y`, and the copy button of a code block ask clipboard history apps not to keep a secret, and do not send it to your other devices.
+- In Japanese, `Esc` did not cancel the dialogs for naming and replacing a template.
+
 ## [0.15.0] - 2026-12-31
 
 ### Added

@@ -241,7 +241,7 @@ Tell every AI you are running about a change of plan or a shared constraint at o
 - **Tabs you can choose**: those where you have opened a memo and that can be [reached directly](terminals.md#how-sending-works). Terminal.app and Warp tabs are not listed.
 - **Your screen**: the terminal does not come to the front, and the tab you are looking at stays. Only Ghostty switches tabs for a moment while sending.
 - **Tabs that did not receive the text** are listed by name. Nothing is copied to the clipboard.
-- **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo](terminals.md#how-sending-works) and tabs that look like production.
+- **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo, secrets](terminals.md#how-sending-works), and tabs that look like production.
 
 ## Letting the AI read your memo
 

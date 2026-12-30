@@ -50,6 +50,9 @@ final class MemoWindowTestsRunner {
             testAppendingInViewMode()
             testAppendingWhileComposing()
             testRememberedSizes()
+            testSendingSecrets()
+            testCopyingSecrets()
+            testTemplateDialogs()
             try testUnreadableHistory()
             try testUnreadableMemos()
         } catch {
@@ -143,6 +146,82 @@ final class MemoWindowTestsRunner {
 
     private func type(_ text: String, in editor: MemoTextView) {
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// 右上に出ている文字数か知らせ．
+    private func statusText(of controller: MemoWindowController) -> String {
+        guard let content = controller.window?.contentView else { return "" }
+        return descendants(of: content).compactMap { $0 as? NSTextField }.map(\.stringValue).joined(separator: "\n")
+    }
+
+    /// 本物の形式に似せた，使えないキー．公開しても，鍵の検査に引っかからないように組み立てる．
+    private static let fakeSecret = ["gh", "p_", String(repeating: "a1B2", count: 9)].joined()
+
+    // MARK: - 秘密の情報
+
+    /// 実行する前には確かめ，貼り付けだけのときは知らせる．
+    private func testSendingSecrets() {
+        AppPreferences.shared.confirmsRiskySend = true
+        let controller = makeController()
+        var warnings: [SendWarning] = []
+        var requests: [TerminalSendRequest] = []
+        var choice = SendWarning.Choice.cancel
+        controller.confirmRiskySend = { warnings.append($0); return choice }
+        controller.onSendToTerminalRequested = { request, completion in
+            requests.append(request)
+            completion(.sent)
+        }
+        open("tab", "rm -rf \(Self.fakeSecret)", in: controller)
+
+        controller.sendToTerminal(submit: true)
+        expect(warnings.count == 1 && warnings.first?.secret == .github && requests.isEmpty, "a secret is confirmed before it is sent")
+        let explanation = warnings.first?.explanation ?? ""
+        expect(!explanation.isEmpty && !explanation.contains(Self.fakeSecret), "the question does not show the secret")
+
+        choice = .submit
+        controller.sendToTerminal(submit: true)
+        expect(requests.last?.submit == true, "the user can send it anyway")
+
+        controller.sendToTerminal(submit: false)
+        expect(warnings.count == 2 && requests.last?.submit == false, "pasting does not ask")
+        let notice = L10n.tr(ja: "秘密の情報を貼り付けました", en: "Pasted a secret")
+        expect(statusText(of: controller).contains(notice), "but it says that a secret was pasted")
+
+        open("tab", "普通の文章", in: controller)
+        controller.sendToTerminal(submit: true)
+        expect(warnings.count == 2 && !statusText(of: controller).contains(notice), "ordinary text is sent without either")
+        close(controller)
+    }
+
+    /// 秘密の情報をコピーしたときだけ，履歴アプリに残さないように頼む．
+    private func testCopyingSecrets() {
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let controller = makeController()
+        let preview = find(MarkdownPreviewTextView.self, in: controller)
+        preview.pasteboard = controller.pasteboard
+        let codeCopyTitle = L10n.tr(ja: "コードをコピー", en: "Copy Code")
+        for (text, isSecret) in [("普通の文章", false), (Self.fakeSecret, true)] {
+            open("tab", "```\n\(text)\n```", in: controller)
+            controller.setViewMode(true)
+            let copyButton = descendants(of: preview).compactMap { $0 as? NSButton }.first { $0.toolTip == codeCopyTitle }
+            let copies: [(String, String, () -> Void)] = [
+                ("the memo", "```\n\(text)\n```", { _ = controller.copySessionText() }),
+                ("a code block", text, { copyButton?.performClick(nil) }),
+            ]
+            for (name, expected, copy) in copies {
+                controller.pasteboard.clearContents()
+                copy()
+                expectEqual(controller.pasteboard.string(forType: .string), expected, "\(name) is copied")
+                expectEqual(controller.pasteboard.types?.contains(concealed), isSecret, "\(name) is marked only for a secret")
+            }
+        }
+        close(controller)
+    }
+
+    /// 日本語の表示でも，Esc で取り消せる．
+    private func testTemplateDialogs() {
+        let alert = TemplatesMenuController.makeAlert(message: "名前", actionTitle: "保存")
+        expectEqual(alert.buttons.map(\.keyEquivalent), ["\r", "\u{1b}"], "Return confirms and Esc cancels")
     }
 
     // MARK: - コマンドの対象

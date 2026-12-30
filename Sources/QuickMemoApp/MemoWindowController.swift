@@ -2373,8 +2373,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         } else {
             content = session.currentPage.text
         }
-        pasteboard.clearContents()
-        pasteboard.setString(content, forType: .string)
+        TerminalClipboard(pasteboard: pasteboard).copy(content)
         if targetID == store.activeContextID && panel.isVisible {
             showCopyFeedback()
         }
@@ -2541,9 +2540,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             showStatusToast(L10n.tr(ja: "空です", en: "Empty"))
             return
         }
-        send(payload, from: sourceID, submit: submit) { [weak self] result, _ in
-            self?.notifyTerminalSendCompleted(result, removedCount: payload.removedCount)
+        send(payload, from: sourceID, submit: submit) { [weak self] result, isSubmitted in
+            self?.notifyTerminalSendCompleted(
+                result, removedCount: payload.removedCount, hasPastedSecret: !isSubmitted && Self.hasSecret(payload)
+            )
         }
+    }
+
+    private static func hasSecret(_ payload: OutgoingText) -> Bool {
+        SecretDetector.find(in: payload.text) != nil
+    }
+
+    /// 貼り付けただけでは送られないため，確認の画面は出さず，実行する前に気付けるように知らせる．
+    private static var pastedSecretMessage: String {
+        L10n.tr(ja: "秘密の情報を貼り付けました", en: "Pasted a secret")
     }
 
     /// 危険な操作を確かめてから送る．
@@ -2687,12 +2697,20 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
                     tabName: reached.map(\.displayName).joined(separator: " / "), text: payload.text
                 ))
             }
-            self.notifyBroadcastCompleted(targets: targets, sent: sent, removedCount: payload.removedCount)
+            self.notifyBroadcastCompleted(
+                targets: targets, sent: sent, removedCount: payload.removedCount,
+                hasPastedSecret: !submit && Self.hasSecret(payload)
+            )
         }
     }
 
-    private func notifyBroadcastCompleted(targets: [MemoSession], sent: Set<String>, removedCount: Int) {
-        if !sent.isEmpty {
+    private func notifyBroadcastCompleted(
+        targets: [MemoSession], sent: Set<String>, removedCount: Int, hasPastedSecret: Bool
+    ) {
+        if !sent.isEmpty, hasPastedSecret {
+            finishFirstSteps()
+            showStatusToast(Self.pastedSecretMessage + removalNote(removedCount), color: style.warning)
+        } else if !sent.isEmpty {
             finishFirstSteps()
             showStatusToast(
                 L10n.tr(ja: "\(sent.count)個のタブへ送信", en: sent.count == 1 ? "Sent to 1 tab" : "Sent to \(sent.count) tabs")
@@ -2927,10 +2945,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         updateHeaderVisibility(animated: false)
     }
 
-    /// - Parameter removedCount: 送る前に取り除いた，見えない文字の数．
-    func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0) {
+    /// - Parameters:
+    ///   - removedCount: 送る前に取り除いた，見えない文字の数．
+    ///   - hasPastedSecret: 秘密の情報を，実行せずに貼り付けたか．
+    func notifyTerminalSendCompleted(_ result: TerminalSendResult, removedCount: Int = 0, hasPastedSecret: Bool = false) {
         let removal = removalNote(removedCount)
         switch result {
+        case .sent where hasPastedSecret:
+            finishFirstSteps()
+            showStatusToast(Self.pastedSecretMessage + removal, color: style.warning)
         case .sent:
             finishFirstSteps()
             showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
