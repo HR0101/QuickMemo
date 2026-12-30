@@ -868,6 +868,13 @@ public enum QuickMemoPaths {
     }
 }
 
+/// 設定に対して行うこと．
+public enum ConfigTask: String, Sendable, CaseIterable {
+    case show
+    case validate
+    case export
+}
+
 public enum CLIAction: Sendable, Equatable {
     case request(IPCRequest)
     /// 状態を読み取るだけの操作．QuickMemo が起動していなくても，起動しない．
@@ -880,6 +887,7 @@ public enum CLIAction: Sendable, Equatable {
     case deleteTemplate(name: String)
     /// QuickMemo の状態を調べる．
     case diagnose(copies: Bool)
+    case config(ConfigTask, asJSON: Bool)
     case completions(CompletionShell)
     case help
     case version
@@ -905,9 +913,21 @@ public enum CLIParser {
     public static let versionString = "0.12.0"
     public static let jsonOption = "--json"
     public static let agentOption = "--agent"
-    private static let doctorCommand = "doctor"
+    static let doctorCommand = "doctor"
+    static let configCommand = "config"
     /// `--tab` で，最後に使ったタブを指す名前．
     public static let activeTabName = "active"
+
+    private static func configAction(_ arguments: [String]) -> CLIAction? {
+        guard arguments.first == configCommand else { return nil }
+        switch arguments.dropFirst() {
+        case [], [ConfigTask.show.rawValue]: return .config(.show, asJSON: false)
+        case [jsonOption], [ConfigTask.show.rawValue, jsonOption]: return .config(.show, asJSON: true)
+        case [ConfigTask.validate.rawValue]: return .config(.validate, asJSON: false)
+        case [ConfigTask.export.rawValue]: return .config(.export, asJSON: false)
+        default: return nil
+        }
+    }
 
     public static func parse(
         arguments: [String],
@@ -919,6 +939,7 @@ public enum CLIParser {
         // ほかの文字が続くときは，これまでどおりメモに書く文章として扱う．
         if arguments == [doctorCommand] { return .diagnose(copies: false) }
         if arguments == [doctorCommand, "--copy"] { return .diagnose(copies: true) }
+        if let config = configAction(arguments) { return config }
 
         var findQuery: String? = nil
         var updatedSince: Date? = nil
@@ -1384,6 +1405,9 @@ public enum CLIParser {
               --no-focus         Open/update without stealing focus from terminal
           -, --stdin             Read text from stdin and append to current tab's memo
           doctor                 Check permissions, the connection, and this terminal (--copy: copy without private details)
+          config                 Show the settings (--json for other tools)
+          config validate        Check the settings for values that cannot be used
+          config export          Print the changed settings as a property list for "defaults import"
           -q, --quit             Quit QuickMemo (discards all memos unless saving is on)
               --completions <shell>    Print a completion script for zsh, bash, or fish
           -h, --help             Show this help message

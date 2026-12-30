@@ -26,5 +26,6 @@ jobs:
             dist/*.zip \
             dist/*.sha256 \
             dist/quickmemo.rb \
+            scripts/install.sh \
             --title "QuickMemo $GITHUB_REF_NAME" \
             --generate-notes

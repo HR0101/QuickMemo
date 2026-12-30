@@ -146,6 +146,17 @@ public enum MemoJSON {
         let templates: [String]
     }
 
+    private struct Settings: Encodable {
+        struct Problem: Encodable {
+            let key: String
+            let message: String
+        }
+
+        let schemaVersion = MemoJSON.schemaVersion
+        let settings: [String: SettingValue]
+        let problems: [Problem]
+    }
+
     private struct Failure: Encodable {
         struct Detail: Encodable {
             let message: String
@@ -172,6 +183,13 @@ public enum MemoJSON {
 
     public static func templates(_ names: [String]) throws -> String {
         try encode(Templates(templates: names))
+    }
+
+    public static func settings(_ report: SettingsReport) throws -> String {
+        try encode(Settings(
+            settings: Dictionary(uniqueKeysWithValues: report.entries.map { ($0.key, $0.value) }),
+            problems: report.problems.map { .init(key: $0.key, message: $0.problem ?? "") }
+        ))
     }
 
     public static func failure(_ message: String) throws -> String {

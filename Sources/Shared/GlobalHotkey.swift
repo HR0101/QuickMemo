@@ -64,6 +64,15 @@ public struct GlobalHotkey: Sendable, Equatable {
         }
     }
 
+    /// 刻印はキーボードの配列で変わるため，標準以外のキーは番号で表す．
+    public var positionText: String {
+        let symbols: [(Modifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let prefix = symbols.filter { modifiers.contains($0.0) }.map(\.1).joined()
+        if let number = functionKeyNumber { return "\(prefix)F\(number)" }
+        if self == Self.standard { return "\(prefix)M" }
+        return prefix + L10n.tr(ja: "（キーの番号 \(keyCode)）", en: " (key code \(keyCode))")
+    }
+
     // MARK: - 保存
 
     /// 「無効」を選んだことを表す値．

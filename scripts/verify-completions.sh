@@ -30,13 +30,14 @@ check_bash() {
   result="$(/bin/bash --norc -c '
     eval "$(quick-memo --completions bash)"
     try() { COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); _quick_memo; echo "[$*] ${COMPREPLY[*]}"; }
-    try memo --tem; try m --color b; try quick-memo --template ""; try m --export --al; try m do; try m text do; try m --name ""
+    try memo --tem; try m --color b; try quick-memo --template ""; try m --export --al; try m do; try m con; try m text do; try m --name ""
   ')"
   expect "bash options" "[memo --tem] --template --templates" "$result"
   expect "bash values" "[m --color b] blue" "$result"
   expect "bash templates" 'review\ code' "$result"
   expect "bash after an optional value" "[m --export --al] --all --allow-save" "$result"
   expect "bash doctor" "[m do] doctor" "$result"
+  expect "bash config" "[m con] config" "$result"
   grep -Fxq "[m text do] " <<< "$result" || fail "bash completes memo text: $result"
 }
 

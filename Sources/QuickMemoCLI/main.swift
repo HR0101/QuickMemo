@@ -267,6 +267,29 @@ private func runNotification(_ request: IPCRequest) -> Int32 {
     }
 }
 
+/// 保存されている設定を読むだけで，変えたり，アプリを起動したりはしない．
+private func runConfig(_ task: ConfigTask, asJSON: Bool) -> Int32 {
+    let report = SettingsReport(values: UserDefaults.standard.persistentDomain(forName: AutomationPermission.bundleID) ?? [:])
+    switch task {
+    case .show where asJSON:
+        return printJSON { try MemoJSON.settings(report) }
+    case .show:
+        print(report.text())
+        return 0
+    case .validate:
+        print(report.problemText())
+        return report.problems.isEmpty ? 0 : 1
+    case .export:
+        do {
+            FileHandle.standardOutput.write(try report.propertyList())
+            return 0
+        } catch {
+            fputs("Error: \(error.localizedDescription)\n", stderr)
+            return 1
+        }
+    }
+}
+
 private func printJSON(_ makeText: () throws -> String) -> Int32 {
     do {
         print(try makeText())
@@ -328,6 +351,8 @@ private func runCLI() -> Int32 {
         return 0
     case .diagnose(let copies):
         return Doctor(executable: currentExecutableURL(), app: resolveAppBundleURL(), terminal: context).run(copies: copies)
+    case .config(let task, let asJSON):
+        return runConfig(task, asJSON: asJSON)
     case .completions(let shell):
         print(CLICompletions.script(for: shell), terminator: "")
         return 0

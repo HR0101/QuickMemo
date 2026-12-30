@@ -54,6 +54,7 @@ AI CLI の中では先頭に `!` を付けます。普通のシェルでは `!` 
 | `--tab <id>` | `--status` と `--print --json` で、別のタブを指定（`active` は最後に使ったタブ） |
 | `--agent <state>` | タブで動いている AI CLI の状態（`running`、`done`、`idle`）を知らせる（[フック用](#ai-の進み具合を見る)） |
 | `doctor` | 許可、接続、ターミナルなどの[状態を調べる](terminals.ja.md#状態を調べる)（`--copy` で、場所などを除いた結果をコピー） |
+| `config` | [設定を表示](#設定を確かめる)（`--json` で JSON、`config validate` で確認、`config export` で書き出し） |
 | `--pin` / `--unpin` | 現在のタブの常に最前面表示（ピン留め）をオン／オフ |
 | `--no-focus` | ターミナルからフォーカスを奪わずにメモを開く・更新 |
 | `-, --stdin` | 標準入力からテキストを読み込んで現在のタブへ追記 |
@@ -344,6 +345,22 @@ Claude Code では `~/.claude/settings.json` に、Codex CLI では `~/.codex/ho
 - **調べられないとき**: 「（Git 管理外）」「（変更なし）」「（作業フォルダ不明）」のように、理由を文字で入れます。エラーにはなりません。
 - **置き換えないもの**: 表にない名前（`{{name}}` など）と、クリップボードやコマンドに続けて書いた文章の中の `{{…}}` は、そのまま残します。
 - Git には読み取りの命令だけを使い、リポジトリには書き込みません。
+
+## 設定を確かめる
+
+設定の画面で選んだ値を、ターミナルから確かめられます。QuickMemo が起動していなくても使えます。
+
+```bash
+quick-memo config            # すべての設定を表示（--json で JSON）
+quick-memo config validate   # 使えない値や、見つからないフォルダを調べる
+quick-memo config export > quickmemo-settings.plist   # 変えた設定だけを書き出す
+```
+
+- **調べるだけです。** 設定は変えません。問題があると、`config validate` は終了コード 1 を返します。
+- **別の Mac に移すとき**: 移す先で QuickMemo を終了し、`defaults import io.github.hr0101.quickmemo quickmemo-settings.plist` を実行してください。メモ、テンプレート、暗号化の鍵は含みません。書き出したファイルにはフォルダの場所が入ります。
+- 「ログイン時に起動」は macOS が管理しているため、表示しません。
+- AI CLI で `!m config` と実行すると、フォルダの場所も AI に渡ります。
+- 「config」とだけメモに書きたいときは、`m -- config` と実行してください。
 
 ## 外部のツールから使う
 
