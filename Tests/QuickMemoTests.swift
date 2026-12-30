@@ -4559,16 +4559,21 @@ struct QuickMemoTestsRunner {
         expectEqual(calls.value, 1, "a delivered request is not sent again")
         expectEqual(try client.isServerRunning(), true, "a slow app is still running")
         silent.stop()
+        // 受け付けは少し後に終わる．それまでにつなぐと，閉じかけの相手に届く．
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.fileExists(atPath: sock), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
+        }
 
         // 少し遅れて受け付けを始めるアプリ．
         let late = IPCServer(socketPath: sock) { _, reply in
             calls.increment()
             reply(IPCResponse(ok: true))
         }
+        defer { late.stop() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { try? late.start() }
         let response = try client.sendWhenReady(IPCRequest(command: .open, text: "起動直後"), readyTimeout: 5, responseTimeoutMs: 2_000)
         expect(response.ok && calls.value == 2, "waits until the app is ready, then sends once")
-        late.stop()
     }
 
     private mutating func testIPCSizeLimit() throws {
