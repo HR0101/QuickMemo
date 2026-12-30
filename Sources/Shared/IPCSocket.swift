@@ -32,6 +32,11 @@ public enum IPCSocketError: Error, LocalizedError {
         }
     }
 
+    private static func systemFailure(_ name: String, _ code: Int32) -> String {
+        let reason = String(cString: strerror(code))
+        return L10n.tr(ja: "QuickMemo との通信に失敗しました（\(name): \(reason)）", en: "\(name) failed: \(reason)")
+    }
+
     public var errorDescription: String? {
         switch self {
         case _ where isBlocked:
@@ -40,23 +45,28 @@ public enum IPCSocketError: Error, LocalizedError {
                 en: "The connection to QuickMemo was blocked. It may not be available inside a sandbox, such as an AI CLI's"
             )
         case .socketPathTooLong(let path):
-            return "Socket path too long: \(path)"
+            return L10n.tr(ja: "通信に使うファイルのパスが長すぎます: \(path)", en: "Socket path too long: \(path)")
         case .insecureDirectory(let path):
-            return "Socket directory is insecure or not owned by current user: \(path)"
+            return L10n.tr(
+                ja: "通信に使うフォルダの持ち主か権限が正しくありません: \(path)",
+                en: "Socket directory is insecure or not owned by current user: \(path)"
+            )
         case .socketCreateFailed(let code):
-            return "socket() failed: \(String(cString: strerror(code)))"
+            return Self.systemFailure("socket()", code)
         case .bindFailed(let code):
-            return "bind() failed: \(String(cString: strerror(code)))"
+            return Self.systemFailure("bind()", code)
         case .listenFailed(let code):
-            return "listen() failed: \(String(cString: strerror(code)))"
+            return Self.systemFailure("listen()", code)
         case .connectFailed(let code):
-            return "connect() failed: \(String(cString: strerror(code)))"
+            return Self.systemFailure("connect()", code)
         case .ioFailed(let detail):
-            return "Socket I/O error: \(detail)"
+            return L10n.tr(ja: "QuickMemo との通信に失敗しました: \(detail)", en: "Socket I/O error: \(detail)")
         case .invalidResponse:
-            return "Invalid IPC response"
+            return L10n.tr(ja: "QuickMemo の返事を読み取れません", en: "Invalid IPC response")
         case .untrustedPeer:
-            return "The other end of the socket belongs to another user"
+            return L10n.tr(
+                ja: "通信の相手が，ほかのユーザーのプログラムです", en: "The other end of the socket belongs to another user"
+            )
         case .noResponse:
             return L10n.tr(
                 ja: "QuickMemo から返事がありません．macOS の許可の画面が出ていないか確認してください",

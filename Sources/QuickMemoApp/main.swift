@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinMenuItem: NSMenuItem?
     /// 保存などの失敗を，サブメニューを開かなくても気付けるように知らせる．
     private var failureMenuItem: NSMenuItem?
+    private var commandFailureMenuItem: NSMenuItem?
+    private var hotkeyFailureMenuItem: NSMenuItem?
+    /// コマンドを受け付けられない理由．
+    private var commandFailure: String?
     /// メモに文字があるときだけ選べる項目．
     private var textMenuItems: [NSMenuItem] = []
     private var finishMenuItem: NSMenuItem?
@@ -150,9 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hkManager.onHotKeyPressed = { [weak self] in
             self?.handleHotkey()
         }
-        if !hkManager.register(AppPreferences.shared.hotkey) {
-            fputs("QuickMemo failed to register the global shortcut\n", stderr)
-        }
+        hkManager.register(AppPreferences.shared.hotkey)
         self.hotkeyManager = hkManager
 
         let saver = MemoSaver(controller: controller, watcher: contextWatcher)
@@ -201,23 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateTabTracking()
         contextWatcher.start()
 
-        let server = IPCServer { [weak self] request, reply in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self else {
-                        reply(IPCResponse(ok: false, message: "Application unavailable"))
-                        return
-                    }
-                    self.handleIPCRequest(request, reply: reply)
-                }
-            }
-        }
-        do {
-            try server.start()
-            self.ipcServer = server
-        } catch {
-            fputs("QuickMemo failed to start IPC server: \(error.localizedDescription)\n", stderr)
-        }
+        startCommandServer()
 
         if waitForIPC {
             let item = DispatchWorkItem { [weak self] in
@@ -230,6 +216,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // ログイン時は，ショートカットを使えるようにメニューバーで待つだけにする．
             controller.reopenLastActiveOrDefault()
         }
+    }
+
+    /// 失敗したときは，メニューバーに理由を出し，そこからやり直せるようにする．
+    @objc private func startCommandServer() {
+        let server = IPCServer { [weak self] request, reply in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        reply(IPCResponse(ok: false, message: Self.notReadyMessage))
+                        return
+                    }
+                    self.handleIPCRequest(request, reply: reply)
+                }
+            }
+        }
+        do {
+            try server.start()
+            ipcServer = server
+            commandFailure = nil
+        } catch {
+            commandFailure = error.localizedDescription
+            fputs("QuickMemo failed to start IPC server: \(error.localizedDescription)\n", stderr)
+        }
+        refreshStatusMenuItems()
+    }
+
+    private static var notReadyMessage: String {
+        L10n.tr(ja: "QuickMemo の準備ができていません．もう一度実行してください", en: "QuickMemo is not ready. Try again")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -287,6 +301,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let failureItem = addItem(to: menu, title: "", action: #selector(menuOpenSavingSettings))
         failureItem.isHidden = true
         failureMenuItem = failureItem
+        let hotkeyItem = addItem(to: menu, title: "", action: #selector(menuOpenGeneralSettings))
+        hotkeyItem.isHidden = true
+        hotkeyFailureMenuItem = hotkeyItem
+        let commandItem = addItem(to: menu, title: "", action: #selector(startCommandServer))
+        commandItem.isHidden = true
+        commandFailureMenuItem = commandItem
 
         toggleMenuItem = addItem(
             to: menu,
@@ -406,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let warning = savingWarning()
         failureMenuItem?.title = warning ?? ""
         failureMenuItem?.isHidden = warning == nil
+        refreshStartupWarnings()
 
         quitMenuItem?.title = memoSaver?.isSaving == true
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
@@ -452,6 +473,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 en: "Tab Memos (\(summaries.count))"
             )
         }
+    }
+
+    private func refreshStartupWarnings() {
+        let hotkey = hotkeyManager?.isUnavailable == true ? AppPreferences.shared.hotkey?.displayName : nil
+        hotkeyFailureMenuItem?.title = hotkey.map {
+            L10n.tr(ja: "⚠️ \($0) を登録できませんでした（変更…）", en: "⚠️ Could Not Register \($0) (Change…)")
+        } ?? ""
+        hotkeyFailureMenuItem?.isHidden = hotkey == nil
+        commandFailureMenuItem?.title = commandFailure.map {
+            L10n.tr(ja: "⚠️ コマンドを受け付けられません（もう一度試す）: \($0)", en: "⚠️ Commands Are Unavailable (Try Again): \($0)")
+        } ?? ""
+        commandFailureMenuItem?.isHidden = commandFailure == nil
     }
 
     private func addDeletedMemos(_ memos: [DeletedMemo], to menu: NSMenu) {
@@ -529,6 +562,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuOpenSavingSettings() {
         showSettings(.saving)
+    }
+
+    @objc private func menuOpenGeneralSettings() {
+        showSettings(.general)
     }
 
     private func showSettings(_ tab: SettingsTab?) {
@@ -627,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sendReply(response)
         }
         guard let windowController, let watcher else {
-            reply(IPCResponse(ok: false, message: "Application not ready"))
+            reply(IPCResponse(ok: false, message: Self.notReadyMessage))
             return
         }
 
@@ -774,7 +811,7 @@ extension AppDelegate {
         reply: @escaping @Sendable (IPCResponse) -> Void
     ) {
         guard let windowController, let watcher else {
-            reply(IPCResponse(ok: false, message: "Application not ready"))
+            reply(IPCResponse(ok: false, message: Self.notReadyMessage))
             return
         }
         if let excluded = request.excludeFromSaving {
@@ -945,7 +982,7 @@ extension AppDelegate {
 
         case .archive:
             guard let archiver = noteArchiver else {
-                reply(IPCResponse(ok: false, message: "Application not ready"))
+                reply(IPCResponse(ok: false, message: Self.notReadyMessage))
                 return
             }
             switch archiver.archive(contextID) {

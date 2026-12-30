@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 /// メモのウインドウと保存を，画面に出さずに確かめる．利用者の設定，クリップボード，キーチェーンには触れない．
 @main
@@ -49,6 +50,14 @@ final class MemoWindowTestsRunner {
             testAppendingWhileInUse()
             testCommandsFromTabsNotViewed()
             testRestoringFromTabsNotViewed()
+            testPastingWithoutSubmitting()
+            testBroadcastWithoutSubmitting()
+            testScreenChoice()
+            testContrast()
+            testSettingsHeight()
+            try testExpiredMemoOnScreen()
+            try testStoppingSaving()
+            testHotkeyFailure()
             testAppendingInViewMode()
             testAppendingWhileComposing()
             testRememberedSizes()
@@ -216,6 +225,189 @@ final class MemoWindowTestsRunner {
             expect(texts("viewed", in: controller)?.contains { $0.hasSuffix("，続き") } == true, "typing still goes to the memo on screen")
             close(controller)
         }
+    }
+
+    // MARK: - 貼り付けた後，実行だけができなかったとき
+
+    private func testPastingWithoutSubmitting() {
+        let controller = makeController()
+        let editor = find(MemoTextView.self, in: controller)
+        var recorded: [String] = []
+        controller.onTextSent = { recorded.append($0.text) }
+        controller.onSendToTerminalRequested = { _, completion in completion(.pastedOnly) }
+        open("tab", "- [ ] 一つ目", in: controller)
+        controller.sendToTerminal(submit: true)
+        expect(
+            ["貼り付けのみ（実行は失敗）", "Pasted, not submitted"].contains(where: statusText(of: controller).contains),
+            "the user is told to submit, not that it was copied"
+        )
+        expectEqual(recorded, ["- [ ] 一つ目"], "the text is kept in the history")
+        controller.sendNextInstruction()
+        expectEqual(editor.string, "- [ ] 一つ目", "an instruction that did not run is not checked off")
+        close(controller)
+    }
+
+    private func testBroadcastWithoutSubmitting() {
+        let controller = makeController()
+        var failure: BroadcastFailure?
+        controller.reportBroadcastFailure = { failure = $0 }
+        controller.canSendDirectly = { _, _ in true }
+        controller.chooseBroadcastTabs = { .submit($0.tabs.map(\.contextID)) }
+        controller.onBroadcastRequested = { _, _, _, completion in
+            completion(BroadcastOutcome(sent: ["a"], pastedOnly: ["b"]))
+        }
+        for id in ["a", "b", "c"] { open(id, "同じ文", in: controller) }
+        controller.broadcastToTabs()
+        expectEqual(failure?.sentCount, 1, "only submitted tabs are counted as sent")
+        expectEqual(
+            failure?.tabs.sorted { $0.name < $1.name }, [.init(name: "b", isPasted: true), .init(name: "c")],
+            "a tab that already has the text is told apart"
+        )
+        let text = failure?.makeAlert().informativeText ?? ""
+        expect(text.contains("貼り付け済み") || text.contains("pasted"), "and the message says so")
+        close(controller)
+    }
+
+    // MARK: - 表示
+
+    private func testScreenChoice() {
+        let left = NSRect(x: 0, y: 0, width: 1000, height: 800), right = NSRect(x: 1000, y: 0, width: 1000, height: 800)
+        func index(_ x: CGFloat) -> Int? {
+            MemoWindowController.indexOfLargestOverlap(
+                with: NSRect(x: x, y: 100, width: 400, height: 300), among: [left, right]
+            )
+        }
+        expectEqual(index(900), 1, "a memo mostly on the second screen stays there")
+        expectEqual(index(700), 0, "a memo mostly on the first screen stays there")
+        expectEqual(index(5000), nil, "a memo outside every screen has none")
+    }
+
+    /// 補助の文字も，テーマの紙の上で読める．
+    private func testContrast() {
+        func components(_ color: NSColor) -> [CGFloat] {
+            guard let color = color.usingColorSpace(.sRGB) else { return [0, 0, 0] }
+            return [color.redComponent, color.greenComponent, color.blueComponent]
+        }
+        func luminance(_ values: [CGFloat]) -> CGFloat {
+            let linear = values.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        func contrast(_ ink: NSColor, _ paper: NSColor) -> CGFloat {
+            let alpha = ink.alphaComponent
+            let shown = zip(components(ink), components(paper)).map { $0 * alpha + $1 * (1 - alpha) }
+            let pair = [luminance(shown), luminance(components(paper))].sorted()
+            return (pair[1] + 0.05) / (pair[0] + 0.05)
+        }
+        for theme in MemoTheme.allCases {
+            for colorTag in MemoColorTag.allCases {
+                for isDark in [false, true] {
+                    let style = MemoStyle(theme: theme, colorTag: colorTag, isDark: isDark)
+                    guard let paper = style.paper else { continue }
+                    let name = "\(theme) \(colorTag) \(isDark ? "dark" : "light")"
+                    expect(contrast(style.secondaryInk, paper) >= 4.5, "secondary text can be read: \(name)")
+                    expect(contrast(style.placeholder, paper) >= 4.5, "the placeholder can be read: \(name)")
+                    expect(contrast(style.faintInk, paper) >= 3, "lines and icons can be seen: \(name)")
+                }
+            }
+        }
+    }
+
+    private func testSettingsHeight() {
+        func limit(_ available: CGFloat) -> CGFloat? {
+            SettingsWindowController.heightLimit(available: available, contentHeights: [500, 700, 600])
+        }
+        expectEqual(limit(1000), nil, "everything fits, so nothing scrolls")
+        expectEqual(limit(650), 650, "a small screen scrolls")
+        expectEqual(limit(720), 720, "there is room for a line that appears later")
+    }
+
+    // MARK: - 設定
+
+    private final class FakeLoginItem: LoginItemService {
+        var status = SMAppService.Status.notRegistered
+        func register() throws {}
+        func unregister() throws {}
+        func openSettings() {}
+    }
+
+    /// 使えないキーを決めておける，偽の登録先．
+    private final class FakeHotkeys: HotkeyRegistering {
+        var isUnavailable = false
+        var refused: GlobalHotkey?
+
+        func register(_ hotkey: GlobalHotkey?) -> Bool {
+            isUnavailable = hotkey != nil && hotkey == refused
+            return !isUnavailable
+        }
+    }
+
+    private func makeSettings(
+        _ controller: MemoWindowController, _ saver: MemoSaver, _ hotkeys: FakeHotkeys = FakeHotkeys()
+    ) -> SettingsModel {
+        SettingsModel(
+            controller: controller, saver: saver,
+            archiver: NoteArchiver(controller: controller, watcher: TerminalContextWatcher()),
+            loginItem: LoginItemController(service: FakeLoginItem()), hotkeys: hotkeys
+        )
+    }
+
+    private func testStoppingSaving() throws {
+        defer { AppPreferences.shared.memoRetention = .off }
+        try seedFiles()
+        let controller = makeController()
+        let saver = makeSaver(controller)
+        saver.restore()
+        let model = makeSettings(controller, saver)
+        model.retention = .off
+        expect(model.isConfirmingNoSaving && model.retention == .forever, "saved memos are deleted only after asking")
+        expect(FileManager.default.fileExists(atPath: memoURL.path), "and stay until then")
+        model.stopSaving()
+        expect(model.retention == .off && !saver.hasSavedFiles, "after that, the files are gone")
+
+        model.isConfirmingNoSaving = false
+        AppPreferences.shared.memoRetention = .oneDay
+        model.retention = .off
+        expect(!model.isConfirmingNoSaving && model.retention == .off, "nothing is asked when there is nothing to delete")
+        close(controller)
+    }
+
+    private func testHotkeyFailure() {
+        let previous = AppPreferences.shared.hotkey
+        defer { AppPreferences.shared.hotkey = previous }
+        let controller = makeController()
+        let hotkeys = FakeHotkeys()
+        let model = makeSettings(controller, makeSaver(controller), hotkeys)
+        AppPreferences.shared.hotkey = .standard
+        expectEqual(model.hotkeyError, nil, "a working shortcut has no error")
+        hotkeys.refused = .standard
+        _ = hotkeys.register(.standard)
+        expect(model.hotkeyError?.contains(GlobalHotkey.standard.displayName) == true, "a failure at launch is shown in the settings")
+        model.setHotkey(nil)
+        expectEqual(model.hotkeyError, nil, "it goes away when the shortcut is removed")
+    }
+
+    // MARK: - 保存の期限
+
+    private func testExpiredMemoOnScreen() throws {
+        defer { AppPreferences.shared.memoRetention = .off }
+        try? FileManager.default.removeItem(at: directory)
+        AppPreferences.shared.memoRetention = .oneDay
+        AppPreferences.shared.encryptsMemos = false
+        let controller = makeController()
+        let saver = makeSaver(controller)
+        controller.addRestoredSessions(["shown", "hidden"].map { id in
+            var session = MemoSession(contextID: id, label: id)
+            session.currentPage.text = "古いメモ"
+            session.isOpen = true
+            session.updatedAt = Date().addingTimeInterval(-3 * 86_400)
+            return session
+        })
+        func savedIDs() throws -> [String] { try MemoArchiveFile(url: memoURL).load(cipher: nil).map(\.contextID) }
+        controller.switchToTerminalContext(contextID: "shown", label: "shown", terminalWindowFrame: nil)
+        expect(controller.isWindowVisible, "an old memo is on screen")
+        saver.saveNow()
+        expectEqual(try savedIDs(), ["shown"], "the memo on screen stays in the file, and others expire")
+        close(controller)
     }
 
     // MARK: - 秘密の情報

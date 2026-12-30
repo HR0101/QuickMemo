@@ -169,6 +169,7 @@ final class MemoSaver {
         pendingSave = nil
         guard isSaving, let controller else { return }
 
+        controller.extendShownMemo(retention: retention)
         pruneHistory(for: controller.allSessions())
         let memos = savableMemos()
         guard memos != lastSaved else { return }
@@ -189,6 +190,12 @@ final class MemoSaver {
             now: Date(),
             terminal: { [weak watcher] in watcher?.terminalOwner(for: $0) }
         )
+    }
+
+    /// 「保存しない」にすると消える，メモや送信履歴のファイルがあるか．
+    var hasSavedFiles: Bool {
+        !damagedFileURLs.isEmpty
+            || [file.url, historyFile.url].contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func setRetention(_ newValue: MemoRetention) {

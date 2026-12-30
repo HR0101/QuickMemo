@@ -7,10 +7,13 @@
 - `⇧⌘↩` asks before sending text that contains a secret, and pasting one with `⌘↩` shows a notice.
 - In view mode, `Tab` and `⇧Tab` select a checkbox, and `Space` or `⌘L` toggles it.
 - Edit mode now shows italic, strikethrough, links, and `__bold__`, following the same rules as view mode.
+- The menu bar shows when QuickMemo cannot receive commands or register the global shortcut, and lets you try again or choose another one.
 - `terraform destroy`, `kubectl delete`, `gh repo delete`, `git branch -D`, `docker system prune`, `find -delete`, `aws s3 rm --recursive`, and similar commands are confirmed before they are run.
 
 ### Changed
 - When `m` runs in a tab you are not viewing, or while you are using another app, QuickMemo no longer comes to the front. The text is added to that tab's memo and shown when you go there. If QuickMemo cannot tell which tab you are viewing, it shows the memo as before.
+- Choosing **Do Not Save** asks before it deletes saved memos and the send history.
+- Messages from `m` that were only in English are now shown in Japanese on a Mac set to Japanese.
 - Typing in a long memo is much faster: only the lines that changed are redrawn.
 - `⌘Z` after `Return`, `Tab`, or `⌘L` undoes only that change, near the cursor.
 
@@ -18,6 +21,12 @@
 - Clicking `- [ ]` inside a code block rewrote the code, and lines in `~~~` blocks looked like headings in edit mode.
 - Runs of variation selectors and joiners, direction marks, and invisible operators, which can hide text from you, are removed before sending.
 - `⇧⌘C`, `m -y`, and the copy button of a code block ask clipboard history apps not to keep a secret, and do not send it to your other devices.
+- In tmux and WezTerm, if the text was pasted but Enter could not be pressed, QuickMemo said that the text was copied. It now says that the text was pasted but not submitted, and leaves the clipboard alone.
+- A memo that expired while it was on screen was removed from the saved file.
+- A memo across two displays could move to the display that showed less of it.
+- On a small display, part of the settings window was cut off. It now scrolls.
+- `install.sh` could leave you without the app if it stopped partway.
+- Placeholder text and the character count were hard to read in some themes, and some buttons had no name, or only an English one, for VoiceOver.
 - In Japanese, `Esc` did not cancel the dialogs for naming and replacing a template.
 
 ## [0.15.0] - 2026-12-31

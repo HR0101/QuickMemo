@@ -47,18 +47,18 @@ final class TmuxWorker: @unchecked Sendable {
         }
     }
 
-    /// - Parameter completion: 送れたかと，送った後のペインの状態．
+    /// - Parameter completion: 送った結果と，送った後のペインの状態．
     func sendText(
         _ text: String, to pane: TmuxPane, submitKey: SubmitKey?, showsPane: Bool,
-        completion: @escaping @Sendable (Bool, TmuxPaneState?) -> Void
+        completion: @escaping @Sendable (TerminalSendOutcome, TmuxPaneState?) -> Void
     ) {
         queue.async { [self] in
-            let isSent = TmuxCLI.send(
+            let outcome = TmuxCLI.send(
                 text, to: pane, submitKeys: submitKey.map { SubmitKeys(setting: $0) }, showsPane: showsPane
             )
             // 送ると，表示しているペインが変わることがある．
             latest = nil
-            completion(isSent, TmuxCLI.state(of: pane))
+            completion(outcome, TmuxCLI.state(of: pane))
         }
     }
 

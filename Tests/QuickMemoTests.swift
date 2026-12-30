@@ -136,6 +136,7 @@ struct QuickMemoTestsRunner {
             testDetachSession()
             testHasTabMemo()
             testViewedTabCheck()
+            testListOrder()
             testMarkdownSpans()
             testLineMarkup()
             testChangedPart()
@@ -1348,7 +1349,7 @@ struct QuickMemoTestsRunner {
         var expected = ""
         func check(_ sent: String, _ arrived: String, keys: SubmitKeys? = nil, _ message: String) {
             expected += arrived
-            expect(TmuxCLI.send(sent, to: first, submitKeys: keys), "sent: \(message)")
+            expectEqual(TmuxCLI.send(sent, to: first, submitKeys: keys), .sent, "sent: \(message)")
             let isReceived = waitUntil { text().utf8.count >= expected.utf8.count }
             expect(isReceived, "arrived: \(message)")
             expectEqual(text(), expected, message)
@@ -1358,7 +1359,7 @@ struct QuickMemoTestsRunner {
         _ = tmux("select-window", "-t", second.paneID)
         _ = tmux("select-pane", "-t", second.paneID)
         expected += "背景"
-        expect(TmuxCLI.send("背景", to: first, submitKeys: nil, showsPane: false), "sent to a pane that is not shown")
+        expectEqual(TmuxCLI.send("背景", to: first, submitKeys: nil, showsPane: false), .sent, "sent to a pane that is not shown")
         expect(waitUntil { text().utf8.count >= expected.utf8.count }, "it arrives")
         expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, second, "and the shown pane stays")
         check("-l a\\;", "-l a\\;", "a line that looks like an option")
@@ -1370,13 +1371,26 @@ struct QuickMemoTestsRunner {
         check("x", "x\r", keys: SubmitKeys(setting: .controlEnter), "the chosen key is only for AI CLIs")
         expectEqual(tmux("list-buffers", "-F", "#{buffer_sample}"), "copied by the user", "the user's copied text is kept")
 
-        expect(!TmuxCLI.send("x", to: missing, submitKeys: nil), "a closed pane gets nothing")
+        // 貼り付けた文字で終わるプログラム．Enter を押すときには，ペインがなくなっている．
+        _ = tmux("new-window", "-d", "-t", "作業 1", "stty raw; head -c 1 > /dev/null")
+        if let closing = tmux("list-panes", "-a", "-F", "#{pane_id}").split(separator: "\n").last.map(String.init),
+           let pane = TmuxPane(server: first.server, paneID: closing)
+        {
+            expectEqual(
+                TmuxCLI.send("x", to: pane, submitKeys: SubmitKeys(setting: .enter)), .pastedOnly,
+                "pasted text is not reported as unsent when only Enter fails"
+            )
+        } else {
+            expect(false, "a pane that closes was opened")
+        }
+
+        expectEqual(TmuxCLI.send("x", to: missing, submitKeys: nil), .failed, "a closed pane gets nothing")
         expectEqual(TmuxCLI.screen(of: missing), nil, "and cannot be read")
         let restarted = TmuxPane(contextID: "tmux:\(getpid()):%0:\(socket)")
         expectEqual(restarted.flatMap(TmuxCLI.state(of:)), nil, "a pane of another server is not used")
         _ = tmux("kill-server")
         expect(waitUntil { TmuxCLI.openPanes(on: first.server) == nil }, "a stopped server has no list")
-        expect(!TmuxCLI.send("x", to: first, submitKeys: nil), "and nothing is sent")
+        expectEqual(TmuxCLI.send("x", to: first, submitKeys: nil), .failed, "and nothing is sent")
     }
 
     /// 送信のキーを，AI CLI のキー設定に合わせる．
@@ -3655,6 +3669,19 @@ struct QuickMemoTestsRunner {
             store.updateSession(MemoSession(contextID: "ghostty:a", isOpen: true))
             expect(store.hasTabMemo, "\(independent): a tab's memo is still followed")
         }
+    }
+
+    private mutating func testListOrder() {
+        let now = Date()
+        func session(_ id: String, _ age: TimeInterval) -> MemoSession {
+            var session = MemoSession(contextID: id, label: id)
+            session.updatedAt = now.addingTimeInterval(-age)
+            return session
+        }
+        let active = session("active", 100), new = session("new", 0), old = session("old", 200)
+        let sorted = [old, active, new].sorted { $0.isListed(before: $1, activeContextID: "active") }
+        expectEqual(sorted.map(\.contextID), ["active", "new", "old"], "the current tab comes first, then newer memos")
+        expect(!active.isListed(before: active, activeContextID: "active"), "a memo does not come before itself")
     }
 
     /// 見ていないと分かるときだけ，メモを前面に出さない．

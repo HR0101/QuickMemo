@@ -99,6 +99,15 @@ public struct SessionRect: Codable, Sendable, Equatable {
     }
 }
 
+extension MemoSession {
+    /// 一覧での順番．現在のタブを先頭に，後は新しい順に並べる．
+    func isListed(before other: MemoSession, activeContextID: String?) -> Bool {
+        let isActive = contextID == activeContextID
+        guard isActive == (other.contextID == activeContextID) else { return isActive }
+        return updatedAt > other.updatedAt
+    }
+}
+
 public struct SessionSummary: Codable, Sendable, Equatable {
     public var contextID: String
     public var label: String
@@ -769,11 +778,7 @@ public struct MemoSessionStore: Sendable {
     public func summaries() -> [SessionSummary] {
         sessions.values
             .filter { $0.isOpen || $0.totalCharCount > 0 }
-            .sorted { lhs, rhs in
-                if lhs.contextID == activeContextID { return true }
-                if rhs.contextID == activeContextID { return false }
-                return lhs.updatedAt > rhs.updatedAt
-            }
+            .sorted { $0.isListed(before: $1, activeContextID: activeContextID) }
             .map {
                 SessionSummary(
                     contextID: $0.contextID,
@@ -1086,7 +1091,9 @@ public enum CLIParser {
             case "--merge", "--keep-rest":
                 let choice: PageOverflow = arg == "--merge" ? .merge : .keepRest
                 guard overflow == nil || overflow == choice else {
-                    throw CLIParseError("Use either --merge or --keep-rest, not both.")
+                    throw CLIParseError(L10n.tr(
+                        ja: "--merge と --keep-rest は，どちらか 1 つだけを指定してください", en: "Use either --merge or --keep-rest, not both."
+                    ))
                 }
                 overflow = choice
             case "--undelete":
@@ -1106,7 +1113,10 @@ public enum CLIParser {
             case agentOption:
                 let name = try value("running, done, or idle")
                 guard let state = AgentActivity.State(rawValue: name) else {
-                    throw CLIParseError("Unknown state '\(name)'. Use running, done, or idle.")
+                    throw CLIParseError(L10n.tr(
+                        ja: "状態「\(name)」は使えません．running，done，idle のどれかを指定してください",
+                        en: "Unknown state '\(name)'. Use running, done, or idle."
+                    ))
                 }
                 // フックは，続く引数や標準入力で詳しい情報を渡すことがある．メモに書く文章ではないため，読まない．
                 return .notify(IPCRequest(command: .agent, focus: false, agentState: state, context: context))
@@ -1118,7 +1128,10 @@ public enum CLIParser {
             case "--completions":
                 let name = try value("zsh, bash, or fish")
                 guard let shell = CompletionShell(rawValue: name) else {
-                    throw CLIParseError("Unknown shell '\(name)'. Use zsh, bash, or fish.")
+                    throw CLIParseError(L10n.tr(
+                        ja: "シェル「\(name)」は使えません．zsh，bash，fish のどれかを指定してください",
+                        en: "Unknown shell '\(name)'. Use zsh, bash, or fish."
+                    ))
                 }
                 return .completions(shell)
             case "-h", "--help":
@@ -1187,7 +1200,10 @@ public enum CLIParser {
                 readStdin = true
             default:
                 if arg.hasPrefix("-") && arg.count > 1 {
-                    throw CLIParseError("Unknown option: \(arg). Run with --help for usage.")
+                    throw CLIParseError(L10n.tr(
+                        ja: "オプション「\(arg)」はありません．--help で使い方を確認してください",
+                        en: "Unknown option: \(arg). Run with --help for usage."
+                    ))
                 }
                 textParts.append(arg)
             }
@@ -1403,14 +1419,20 @@ public enum CLIParser {
 
     private static func parsePageNumber(_ raw: String) throws -> Int {
         guard let num = Int(raw), num >= 1 && num <= MemoSession.maxPages else {
-            throw CLIParseError("Invalid page number '\(raw)'. Expected 1..\(MemoSession.maxPages).")
+            throw CLIParseError(L10n.tr(
+                ja: "ページ番号「\(raw)」は使えません．1〜\(MemoSession.maxPages) を指定してください",
+                en: "Invalid page number '\(raw)'. Expected 1..\(MemoSession.maxPages)."
+            ))
         }
         return num
     }
 
     private static func parseColorTag(_ raw: String) throws -> MemoColorTag {
         guard let tag = MemoColorTag(rawValue: raw.lowercased()) else {
-            throw CLIParseError("Unknown color '\(raw)'. Use: none, blue, green, amber, red, purple.")
+            throw CLIParseError(L10n.tr(
+                ja: "色「\(raw)」は使えません．none，blue，green，amber，red，purple のどれかを指定してください",
+                en: "Unknown color '\(raw)'. Use: none, blue, green, amber, red, purple."
+            ))
         }
         return tag
     }

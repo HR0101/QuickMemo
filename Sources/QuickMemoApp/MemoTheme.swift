@@ -94,6 +94,7 @@ struct MemoStyle {
 
     private(set) var ink = NSColor.labelColor
     private(set) var secondaryInk = NSColor.secondaryLabelColor
+    /// 線やアイコンに使う．文字には，読みやすい secondaryInk を使う．
     private(set) var faintInk = NSColor.tertiaryLabelColor
     private(set) var placeholder = NSColor.placeholderTextColor
     private(set) var heading = NSColor.labelColor
@@ -208,7 +209,8 @@ struct MemoStyle {
         ink = NSColor(hex: inkHex)
         secondaryInk = NSColor(hex: secondary)
         faintInk = secondaryInk.withAlphaComponent(0.8)
-        placeholder = secondaryInk.withAlphaComponent(0.8)
+        // 薄く見せながら，どの紙の色でも読める濃さ（コントラスト比 4.5 以上）を保つ．
+        placeholder = secondaryInk.withAlphaComponent(0.95)
         accent = NSColor(hex: accentHex)
         done = NSColor(hex: isDark ? 0x9BE09A : 0x1C6B34)
         warning = NSColor(hex: isDark ? 0xFFC069 : 0x9A4500)

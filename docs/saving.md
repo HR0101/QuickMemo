@@ -32,7 +32,8 @@ Open **Settings… > Saving** from the menu bar. Under **Save Memos**, choose 1 
 - **After QuickMemo restarts**: Memos return to their tabs as long as the terminal app kept running. They start hidden, so run `!m` in a tab to show its memo.
 - **After the terminal quits**: Even when saving is off, memos remain as long as QuickMemo keeps running. Tab IDs can be reused by unrelated tabs, so memos are kept separately instead of being attached to a guessed tab. Pick one from **Tab Memos** in the menu bar, or run `!m --restore`, to move it into the current tab.
 - **Searching**: `!m --find` covers titles and text. Memos that are not saved are never searched.
-- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file. Expired memos are removed the next time QuickMemo runs.
+- **Deleting**: Clearing a memo also removes it from the saved file, except for [the name you gave the tab](usage.md#naming-a-tab) and the [send history](#send-history). Choosing **Do Not Save** deletes the saved file and the send history, after asking you.
+- **Expiry**: The period starts when you last opened or edited a memo. After that, the memo is removed from the saved file. A memo on screen is kept even if you have not edited it.
 
 ### If a saved file cannot be read
 

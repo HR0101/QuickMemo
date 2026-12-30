@@ -122,12 +122,33 @@ else
   COPY_TO_APPLICATIONS=1
 fi
 
+# 途中で止まっても，今のアプリがなくならないように，コピーを終えてから入れ替える．
+replace_app() {
+  local current="$APP_DIR/QuickMemo.app"
+  local staged="$APP_DIR/.QuickMemo.app.new"
+  local previous="$APP_DIR/.QuickMemo.app.old"
+  rm -rf "$staged"
+  cp -R "$SOURCE_APP" "$staged"
+  rm -rf "$previous"
+  if [[ -e "$current" ]]; then
+    mv "$current" "$previous"
+  fi
+  if ! mv "$staged" "$current"; then
+    if [[ -e "$previous" ]]; then
+      mv "$previous" "$current"
+    fi
+    echo "Error: could not replace $current. The previous app was kept." >&2
+    exit 1
+  fi
+  rm -rf "$previous"
+}
+
 if [[ "$COPY_TO_APPLICATIONS" -eq 1 ]]; then
   mkdir -p "$APP_DIR"
-  rm -rf "$APP_DIR/QuickMemo.app"
-  cp -R "$SOURCE_APP" "$APP_DIR/QuickMemo.app"
-  cp "$SOURCE_BIN" "$INSTALL_DIR/quick-memo"
-  chmod +x "$INSTALL_DIR/quick-memo"
+  replace_app
+  cp "$SOURCE_BIN" "$INSTALL_DIR/.quick-memo.new"
+  chmod +x "$INSTALL_DIR/.quick-memo.new"
+  mv -f "$INSTALL_DIR/.quick-memo.new" "$INSTALL_DIR/quick-memo"
   TARGET_BIN="$INSTALL_DIR/quick-memo"
   echo "Installed App: $APP_DIR/QuickMemo.app"
   echo "Installed CLI: $INSTALL_DIR/quick-memo"

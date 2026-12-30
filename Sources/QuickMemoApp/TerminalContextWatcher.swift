@@ -4,6 +4,8 @@ import Foundation
 
 enum TerminalSendResult: Sendable {
     case sent
+    /// 貼り付けた後，実行するキーだけを押せなかった．
+    case pastedOnly
     /// - Parameter isTemporary: 秘密の情報を含むため，しばらくすると消すか．
     case copiedToClipboardFallback(isTemporary: Bool)
     case failed(String)
@@ -397,7 +399,7 @@ private final class WezTermWorker: @unchecked Sendable {
         paneID: Int,
         submit: Bool,
         app: NSRunningApplication,
-        completion: @escaping @Sendable (Bool) -> Void
+        completion: @escaping @Sendable (TerminalSendOutcome) -> Void
     ) {
         let pid = app.processIdentifier
         let cliPath = Self.cliPath(for: app)
@@ -405,12 +407,12 @@ private final class WezTermWorker: @unchecked Sendable {
             let target = ["cli", "send-text", "--pane-id", String(paneID)]
             let pasted = Self.run(cliPath, pid, target, Self.sendTimeout, input: text)?.succeeded == true
             guard pasted, submit else {
-                completion(pasted)
+                completion(pasted ? .sent : .failed)
                 return
             }
             // Enter は貼り付けの一部として扱われないよう，別に送る．
             let entered = Self.run(cliPath, pid, target + ["--no-paste"], Self.sendTimeout, input: "\r")
-            completion(entered?.succeeded == true)
+            completion(entered?.succeeded == true ? .sent : .pastedOnly)
         }
     }
 
@@ -639,22 +641,25 @@ final class TerminalContextWatcher {
 
         deliver(text, via: route, submit: submit, presentation: staysInMemo ? .select : .front) { [weak self] delivery in
             // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
-            let result: TerminalSendResult = delivery.isSent
-                ? .sent
-                : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
-            // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
-            if !delivery.isSent || !staysInMemo {
+            let result: TerminalSendResult
+            switch delivery.outcome {
+            case .sent: result = .sent
+            case .pastedOnly: result = .pastedOnly
+            case .failed: result = .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
+            }
+            // 送れなかったときは，利用者が自分で続けられるようにターミナルを出す．
+            if delivery.outcome != .sent || !staysInMemo {
                 delivery.host?.activate()
             }
             completion(result)
-            if !delivery.isSent, let bundleID = route.bundleID {
+            if delivery.outcome == .failed, let bundleID = route.bundleID {
                 AutomationAccess.checkDenial(bundleID: bundleID) { self?.onSendDenied?($0) }
             }
         }
     }
 
     private struct Delivery {
-        var isSent: Bool
+        var outcome: TerminalSendOutcome
         /// 送り先のタブを表示しているアプリ．
         var host: NSRunningApplication?
     }
@@ -667,34 +672,36 @@ final class TerminalContextWatcher {
         presentation: TabPresentation,
         completion: @escaping @MainActor (Delivery) -> Void
     ) {
-        let finish: @Sendable (Bool) -> Void = { isSent in
+        let finish: @Sendable (TerminalSendOutcome) -> Void = { outcome in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    completion(Delivery(isSent: isSent, host: route.bundleID.flatMap(Self.runningApplication)))
+                    completion(Delivery(outcome: outcome, host: route.bundleID.flatMap(Self.runningApplication)))
                 }
             }
         }
+        /// 貼り付けと実行を 1 回で頼むターミナルでは，どこまで進んだか分からない．
+        let finishAtOnce: @Sendable (Bool) -> Void = { finish($0 ? .sent : .failed) }
         let submitKey = submit ? AppPreferences.shared.submitKey : nil
 
         switch route {
         case .ghostty(let tabID):
             ghosttyWorker.sendText(
-                text, tabID: tabID, submitKey: submitKey, presentation: presentation, completion: finish
+                text, tabID: tabID, submitKey: submitKey, presentation: presentation, completion: finishAtOnce
             )
 
         case .orca(let handle):
-            orcaWorker.sendText(handle: handle, text: text, submit: submit, completion: finish)
+            orcaWorker.sendText(handle: handle, text: text, submit: submit, completion: finishAtOnce)
 
         case .iterm2(let sessionID):
             appleScriptWorker.sendToITerm2(
-                text: text, sessionID: sessionID, submit: submit, presentation: presentation, completion: finish
+                text: text, sessionID: sessionID, submit: submit, presentation: presentation, completion: finishAtOnce
             )
 
         case .wezterm(let paneID):
             // ペイン ID は WezTerm のプロセスごとに振られる．複数起動しているときは送信先を特定できない．
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: TerminalBundleID.wezterm)
             guard running.count == 1, let app = running.first else {
-                finish(false)
+                finish(.failed)
                 return
             }
             weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: finish)
@@ -702,18 +709,18 @@ final class TerminalContextWatcher {
         case .tmux(let pane):
             tmuxWorker.sendText(
                 text, to: pane, submitKey: submitKey, showsPane: presentation != .keep
-            ) { isSent, state in
+            ) { outcome, state in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         // ペインを表示しているターミナルがなければ，どのアプリも前面に出さない．
                         let host = state?.clientPID.flatMap(TmuxHost.application(ofClient:))
-                        completion(Delivery(isSent: isSent, host: host))
+                        completion(Delivery(outcome: outcome, host: host))
                     }
                 }
             }
 
         case .clipboard:
-            finish(false)
+            finish(.failed)
         }
     }
 
@@ -734,40 +741,44 @@ final class TerminalContextWatcher {
     }
 
     /// 同じ文章を，タブを 1 つずつ順に送る．表示しているタブも，前面のアプリも変えない．
-    /// - Parameter completion: 送れたタブを渡す．
     func broadcast(
         _ text: String,
         to targets: [BroadcastTarget],
         submit: Bool,
-        completion: @escaping @MainActor (_ sent: Set<String>) -> Void
+        completion: @escaping @MainActor (BroadcastOutcome) -> Void
     ) {
-        sendNext(text, to: targets[...], submit: submit, sent: [], completion: completion)
+        sendNext(text, to: targets[...], submit: submit, outcome: BroadcastOutcome(), completion: completion)
     }
 
     private func sendNext(
         _ text: String,
         to targets: ArraySlice<BroadcastTarget>,
         submit: Bool,
-        sent: Set<String>,
-        completion: @escaping @MainActor (Set<String>) -> Void
+        outcome: BroadcastOutcome,
+        completion: @escaping @MainActor (BroadcastOutcome) -> Void
     ) {
         guard let target = targets.first else {
-            completion(sent)
+            completion(outcome)
             return
         }
         // 選んでいる間にタブが閉じられることがある．
         guard canSendDirectly(to: target.contextID, terminalHandle: target.terminalHandle) else {
-            sendNext(text, to: targets.dropFirst(), submit: submit, sent: sent, completion: completion)
+            sendNext(text, to: targets.dropFirst(), submit: submit, outcome: outcome, completion: completion)
             return
         }
         let route = directRoute(for: target.contextID, terminalHandle: target.terminalHandle)
         deliver(text, via: route, submit: submit, presentation: .keep) { [weak self] delivery in
-            let sent = delivery.isSent ? sent.union([target.contextID]) : sent
+            var outcome = outcome
+            switch delivery.outcome {
+            case .sent: outcome.sent.insert(target.contextID)
+            case .pastedOnly: outcome.pastedOnly.insert(target.contextID)
+            case .failed: break
+            }
             guard let self else {
-                completion(sent)
+                completion(outcome)
                 return
             }
-            self.sendNext(text, to: targets.dropFirst(), submit: submit, sent: sent, completion: completion)
+            self.sendNext(text, to: targets.dropFirst(), submit: submit, outcome: outcome, completion: completion)
         }
     }
 
