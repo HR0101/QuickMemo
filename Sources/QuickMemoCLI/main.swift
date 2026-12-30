@@ -149,7 +149,7 @@ private func shouldActivateAfterResponse(_ request: IPCRequest, _ response: IPCR
         return request.show == true
     case .restore, .undelete:
         return response.ok
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent:
+    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent, .readForAI:
         return false
     }
 }
@@ -180,13 +180,15 @@ private func showsWindow(_ request: IPCRequest) -> Bool {
     switch request.command {
     case .open, .toggle, .restore, .undelete: return true
     case .clear: return request.show == true
-    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent: return false
+    case .hide, .copy, .print, .setPin, .list, .export, .archive, .search, .quit, .ping, .agent, .readForAI: return false
     }
 }
 
 /// 応答の内容を表示し，終了コードを返す．
 private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     switch request.command {
+    case .print where !response.ok, .copy where !response.ok:
+        if let message = response.message { fputs("\(message)\n", stderr) }
     case .print:
         if let text = response.text, !text.isEmpty {
             print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
@@ -218,6 +220,13 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
     return response.ok ? 0 : 1
 }
 
+private func oldAppMessage() -> String {
+    L10n.tr(
+        ja: "起動中の QuickMemo が古いため，状態を読み取れません．QuickMemo を起動し直してください",
+        en: "The running QuickMemo is too old for this command. Restart QuickMemo"
+    )
+}
+
 /// 状態を読み取って表示する．ステータスバーなどが繰り返し呼んでも，終了した QuickMemo を起動し直さない．
 private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
     let isRunning: Bool
@@ -235,11 +244,7 @@ private func runQuery(_ request: IPCRequest, format: QueryFormat) -> Int32 {
         return reportFailure(response.message ?? "unknown error", asJSON: format == .json, exitCode: 1)
     }
     guard let tabs = response.tabs else {
-        let message = L10n.tr(
-            ja: "起動中の QuickMemo が古いため，状態を読み取れません．QuickMemo を起動し直してください",
-            en: "The running QuickMemo is too old for this command. Restart QuickMemo"
-        )
-        return reportFailure(message, asJSON: format == .json, exitCode: 1)
+        return reportFailure(oldAppMessage(), asJSON: format == .json, exitCode: 1)
     }
 
     guard format == .json else {
@@ -262,6 +267,28 @@ private func runNotification(_ request: IPCRequest) -> Int32 {
         return response.ok ? 0 : reportFailure(response.message ?? "unknown error", asJSON: false, exitCode: 1)
     } catch IPCSocketError.connectFailed {
         return 0
+    } catch {
+        return reportFailure(error.localizedDescription, asJSON: false, exitCode: 1)
+    }
+}
+
+/// メモの文章だけを標準出力に出す．AI が文章と取り違えないよう，ほかの知らせは標準エラーに出す．
+private func runReadForAI(_ request: IPCRequest) -> Int32 {
+    do {
+        let response = try IPCClient().send(request, timeoutMs: 2500)
+        guard response.ok else {
+            let isOldApp = response.message == IPCResponse.unknownRequestMessage
+            return reportFailure(isOldApp ? oldAppMessage() : response.message ?? "unknown error", asJSON: false, exitCode: 1)
+        }
+        if let text = response.text {
+            print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
+        } else if let message = response.message {
+            fputs("\(message)\n", stderr)
+        }
+        return 0
+    } catch IPCSocketError.connectFailed {
+        let message = L10n.tr(ja: "QuickMemo が起動していないため，メモを読めません", en: "QuickMemo is not running, so there is no memo to read")
+        return reportFailure(message, asJSON: false, exitCode: 1)
     } catch {
         return reportFailure(error.localizedDescription, asJSON: false, exitCode: 1)
     }
@@ -314,7 +341,7 @@ private func reportFailure(_ message: String, asJSON: Bool, exitCode: Int32) -> 
 private func needsSavedMemos(_ command: MemoCommand) -> Bool {
     switch command {
     case .print, .list, .clear, .copy, .export, .archive, .search, .restore: return true
-    case .open, .toggle, .hide, .setPin, .undelete, .quit, .ping, .agent: return false
+    case .open, .toggle, .hide, .setPin, .undelete, .quit, .ping, .agent, .readForAI: return false
     }
 }
 
@@ -364,13 +391,16 @@ private func runCLI() -> Int32 {
         return 0
     case .notify(let request):
         return runNotification(request)
+    case .readForAI(let request):
+        return runReadForAI(request)
     case .query(let request, let format):
         return runQuery(request, format: format)
     case .saveTemplate(let name, let overwrite, let request):
         do {
             let client = IPCClient()
-            let text = client.isServerReachable() ? try client.send(request, timeoutMs: 2500).text ?? "" : ""
-            try templates.save(text, named: name, overwrite: overwrite)
+            let response = client.isServerReachable() ? try client.send(request, timeoutMs: 2500) : nil
+            if let response, !response.ok { return report(response, for: request) }
+            try templates.save(response?.text ?? "", named: name, overwrite: overwrite)
             return 0
         } catch {
             fputs("Error: \(error.localizedDescription)\n", stderr)

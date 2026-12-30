@@ -52,6 +52,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--status` | Print the open and completed task counts of the current tab [on one line](#using-quickmemo-from-other-tools) (nothing without a memo) |
 | `--json` | Print [JSON](#using-quickmemo-from-other-tools) with `--list`, `--status`, `--print`, `--find`, or `--templates` |
 | `--tab <id>` | With `--status` or `--print --json`: another tab (`active` is the last used one) |
+| `--for-ai` | Print every page of the current tab's memo [for an AI CLI](#letting-the-ai-read-your-memo) |
 | `--agent <state>` | Report the state of the AI CLI in the tab (`running`, `done`, or `idle`), [for hooks](#seeing-how-far-each-ai-is) |
 | `doctor` | [Check](terminals.md#checking-your-setup) permissions, the connection, and the terminal (`--copy` copies the result without paths) |
 | `config` | [Show the settings](#checking-the-settings) (`--json` for JSON, `config validate` to check them, `config export` to back them up) |
@@ -96,6 +97,8 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 
 ## Shortcuts
 
+To see this list in the app, press `⌘/` in a memo or choose **Keyboard Shortcuts** in its **⋯** menu. Press `⌘/` again or `Esc` to close it. To keep a button for it at the top right, select **Keyboard Shortcuts** under [Choose Buttons…](#pages-colors-and-display).
+
 | Category | Shortcut | Action |
 | --- | --- | --- |
 | **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
@@ -128,6 +131,7 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
 | | `⇧⌘D` | Append to notes and clear |
+| | `⌘/` | Show or close the shortcut list |
 | | `⌘,` | Open Settings |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 
@@ -221,6 +225,33 @@ Tell every AI you are running about a change of plan or a shared constraint at o
 - **Your screen**: the terminal does not come to the front, and the tab you are looking at stays. Only Ghostty switches tabs for a moment while sending.
 - **Tabs that did not receive the text** are listed by name. Nothing is copied to the clipboard.
 - **Confirmation**: as with `⇧⌘↩`, **Send and Run** asks first about [commands that are hard to undo](terminals.md#how-sending-works) and tabs that look like production.
+
+## Letting the AI read your memo
+
+Ask Claude Code to "look at my memo", and it reads the memo of the tab it is in. You can hand over a long memo or several pages without sending them with `⌘↩`. Install the skill once:
+
+```bash
+mkdir -p ~/.claude/skills/quickmemo
+curl -fsSL https://raw.githubusercontent.com/HR0101/QuickMemo/main/skills/quickmemo/SKILL.md \
+  -o ~/.claude/skills/quickmemo/SKILL.md
+```
+
+Claude Code may ask for permission to run the skill the first time. In other AI CLIs, ask the AI to run `quick-memo --for-ai`.
+
+- **Which memo**: only the one for the AI's own tab. If QuickMemo cannot tell which tab that is, it hands over nothing instead of using another tab's memo. This does not work in Warp, or in versions of Ghostty that do not report a tab's TTY.
+- **What is left out**: everything while Privacy Mode is on. For a page with a [secret](saving.md#when-a-secret-is-found), the AI is told only that the page exists.
+- **Read only**: if QuickMemo is not running, the command says so and does not start it.
+- **Where it goes**: what the AI reads becomes part of the conversation, which is sent to the AI service.
+
+### Memos the AI should not see
+
+Choose **Hide This Memo from AI** in the memo's **⋯** menu. Choose it again to undo it.
+
+- **What it blocks**: `--for-ai`, `--print`, `--copy`, `--export`, `--done`, `--find`, and `--save-template` no longer hand over the text, even when you run them yourself. Everything in the memo window, including `⌘↩`, still works.
+- **How long it lasts**: clearing the memo or restoring a saved one keeps it. Moving a page into another memo hides that memo too. If saving is off, it lasts until QuickMemo quits.
+- **To undo it**, use the **⋯** menu. There is no command, because the AI could run it.
+
+> **This blocks only QuickMemo's own commands.** An AI that can read files on your Mac can still read saved memos, copies in iCloud Drive, and notes you appended to. For anything it must not see, use `!m --no-save`. [Encryption](saving.md#encrypting-the-saved-files) protects only the memos saved on your Mac.
 
 ## Seeing how far each AI is
 
@@ -370,7 +401,7 @@ quick-memo config export > quickmemo-settings.plist   # Exports only the setting
 | --- | --- |
 | `quick-memo --status` | `2 open, 3 done`, `Memo` if there are no checklist items, or nothing without a memo |
 | `quick-memo --status --json` | The current tab in `tab`, or `null` without a memo |
-| `quick-memo --print --json` | The same, plus the text of each page in `pages` |
+| `quick-memo --print --json` | The same, plus the text of each page in `pages`. A [memo hidden from AI](#memos-the-ai-should-not-see) has `isHiddenFromAI` instead of `pages` |
 | `quick-memo --list --json` | Every tab with a memo in `tabs`, without the text |
 | `quick-memo --find "word" --json` | Matching memos in `results` |
 | `quick-memo --templates --json` | Template names in `templates` |

@@ -108,6 +108,8 @@ struct QuickMemoTestsRunner {
             testSentStateInMemo()
             try testQueryOptions()
             try testMemoReport()
+            try testReadForAI()
+            try testHiddenFromAIIsKept()
             try testDoctorOptions()
             try testConfigOptions()
             try testSettingsReport()
@@ -2791,6 +2793,99 @@ struct QuickMemoTestsRunner {
         }
         let old = #"{"command":"print","replace":false,"focus":true}"#
         expectEqual(try JSONDecoder().decode(IPCRequest.self, from: Data(old.utf8)).isQuery, nil, "an older CLI still works")
+    }
+
+    private mutating func testReadForAI() throws {
+        let context = TerminalContextHint(terminalKind: .iterm2, explicitContextID: "iterm2:A")
+        expectEqual(
+            try CLIParser.parse(arguments: ["--for-ai"], context: context),
+            .readForAI(IPCRequest(command: .readForAI, focus: false, context: context)), "the tab is found from the context"
+        )
+        for arguments in [["--for-ai", "text"], ["--for-ai", "--tab", "active"], ["--page", "2", "--for-ai"], ["-p", "--for-ai"]] {
+            expect((try? CLIParser.parse(arguments: arguments, context: context)) == nil, "\(arguments) is refused")
+        }
+
+        var store = MemoSessionStore()
+        store.updateSession(MemoSession(contextID: "iterm2:A", pages: [MemoPage(text: "一\n二")]))
+        store.updateSession(MemoSession(
+            contextID: "iterm2:B", pages: [MemoPage(text: "調査"), MemoPage(text: " \n"), MemoPage(text: "下書き")], activePageIndex: 2
+        ))
+        let secret = "sk-ant-api03-" + String(repeating: "aB3dE5fG7h", count: 9)
+        store.updateSession(MemoSession(contextID: "iterm2:S", pages: [MemoPage(text: secret), MemoPage(text: "本文")]))
+        store.updateSession(MemoSession(contextID: "iterm2:C"))
+        store.activeContextID = "iterm2:B"
+        func answer(_ contextID: String?, privacy: Bool = false) -> IPCResponse {
+            store.answerForAI(contextID: contextID, isPrivacyModeOn: privacy)
+        }
+        expectEqual(answer("iterm2:A").text, "一\n二", "a single page is printed as it is")
+        expectEqual(
+            answer("iterm2:B").text,
+            L10n.tr(ja: "## ページ 1\n\n調査\n\n## ページ 3（表示中）\n\n下書き", en: "## Page 1\n\n調査\n\n## Page 3 (shown)\n\n下書き"),
+            "pages keep their numbers, and blank ones are left out"
+        )
+        let withSecret = answer("iterm2:S").text ?? ""
+        expect(!withSecret.contains(secret) && withSecret.contains("本文"), "a page with a secret is left out")
+        expect(!answer(nil).ok && answer(nil).text == nil, "an unknown tab is never replaced with the active one")
+        expect(!answer("iterm2:A", privacy: true).ok && answer("iterm2:A", privacy: true).text == nil, "nothing in Privacy Mode")
+        for contextID in ["iterm2:C", "iterm2:none"] {
+            expect(answer(contextID).ok && answer(contextID).text == nil && answer(contextID).message != nil, "\(contextID) has no memo")
+        }
+
+        expectEqual(store.session(for: "iterm2:A")?.refusalForAI, nil, "memos can be read by default")
+        guard var hidden = store.session(for: "iterm2:B") else { return expect(false, "no session") }
+        hidden.isHiddenFromAI = true
+        store.updateSession(hidden)
+        expect(!answer("iterm2:B").ok && answer("iterm2:B").text == nil, "a hidden memo is refused")
+        let report = store.report(for: "iterm2:B", includesText: true)
+        expect(report?.pages == nil && report?.isHiddenFromAI == true, "JSON says that it is hidden, without the text")
+        expectEqual(store.report(for: "iterm2:A", includesText: true)?.isHiddenFromAI, nil, "other memos do not have the item")
+        let releasing: [MemoCommand] = [.print, .copy, .export, .archive, .readForAI]
+        expect(releasing.allSatisfy(\.releasesText), "every command that releases text checks the setting")
+        expect(![MemoCommand.open, .clear, .list, .restore].contains(where: \.releasesText), "other commands still work")
+    }
+
+    private mutating func testHiddenFromAIIsKept() throws {
+        let now = Date()
+        func session(_ id: String, _ text: String, hidden: Bool) -> MemoSession {
+            MemoSession(contextID: id, pages: [MemoPage(text: text)], updatedAt: now, isHiddenFromAI: hidden)
+        }
+        func saved(_ sessions: [MemoSession]) throws -> [SavedMemo] {
+            let memos = MemoArchiver.savedMemos(from: sessions, retention: .sevenDays, now: now) { _ in nil }
+            return try JSONDecoder().decode([SavedMemo].self, from: JSONEncoder().encode(memos))
+        }
+        let memos = try saved([session("iterm2:A", "秘密", hidden: true), session("iterm2:B", "普通", hidden: false)])
+        let restored = MemoArchiver.restoredMemos(from: memos, retention: .sevenDays, now: now).map(\.session)
+        expectEqual(restored.map(\.isHiddenFromAI), [true, false], "kept after a restart")
+        expectEqual(try saved([session("iterm2:C", "", hidden: true)]).count, 1, "a tab stays hidden after its memo is cleared")
+        expectEqual(try saved([session("iterm2:C", "", hidden: false)]).count, 0, "other blank memos are not saved")
+        let plain = String(decoding: try JSONEncoder().encode(SavedMemo(session: session("iterm2:B", "普通", hidden: false), terminal: nil)), as: UTF8.self)
+        expect(!plain.contains("isHiddenFromAI"), "files written by an older version have no such item, and can still be read")
+
+        var store = MemoSessionStore()
+        store.updateSession(session("iterm2:A", "秘密", hidden: true))
+        store.clearSession(for: "iterm2:A")
+        expectEqual(store.session(for: "iterm2:A")?.isHiddenFromAI, true, "clearing keeps it")
+        store.resetSession("iterm2:A")
+        expectEqual(store.session(for: "iterm2:A")?.isHiddenFromAI, true, "finishing keeps it")
+
+        store.updateSession(session("iterm2:A", "秘密", hidden: true))
+        store.updateSession(session("iterm2:B", "普通", hidden: false))
+        guard let page = store.session(for: "iterm2:A")?.currentPage.id else { return expect(false, "no page") }
+        _ = store.movePage(page, from: "iterm2:A", to: "iterm2:B")
+        expectEqual(store.session(for: "iterm2:B")?.isHiddenFromAI, true, "moving a page hides the other memo too")
+
+        store.updateSession(session("iterm2:D", "秘密", hidden: true))
+        store.updateSession(session("iterm2:E", "普通", hidden: false))
+        guard let detached = store.detachSession("iterm2:D") else { return expect(false, "not detached") }
+        expectEqual(store.session(for: detached)?.isHiddenFromAI, true, "closing the tab keeps it")
+        _ = store.attachDetachedSession(detached, to: "iterm2:E")
+        expectEqual(store.session(for: "iterm2:E")?.isHiddenFromAI, true, "restoring into a memo hides it")
+
+        var deleted = DeletedMemoHistory()
+        deleted.record(session("iterm2:F", "秘密", hidden: true))
+        store.updateSession(session("iterm2:G", "普通", hidden: false))
+        _ = store.restoreDeletedMemo(deleted.items[0], to: "iterm2:G")
+        expectEqual(store.session(for: "iterm2:G")?.isHiddenFromAI, true, "so does bringing back a deleted memo")
     }
 
     private mutating func testMemoReport() throws {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Let the AI read your memo**: `quick-memo --for-ai` prints every page of the memo for the tab the AI CLI is in. If the tab cannot be identified, it prints nothing instead of using another tab's memo. Nothing is handed over in Privacy Mode, and pages containing a secret are left out. With the skill in `skills/quickmemo`, Claude Code runs it when you say "look at my memo".
+- **Hide This Memo from AI** in the memo's **⋯** menu: `--for-ai`, `--print`, `--copy`, `--export`, `--done`, `--find`, and `--save-template` no longer hand over that memo's text. Saved files, iCloud copies, and notes are not protected by this.
+- **Keyboard shortcut list**: press `⌘/` in a memo, or choose **Keyboard Shortcuts** in the **⋯** menu, to see every shortcut, including your own shortcut for opening the memo. You can also add a button for it at the top right under **Choose Buttons…**.
+
 ## [0.13.1] - 2026-12-30
 
 ### Fixed

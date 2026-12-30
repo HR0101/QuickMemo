@@ -159,6 +159,16 @@ public enum MemoCommand: String, Codable, Sendable {
     case ping
     /// AI CLI が処理を始めたか終えたことを知らせる．
     case agent
+    /// AI CLI が，自分のいるタブのメモを読む．
+    case readForAI
+
+    /// メモの文章を，コマンドを実行した側やファイル，クリップボードに渡すか．
+    public var releasesText: Bool {
+        switch self {
+        case .print, .copy, .export, .archive, .readForAI: return true
+        case .open, .toggle, .hide, .clear, .setPin, .list, .search, .restore, .undelete, .quit, .ping, .agent: return false
+        }
+    }
 }
 
 /// 復元するメモが，タブの最大のページ数に入り切らないときの扱い．
@@ -240,6 +250,9 @@ public struct IPCRequest: Codable, Sendable, Equatable {
 }
 
 public struct IPCResponse: Codable, Sendable, Equatable {
+    /// 知らないコマンドへの答え．以前の版のアプリも同じ文を返すため，変えない．
+    public static let unknownRequestMessage = "Invalid IPC request"
+
     public var ok: Bool
     public var message: String?
     public var text: String?
@@ -382,6 +395,8 @@ public struct MemoSession: Sendable, Equatable {
     public var isExcludedFromSaving: Bool
     /// 秘密の情報を含んでいても保存してよいと，利用者が選んだか．
     public var allowsSecrets: Bool
+    /// AI に見せないか．AI はどのコマンドも実行できるため，文章を渡すすべてのコマンドを断る．
+    public var isHiddenFromAI: Bool
     /// Markdown を整形して表示する閲覧モードか．
     public var isViewMode: Bool
     /// iCloud Drive に書き出したファイルの名前．タブとの結び付きが変わっても引き継ぐ．
@@ -410,6 +425,7 @@ public struct MemoSession: Sendable, Equatable {
         updatedAt: Date = Date(),
         isExcludedFromSaving: Bool = false,
         allowsSecrets: Bool = false,
+        isHiddenFromAI: Bool = false,
         isViewMode: Bool = false,
         cloudFileName: String? = nil,
         cloudDigest: String? = nil,
@@ -430,6 +446,7 @@ public struct MemoSession: Sendable, Equatable {
         self.updatedAt = updatedAt
         self.isExcludedFromSaving = isExcludedFromSaving
         self.allowsSecrets = allowsSecrets
+        self.isHiddenFromAI = isHiddenFromAI
         self.isViewMode = isViewMode
         self.cloudFileName = cloudFileName
         self.cloudDigest = cloudDigest
@@ -610,6 +627,7 @@ public struct MemoSessionStore: Sendable {
             updatedAt: source.updatedAt,
             isExcludedFromSaving: source.isExcludedFromSaving,
             allowsSecrets: source.allowsSecrets,
+            isHiddenFromAI: source.isHiddenFromAI,
             isViewMode: source.isViewMode,
             cloudFileName: source.cloudFileName,
             cloudDigest: source.cloudDigest,
@@ -630,7 +648,7 @@ public struct MemoSessionStore: Sendable {
     }
 
     /// 終わったメモを空の 1 ページに戻して閉じる．
-    /// タブは使い続けるため，色や最前面表示に加え，「保存しない」の指定も残す．
+    /// タブは使い続けるため，色や最前面表示に加え，「保存しない」と「AI に見せない」の指定も残す．
     public mutating func resetSession(_ contextID: String) {
         guard var existing = sessions[contextID] else { return }
         existing.pages = [MemoPage()]
@@ -883,6 +901,8 @@ public enum CLIAction: Sendable, Equatable {
     case query(IPCRequest, format: QueryFormat)
     /// フックからの知らせ．起動していなければ何もせず，成功したときは何も表示しない．
     case notify(IPCRequest)
+    /// AI CLI がメモを読む．QuickMemo が起動していなくても，起動しない．
+    case readForAI(IPCRequest)
     case listTemplates(asJSON: Bool = false)
     /// 現在のページの本文を request で取得し，テンプレートとして保存する．
     case saveTemplate(name: String, overwrite: Bool, request: IPCRequest)
@@ -1064,6 +1084,11 @@ public enum CLIParser {
                 }
                 // フックは，続く引数や標準入力で詳しい情報を渡すことがある．メモに書く文章ではないため，読まない．
                 return .notify(IPCRequest(command: .agent, focus: false, agentState: state, context: context))
+            case "--for-ai":
+                guard arguments.count == 1 else {
+                    throw CLIParseError("\(arg) prints the whole memo of the current tab. It takes no text or other options.")
+                }
+                return .readForAI(IPCRequest(command: .readForAI, focus: false, context: context))
             case "--completions":
                 let name = try value("zsh, bash, or fish")
                 guard let shell = CompletionShell(rawValue: name) else {
@@ -1387,6 +1412,8 @@ public enum CLIParser {
               --status           Print current tab's open and completed task counts (nothing without a memo)
               --json             Print JSON with --list, --status, --print, --find, or --templates
               --agent <state>    Tell QuickMemo that the AI CLI in this tab is running, done, or idle (for hooks)
+              --for-ai           Print every page of current tab's memo for an AI CLI
+                                 (refused if the tab is unknown or the memo is hidden from AI)
               --tab <id>         With --status or --print --json: another tab, or "active" for the last used one
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27

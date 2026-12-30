@@ -64,6 +64,7 @@ extension MemoSessionStore {
             target.pages += pages
         }
         target.isExcludedFromSaving = target.isExcludedFromSaving || memo.session.isExcludedFromSaving
+        target.isHiddenFromAI = target.isHiddenFromAI || memo.session.isHiddenFromAI
         target.updatedAt = Date()
         updateSession(target)
         return .attached

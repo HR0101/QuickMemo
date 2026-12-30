@@ -96,7 +96,7 @@ enum MainMenuBuilder {
         editMenu.addItem(.separator())
 
         let findItem = NSMenuItem(
-            title: L10n.tr(ja: "検索…", en: "Find…"),
+            title: L10n.tr(ja: "このページを検索…", en: "Find in This Page…"),
             action: #selector(NSTextView.performFindPanelAction(_:)),
             keyEquivalent: "f"
         )
@@ -133,6 +133,13 @@ enum MainMenuBuilder {
         )
         historyItem.target = controller
         memoMenu.addItem(historyItem)
+        let shortcutsItem = NSMenuItem(
+            title: HeaderItem.shortcuts.displayName,
+            action: #selector(MemoWindowController.toggleShortcutList),
+            keyEquivalent: "/"
+        )
+        shortcutsItem.target = controller
+        memoMenu.addItem(shortcutsItem)
         memoMenu.addItem(.separator())
 
         let sendPasteItem = NSMenuItem(

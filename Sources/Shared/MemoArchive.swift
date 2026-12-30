@@ -100,6 +100,8 @@ public struct SavedMemo: Codable, Sendable, Equatable {
     public var customName: String?
     /// 最後にターミナルへ送ったときの，Git の状態．
     public var sentState: GitState?
+    /// AI に見せないか．指定したメモだけに書く．
+    public var isHiddenFromAI: Bool?
 
     public init(session: MemoSession, terminal: TerminalOwner?) {
         contextID = session.contextID
@@ -115,6 +117,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
         cloudDigest = session.cloudDigest
         customName = session.customName
         sentState = session.sentState
+        isHiddenFromAI = session.isHiddenFromAI ? true : nil
     }
 
     func makeSession(contextID: String) -> MemoSession {
@@ -126,6 +129,7 @@ public struct SavedMemo: Codable, Sendable, Equatable {
             isPinnedOnTop: isPinnedOnTop,
             colorTag: colorTag,
             updatedAt: updatedAt,
+            isHiddenFromAI: isHiddenFromAI ?? false,
             isViewMode: isViewMode ?? false,
             cloudFileName: cloudFileName,
             cloudDigest: cloudDigest,
@@ -151,7 +155,7 @@ public enum MemoArchiver {
     public static let detachedPrefix = "saved:"
     private static let detachedIDLength = 8
 
-    /// 書き出す対象を選ぶ．保存しないと指定されたメモと，期限切れのメモは含めない．空のメモは，名前を付けたものだけを残す．
+    /// 書き出す対象を選ぶ．保存しないと指定されたメモと，期限切れのメモは含めない．空のメモは，名前や「AI に見せない」を指定したものだけを残す．
     public static func savedMemos(
         from sessions: [MemoSession],
         retention: MemoRetention,
@@ -160,7 +164,7 @@ public enum MemoArchiver {
     ) -> [SavedMemo] {
         guard retention.isEnabled else { return [] }
         return sessions
-            .filter { ($0.isSavable || hasOnlyName($0)) && !retention.isExpired(updatedAt: $0.updatedAt, now: now) }
+            .filter { ($0.isSavable || hasOnlyTabSettings($0)) && !retention.isExpired(updatedAt: $0.updatedAt, now: now) }
             .sorted { $0.contextID < $1.contextID }
             .map { SavedMemo(session: $0, terminal: terminal($0.contextID)) }
     }
@@ -189,13 +193,13 @@ public enum MemoArchiver {
                     )
                 }
                 let session = memo.makeSession(contextID: makeDetachedID())
-                // 名前だけを残したメモは，元のタブがなければ使えない．
+                // タブへの指定だけを残したメモは，元のタブがなければ使えない．
                 return session.hasText ? RestoredMemo(session: session) : nil
             }
     }
 
-    private static func hasOnlyName(_ session: MemoSession) -> Bool {
-        session.customName != nil && !session.hasText && !session.isExcludedFromSaving
+    private static func hasOnlyTabSettings(_ session: MemoSession) -> Bool {
+        (session.customName != nil || session.isHiddenFromAI) && !session.hasText && !session.isExcludedFromSaving
     }
 
     public static func isDetached(_ contextID: String) -> Bool {

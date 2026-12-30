@@ -30,7 +30,9 @@ public struct TabReport: Codable, Sendable, Equatable {
     public var stage: PromptProgress.Stage?
     /// AI CLI が処理を始めたか，終えた時刻．
     public var stageSince: Date?
-    /// 文章は長くなることがあるため，1 つのタブを指定して求めたときだけ含める．
+    /// AI に見せないメモだけ true にし，ほかのメモでは項目を省く．
+    public var isHiddenFromAI: Bool?
+    /// 文章は長くなることがあるため，1 つのタブを指定して求めたときだけ含める．AI に見せないメモでは含めない．
     public var pages: [Page]?
 
     /// - Parameter pageNumber: 含めるページ．省略するとすべてのページ．
@@ -64,7 +66,8 @@ public struct TabReport: Codable, Sendable, Equatable {
         )
         stage = progress?.stage
         stageSince = progress?.since
-        self.pages = includesText ? pages.filter { pageNumber == nil || $0.number == pageNumber } : nil
+        isHiddenFromAI = session.isHiddenFromAI ? true : nil
+        self.pages = includesText && !session.isHiddenFromAI ? pages.filter { pageNumber == nil || $0.number == pageNumber } : nil
     }
 
     /// ステータスバーなどに置く，短い 1 行．何も書かれておらず，処理中でもなければ nil．
@@ -97,6 +100,65 @@ extension MemoSessionStore {
         return TabReport(
             session: session, isActive: contextID == activeContextID, includesText: includesText, pageNumber: pageNumber
         )
+    }
+}
+
+extension MemoSession {
+    /// AI に渡す文章．番号で話せるよう，複数のページを使っているメモには，番号と表示中のページを添える．
+    /// 秘密の情報を含むページは，あることだけを伝える．文字がなければ nil．
+    var textForAI: String? {
+        guard hasText else { return nil }
+        let bodies = pages.map { page in
+            page.secret.map {
+                L10n.tr(
+                    ja: "（\($0.displayName)を含む可能性があるため，このページは渡していません）",
+                    en: "(This page was left out because it may contain a \($0.displayName))"
+                )
+            } ?? page.text
+        }
+        guard pages.count > 1 else { return bodies[0] }
+        return pages.indices.filter { !pages[$0].text.allSatisfy(\.isWhitespace) }.map { index in
+            let shown = index == activePageIndex ? L10n.tr(ja: "（表示中）", en: " (shown)") : ""
+            return "## " + L10n.tr(ja: "ページ \(index + 1)", en: "Page \(index + 1)") + shown + "\n\n" + bodies[index]
+        }.joined(separator: "\n\n")
+    }
+
+    /// 「AI に見せない」のために，コマンドで文章を渡せない理由．渡してよければ nil．
+    public var refusalForAI: String? {
+        guard isHiddenFromAI else { return nil }
+        return L10n.tr(
+            ja: "このメモは「AI に見せない」に設定されているため，コマンドでは読めません．変えるには，メモの「⋯」を使ってください",
+            en: "This memo is hidden from AI, so commands cannot read it. To change that, use the memo's ⋯ menu"
+        )
+    }
+}
+
+extension MemoSessionStore {
+    /// AI CLI に渡すメモ．
+    /// - Parameter contextID: AI CLI のいるタブ．特定できなければ nil にし，ほかのタブで代用しない．
+    public func answerForAI(contextID: String?, isPrivacyModeOn: Bool) -> IPCResponse {
+        guard !isPrivacyModeOn else {
+            return IPCResponse(ok: false, message: L10n.tr(
+                ja: "プライバシーモードのため，メモを渡していません．メニューバーの QuickMemo から解除できます",
+                en: "Privacy Mode is on, so the memo was not read. Turn it off from QuickMemo in the menu bar"
+            ))
+        }
+        guard let contextID else {
+            return IPCResponse(ok: false, message: L10n.tr(
+                ja: "どのタブのメモか特定できないため，読みませんでした．原因は quick-memo doctor で調べられます",
+                en: "Cannot tell which tab this is, so no memo was read. Run quick-memo doctor to find out why"
+            ))
+        }
+        let session = session(for: contextID)
+        if let refusal = session?.refusalForAI {
+            return IPCResponse(ok: false, message: refusal, contextID: contextID)
+        }
+        guard let text = session?.textForAI else {
+            return IPCResponse(
+                ok: true, message: L10n.tr(ja: "このタブにメモはありません", en: "This tab has no memo"), contextID: contextID
+            )
+        }
+        return IPCResponse(ok: true, text: text, contextID: contextID)
     }
 }
 
