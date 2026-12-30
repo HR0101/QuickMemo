@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.16.0] - 2026-12-31
 
 ### Added
 - Keys for PyPI, Docker, SendGrid, DigitalOcean, Databricks, Shopify, Notion, Linear, Atlassian, Groq, xAI, Replicate, Perplexity, and Google OAuth are recognized as secrets.
