@@ -230,6 +230,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var contextID: String?
     public var label: String?
     public var exportPath: String?
+    /// すべてのメモを書き出したときの，それぞれの場所．
+    public var exportPaths: [String]?
     public var sessions: [SessionSummary]?
     public var searchResults: [MemoSearchResult]?
     /// 問い合わせへの答え．問い合わせに対応する前のアプリは，何も入れない．
@@ -248,6 +250,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         contextID: String? = nil,
         label: String? = nil,
         exportPath: String? = nil,
+        exportPaths: [String]? = nil,
         sessions: [SessionSummary]? = nil,
         searchResults: [MemoSearchResult]? = nil,
         tabs: [TabReport]? = nil,
@@ -262,6 +265,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.contextID = contextID
         self.label = label
         self.exportPath = exportPath
+        self.exportPaths = exportPaths
         self.sessions = sessions
         self.searchResults = searchResults
         self.tabs = tabs
@@ -848,6 +852,7 @@ public enum CLIAction: Sendable, Equatable {
     case deleteTemplate(name: String)
     /// QuickMemo の状態を調べる．
     case diagnose(copies: Bool)
+    case completions(CompletionShell)
     case help
     case version
 }
@@ -1000,6 +1005,12 @@ public enum CLIParser {
                 saveTemplateName = try value("a template name")
             case "--delete-template":
                 deleteTemplateName = try value("a template name")
+            case "--completions":
+                let name = try value("zsh, bash, or fish")
+                guard let shell = CompletionShell(rawValue: name) else {
+                    throw CLIParseError("Unknown shell '\(name)'. Use zsh, bash, or fish.")
+                }
+                return .completions(shell)
             case "-h", "--help":
                 return .help
             case "-v", "--version":
@@ -1071,6 +1082,13 @@ public enum CLIParser {
                 textParts.append(arg)
             }
             index += 1
+        }
+
+        // アプリの作業フォルダは違う場所なので，コマンドを実行したフォルダからの場所として渡す．
+        if let path = exportPath, !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~"),
+           let folder = context?.workingDirectory
+        {
+            exportPath = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(path).standardizedFileURL.path
         }
 
         guard overflow == nil || shouldRestore else {
@@ -1160,7 +1178,9 @@ public enum CLIParser {
         }
         if shouldExport {
             return .request(
-                IPCRequest(command: .export, pageIndex: pageIndex, exportPath: exportPath, context: context)
+                IPCRequest(
+                    command: .export, all: allTabs ? true : nil, pageIndex: pageIndex, exportPath: exportPath, context: context
+                )
             )
         }
         if hide {
@@ -1295,7 +1315,7 @@ public enum CLIParser {
               --page <1..5>      Target sub-page (1..5) in the current terminal tab
               --color <name>     Set tab color tag (none, blue, green, amber, red, purple)
               --name <text>      Name this tab in QuickMemo (use "" to go back to the terminal's name)
-              --export [path]    Export current tab's memo to a Markdown file
+              --export [path]    Export current tab's memo to a Markdown file (with -a: every tab's, to a folder)
               --done             Append current tab's memo to your note folder, then clear it
           -c, --clear            Clear current tab's memo (combine with -a/--all or -o)
           -o, --open             Open window when combined with --clear
@@ -1304,7 +1324,7 @@ public enum CLIParser {
           -p, --print            Print current tab's memo text to stdout
           -y, --copy             Copy current tab's memo text to clipboard
           -l, --list             List tabs with active temporary memos
-          -a, --all              Apply --clear to all tabs
+          -a, --all              Apply --clear or --export to all tabs
               --status           Print current tab's open and completed task counts (nothing without a memo)
               --json             Print JSON with --list, --status, --print, --find, or --templates
               --tab <id>         With --status or --print --json: another tab, or "active" for the last used one
@@ -1314,7 +1334,8 @@ public enum CLIParser {
               --merge            With --restore: append pages over the 5-page limit to the last page
               --keep-rest        With --restore: move only the pages that fit and keep the rest saved
               --undelete         Bring back the last cleared or deleted memo, until QuickMemo quits
-              --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
+              --no-save          Keep current tab's memo off the disk until QuickMemo quits
+              --allow-save       Let current tab's memo be saved again
               --template <name>  Insert a prompt template into the current page
                                  ({{cwd}}, {{branch}}, {{git_status}}, {{git_diff_stat}}, {{clipboard}},
                                  {{date}}, and {{time}} are filled in; $CURSOR sets the cursor)
@@ -1324,9 +1345,10 @@ public enum CLIParser {
               --pin              Keep current tab's memo window always on top
               --unpin            Disable always-on-top for current tab
               --no-focus         Open/update without stealing focus from terminal
-          -,  --stdin            Read text from stdin and append to current tab's memo
+          -, --stdin             Read text from stdin and append to current tab's memo
           doctor                 Check permissions, the connection, and this terminal (--copy: copy without private details)
           -q, --quit             Quit QuickMemo (discards all memos unless saving is on)
+              --completions <shell>    Print a completion script for zsh, bash, or fish
           -h, --help             Show this help message
           -v, --version          Show version
 

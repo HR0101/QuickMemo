@@ -56,13 +56,15 @@ make install
 
 `~/.local/bin` に `quick-memo`・`memo`・`m` をリンクします。`m` が不要なら `./scripts/install.sh --no-short-alias` を使ってください。
 
-**配布ファイルから**: [Releases](https://github.com/HR0101/QuickMemo/releases) の zip を展開し、中の `./install.sh` を実行します。ブロックされたときは、次のコマンドで許可します。
+**配布ファイルから**: [Releases](https://github.com/HR0101/QuickMemo/releases) の zip と `.sha256` を同じフォルダに入れ、`shasum -a 256 -c *.sha256` で壊れていないことを確かめてから展開し、中の `./install.sh` を実行します。ブロックされたときは、次のコマンドで許可します。
 
 ```bash
 xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo
 ```
 
-`make install` と `install.sh` を使う場合は、`~/.local/bin` に PATH を通してください。Homebrew に切り替えるときは、`~/.local/bin` の 3 つのコマンドを先に削除してください。
+`make install` と `install.sh` を使う場合は、`~/.local/bin` に PATH を通してください。取り除くときや、Homebrew に切り替えるときは、QuickMemo を終了してから `uninstall.sh` を実行します（ソースからなら `./scripts/uninstall.sh`）。保存したメモと設定は残り、`--delete-data` を付けると削除します。
+
+コマンドの補完は、Homebrew では自動で入ります。ほかの入れ方では[設定が必要です](docs/usage.ja.md#コマンドを補完する)。
 
 </details>
 

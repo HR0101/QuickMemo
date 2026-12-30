@@ -9,6 +9,8 @@ APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
 BIN_DIR="$ROOT_DIR/bin"
 ARCHS="${ARCHS:-universal}"
+# 配布用に署名するときだけ，Developer ID Application 証明書の名前を指定する．指定しなければアドホック署名にする．
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$BIN_DIR"
 
@@ -39,6 +41,7 @@ APP_SOURCES=(
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
   "$ROOT_DIR/Sources/Shared/MemoReport.swift"
   "$ROOT_DIR/Sources/Shared/Diagnostics.swift"
+  "$ROOT_DIR/Sources/Shared/CLICompletions.swift"
   "$ROOT_DIR/Sources/Shared/SendQueue.swift"
   "$ROOT_DIR/Sources/Shared/ChecklistTidy.swift"
   "$ROOT_DIR/Sources/Shared/MarkdownEditing.swift"
@@ -84,6 +87,7 @@ CLI_SOURCES=(
   "$ROOT_DIR/Sources/Shared/ChecklistOutline.swift"
   "$ROOT_DIR/Sources/Shared/MemoReport.swift"
   "$ROOT_DIR/Sources/Shared/Diagnostics.swift"
+  "$ROOT_DIR/Sources/Shared/CLICompletions.swift"
   "$ROOT_DIR/Sources/Shared/PromptTemplates.swift"
   "$ROOT_DIR/Sources/Shared/GitReader.swift"
   "$ROOT_DIR/Sources/Shared/GitLocation.swift"
@@ -143,7 +147,6 @@ cp -R "$ROOT_DIR/Resources/en.lproj" "$APP_RESOURCES/en.lproj"
 cp -R "$ROOT_DIR/Resources/ja.lproj" "$APP_RESOURCES/ja.lproj"
 # テーマの書体と，そのライセンス文．
 cp -R "$ROOT_DIR/Resources/Fonts" "$APP_RESOURCES/Fonts"
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 echo "Building quick-memo CLI ($ARCHS)..."
 if [[ "$ARCHS" == "universal" ]]; then
@@ -157,6 +160,18 @@ else
 fi
 
 chmod +x "$APP_MACOS/QuickMemo" "$BIN_DIR/quick-memo"
+
+if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+  codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+else
+  # 公証には Hardened Runtime とタイムスタンプが必要．ターミナルを操作するための権限も付ける．
+  codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" \
+    --identifier io.github.hr0101.quickmemo.cli "$BIN_DIR/quick-memo"
+  codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" \
+    --entitlements "$ROOT_DIR/Resources/QuickMemo.entitlements" "$APP_BUNDLE"
+  codesign --verify --strict --verbose=2 "$APP_BUNDLE" "$BIN_DIR/quick-memo"
+fi
+
 echo "Build complete:"
 echo "  App: $APP_BUNDLE ($(lipo -archs "$APP_MACOS/QuickMemo"))"
 echo "  CLI: $BIN_DIR/quick-memo ($(lipo -archs "$BIN_DIR/quick-memo"))"

@@ -193,6 +193,10 @@ private func report(_ response: IPCResponse, for request: IPCRequest) -> Int32 {
         formatSessionsList(response.sessions ?? [])
     case .search where response.ok:
         formatSearchResults(response.searchResults ?? [])
+    case .export where response.exportPaths != nil:
+        // 一部だけ書き出せたときも，書き出せた場所を表示する．
+        response.exportPaths?.forEach { print($0) }
+        if let message = response.message { fputs("\(message)\n", stderr) }
     case .export where response.ok, .archive where response.ok:
         if let path = response.exportPath { print(path) }
     case .export:
@@ -308,6 +312,9 @@ private func runCLI() -> Int32 {
         return 0
     case .diagnose(let copies):
         return Doctor(executable: currentExecutableURL(), app: resolveAppBundleURL(), terminal: context).run(copies: copies)
+    case .completions(let shell):
+        print(CLICompletions.script(for: shell), terminator: "")
+        return 0
     case .listTemplates(let asJSON):
         if asJSON {
             return printJSON { try MemoJSON.templates(templates.names()) }

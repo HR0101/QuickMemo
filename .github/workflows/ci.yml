@@ -29,6 +29,11 @@ jobs:
           ./bin/quick-memo --version
           ./bin/quick-memo --help >/dev/null
 
+      - name: Check shell completions
+        run: |
+          brew install --quiet fish
+          bash scripts/verify-completions.sh bin/quick-memo
+
   verify-cask:
     runs-on: macos-15
     timeout-minutes: 20

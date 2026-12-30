@@ -11,9 +11,15 @@
 - **`m doctor`** checks versions, the signature, file permissions, the connection to QuickMemo, the terminal, and Automation permission, and says how to fix problems. `--copy` copies the result without paths, your user name, or tab IDs. To write just the word "doctor" in a memo, use `m -- doctor`.
 - **Help with Automation permission**: when QuickMemo is not allowed to control the terminal, the memo says so instead of only copying the text, and the warning in the menu bar explains how to fix it.
 - **First steps** are shown in an empty memo until you send text for the first time.
+- **Shell completion** for zsh, bash, and fish: options, colors, page numbers, and template names. Homebrew installs it; otherwise see `quick-memo --completions`.
+- **Export every memo**: `m --export --all [folder]` saves each tab's memo to its own file without overwriting anything.
+- **`uninstall.sh`** removes what `install.sh` installed. Saved memos and settings are kept unless you add `--delete-data`.
 
 ### Changed
 - **Memos stay visible when you switch to Finder**, so that you can drag files into them. Switching to any other app still hides them.
+
+### Fixed
+- `m --export` with a relative path now saves in the folder you ran it from.
 
 ## [0.12.0] - 2026-12-29
 

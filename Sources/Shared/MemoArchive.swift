@@ -248,6 +248,17 @@ public enum PrivateFile {
         try write(Data(text.utf8), to: destination)
     }
 
+    /// まだ使われていないファイル名．同じ名前があれば「名前 2」のように番号を付ける．
+    public static func unusedURL(in folder: URL, base: String, pathExtension: String = "md") -> URL {
+        var candidate = folder.appendingPathComponent("\(base).\(pathExtension)")
+        var number = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base) \(number).\(pathExtension)")
+            number += 1
+        }
+        return candidate
+    }
+
     /// 書き込み中の異常終了で残った一時ファイルを消す．
     /// `legacyName` には，v0.5.2 以前の一時ファイル名に使われていた元のファイル名を渡す．
     public static func removeTemporaryFiles(in directory: URL, legacyName: String) {

@@ -56,13 +56,15 @@ make install
 
 This links `quick-memo`, `memo`, and `m` into `~/.local/bin`. If you don't want `m`, run `./scripts/install.sh --no-short-alias` instead.
 
-**From a release archive**: unzip the file from [Releases](https://github.com/HR0101/QuickMemo/releases) and run `./install.sh` inside it. If macOS blocks the app, allow it with:
+**From a release archive**: download the zip and its `.sha256` file from [Releases](https://github.com/HR0101/QuickMemo/releases) into the same folder, and run `shasum -a 256 -c *.sha256` to check that the download is intact. Then unzip it and run `./install.sh` inside it. If macOS blocks the app, allow it with:
 
 ```bash
 xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-memo
 ```
 
-With `make install` and `install.sh`, `~/.local/bin` must be in your `PATH`. If you switch to Homebrew later, remove those three commands from `~/.local/bin` first.
+With `make install` and `install.sh`, `~/.local/bin` must be in your `PATH`. To remove QuickMemo or switch to Homebrew, quit it and run `uninstall.sh` (`./scripts/uninstall.sh` in the source folder). Saved memos and settings are kept unless you add `--delete-data`.
+
+Homebrew also installs shell completions. With the other methods, [set them up yourself](docs/usage.md#completing-commands).
 
 </details>
 

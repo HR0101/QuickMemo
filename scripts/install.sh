@@ -106,6 +106,15 @@ if [[ "$CREATE_SHORT_ALIAS" -eq 1 ]]; then
   link_alias "m"
 fi
 
+# 2 か所に入れると，PATH の順番によって古い版が動くことがある．
+for other in /opt/homebrew/bin/quick-memo /usr/local/bin/quick-memo; do
+  if [[ -e "$other" && "$(dirname "$other")" != "$INSTALL_DIR" ]]; then
+    echo ""
+    echo "Warning: another quick-memo is installed at $other."
+    echo "Remove one of them (for Homebrew: brew uninstall --cask quickmemo)."
+  fi
+done
+
 if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
   echo ""
   echo "Note: $INSTALL_DIR is not currently in your PATH."

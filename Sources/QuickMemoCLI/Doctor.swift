@@ -43,6 +43,7 @@ struct Doctor {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         facts.systemVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         facts.installation = installation
+        facts.otherCommands = otherCommands
         facts.app = app.map(appFacts)
         facts.connection = connection
         facts.privateItems = privateItems
@@ -57,6 +58,21 @@ struct Doctor {
         let root = executable.deletingLastPathComponent().deletingLastPathComponent()
         let source = root.appendingPathComponent("Sources/Shared/IPCProtocol.swift")
         return FileManager.default.fileExists(atPath: source.path) ? .source : .archive
+    }
+
+    /// 同じファイルを指すリンクは除く．
+    private var otherCommands: [String] {
+        guard let executable else { return [] }
+        let folders = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+        var found: [String] = []
+        for folder in folders {
+            let path = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("quick-memo").path
+            guard FileManager.default.isExecutableFile(atPath: path), !found.contains(path),
+                  URL(fileURLWithPath: path).resolvingSymlinksInPath().path != executable.path
+            else { continue }
+            found.append(path)
+        }
+        return found
     }
 
     private func appFacts(_ url: URL) -> DiagnosticFacts.App {

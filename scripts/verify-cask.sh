@@ -98,6 +98,15 @@ brew install --cask "$CASK"
 for name in "${COMMANDS[@]}"; do
   [[ -x "$BREW_BIN/$name" ]] || fail "$name was not linked"
 done
+COMPLETIONS=(
+  etc/bash_completion.d/quick-memo
+  share/fish/vendor_completions.d/quick-memo.fish
+  share/fish/vendor_completions.d/m.fish
+  share/zsh/site-functions/_quick-memo
+)
+for file in "${COMPLETIONS[@]}"; do
+  [[ -s "$(brew --prefix)/$file" ]] || fail "the completion $file was not linked"
+done
 
 echo "==> Launch"
 check_launch
@@ -114,6 +123,9 @@ brew uninstall "${UNINSTALL_OPTIONS[@]}" "$CASK"
 [[ ! -e "$APP_DIR/QuickMemo.app" ]] || fail "QuickMemo.app was left behind"
 for name in "${COMMANDS[@]}"; do
   [[ ! -L "$BREW_BIN/$name" ]] || fail "$name was left behind"
+done
+for file in "${COMPLETIONS[@]}"; do
+  [[ ! -L "$(brew --prefix)/$file" ]] || fail "the completion $file was left behind"
 done
 if pgrep -f "$APP_DIR/QuickMemo.app" >/dev/null; then fail "QuickMemo is still running after uninstall"; fi
 
