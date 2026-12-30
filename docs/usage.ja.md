@@ -47,6 +47,9 @@ AI CLI の中では先頭に `!` を付けます。普通のシェルでは `!` 
 | `-p, --print` | 現在のタブのメモを標準出力へ出力 |
 | `-y, --copy` | 現在のタブのメモをクリップボードへコピー |
 | `-l, --list` | メモを保持中のタブ一覧を表示 |
+| `--status` | 現在のタブの未完了と完了の件数を[1 行で表示](#外部のツールから使う)（メモがなければ何も表示しない） |
+| `--json` | `--list`、`--status`、`--print`、`--find`、`--templates` の結果を [JSON で出力](#外部のツールから使う) |
+| `--tab <id>` | `--status` と `--print --json` で、別のタブを指定（`active` は最後に使ったタブ） |
 | `--pin` / `--unpin` | 現在のタブの常に最前面表示（ピン留め）をオン／オフ |
 | `--no-focus` | ターミナルからフォーカスを奪わずにメモを開く・更新 |
 | `-, --stdin` | 標準入力からテキストを読み込んで現在のタブへ追記 |
@@ -284,3 +287,46 @@ AI への指示をチェックリストに書いておくと、`⌥⌘↩` で�
 - **調べられないとき**: 「（Git 管理外）」「（変更なし）」「（作業フォルダ不明）」のように、理由を文字で入れます。エラーにはなりません。
 - **置き換えないもの**: 表にない名前（`{{name}}` など）と、クリップボードやコマンドに続けて書いた文章の中の `{{…}}` は、そのまま残します。
 - Git には読み取りの命令だけを使い、リポジトリには書き込みません。
+
+## 外部のツールから使う
+
+`--status` と `--json` は、メモの状態を読み取るだけのコマンドです。QuickMemo が起動していなくても起動しないため、ステータスバーから繰り返し呼べます。
+
+| コマンド | 出力 |
+| --- | --- |
+| `quick-memo --status` | `未完了 2・完了 3`。チェック項目がなければ `メモあり`、メモがなければ何も出しません |
+| `quick-memo --status --json` | `tab` に現在のタブの情報。メモがなければ `null` |
+| `quick-memo --print --json` | `--status --json` に、各ページの本文（`pages`）を加えたもの |
+| `quick-memo --list --json` | `tabs` に、メモのあるすべてのタブ。本文は含みません |
+| `quick-memo --find "語" --json` | `results` に、見つかったメモ |
+| `quick-memo --templates --json` | `templates` に、テンプレートの名前 |
+
+```json
+{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"updatedAt":"2026-12-30T01:23:45Z"}}
+```
+
+- **起動していないとき**: `isRunning` が `false` になり、`tab` は `null`、`tabs` は空です。終了コードは 0 です。
+- **エラー**: `{"error":{"message":"…"},"schemaVersion":1}` を標準出力に出し、0 以外の終了コードを返します。
+- **互換性**: 項目を削除したり意味を変えたりするときだけ、`schemaVersion` を上げます。項目が増えることはあります。
+- **コードブロックの中**のチェック項目は、件数に含みません。
+
+Starship（`~/.config/starship.toml`）では、プロンプトを出したタブの件数を表示できます。
+
+```toml
+[custom.quickmemo]
+command = "quick-memo --status"
+when = true
+format = "[$output]($style) "
+```
+
+tmux のステータスバーのように、タブの外で動くものには `--tab active` を使います。最後に使ったタブの件数になります。
+
+```tmux
+set -g status-right '#(quick-memo --status --tab active)'
+```
+
+Raycast や Alfred のスクリプトでは、[jq](https://jqlang.org/) などで一覧から取り出せます。
+
+```bash
+quick-memo --list --json | jq -r '.tabs[] | "\(.name): \(.openTaskCount)"'
+```

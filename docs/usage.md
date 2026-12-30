@@ -47,6 +47,9 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `-p, --print` | Print current tab's memo to stdout |
 | `-y, --copy` | Copy current tab's memo to clipboard |
 | `-l, --list` | List all tabs holding active memos |
+| `--status` | Print the open and completed task counts of the current tab [on one line](#using-quickmemo-from-other-tools) (nothing without a memo) |
+| `--json` | Print [JSON](#using-quickmemo-from-other-tools) with `--list`, `--status`, `--print`, `--find`, or `--templates` |
+| `--tab <id>` | With `--status` or `--print --json`: another tab (`active` is the last used one) |
 | `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
 | `--no-focus` | Open or update memo without stealing focus from terminal |
 | `-, --stdin` | Read text from stdin and append to current tab's memo |
@@ -284,3 +287,46 @@ Review the changes on {{branch}}. Look closely at: $CURSOR
 - **When there is nothing to show**, the reason is written instead, such as "(not a Git repository)", "(no changes)", or "(unknown folder)". It is never an error.
 - **Left as they are**: names not in the table, such as `{{name}}`, and any `{{…}}` in the clipboard or in text you add after the command.
 - QuickMemo only reads from Git. It never writes to your repository.
+
+## Using QuickMemo from other tools
+
+`--status` and `--json` only read memos. They never start QuickMemo when it is not running, so a status bar can call them repeatedly.
+
+| Command | Output |
+| --- | --- |
+| `quick-memo --status` | `2 open, 3 done`, `Memo` if there are no checklist items, or nothing without a memo |
+| `quick-memo --status --json` | The current tab in `tab`, or `null` without a memo |
+| `quick-memo --print --json` | The same, plus the text of each page in `pages` |
+| `quick-memo --list --json` | Every tab with a memo in `tabs`, without the text |
+| `quick-memo --find "word" --json` | Matching memos in `results` |
+| `quick-memo --templates --json` | Template names in `templates` |
+
+```json
+{"isRunning":true,"schemaVersion":1,"tab":{"activePage":1,"characterCount":42,"color":"blue","completedTaskCount":3,"id":"ghostty:…","isActive":true,"isCollapsed":false,"isOpen":true,"isPinned":true,"name":"api","openTaskCount":2,"pageCount":1,"updatedAt":"2026-12-30T01:23:45Z"}}
+```
+
+- **When QuickMemo is not running**: `isRunning` is `false`, `tab` is `null`, and `tabs` is empty. The exit status is 0.
+- **Errors**: `{"error":{"message":"…"},"schemaVersion":1}` goes to standard output, with a nonzero exit status.
+- **Compatibility**: `schemaVersion` changes only when a field is removed or its meaning changes. New fields may be added.
+- Checklist items inside code blocks are not counted.
+
+In Starship (`~/.config/starship.toml`), this shows the counts for the tab with the prompt.
+
+```toml
+[custom.quickmemo]
+command = "quick-memo --status"
+when = true
+format = "[$output]($style) "
+```
+
+For anything that runs outside a tab, such as the tmux status bar, use `--tab active` to get the last used tab.
+
+```tmux
+set -g status-right '#(quick-memo --status --tab active)'
+```
+
+In Raycast or Alfred scripts, you can pick values from the list with a tool such as [jq](https://jqlang.org/).
+
+```bash
+quick-memo --list --json | jq -r '.tabs[] | "\(.name): \(.openTaskCount)"'
+```

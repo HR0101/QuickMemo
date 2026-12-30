@@ -93,6 +93,8 @@ struct QuickMemoTestsRunner {
             testProtectedFolders()
             try testGitStateReading()
             testSentStateInMemo()
+            try testQueryOptions()
+            try testMemoReport()
             testClosedTabDetector()
             testResetSession()
             testContextFallback()
@@ -2201,6 +2203,87 @@ struct QuickMemoTestsRunner {
         expect(detached.flatMap { store.session(for: $0) }?.sentState == nil, "dropped when the tab closes")
     }
 
+    private mutating func testQueryOptions() throws {
+        let context = TerminalContextHint(terminalKind: .other, explicitContextID: "tty:/dev/ttys001")
+        func parse(_ arguments: String...) throws -> CLIAction {
+            try CLIParser.parse(arguments: arguments, context: context, now: Self.noteDate)
+        }
+        func query(
+            _ command: MemoCommand, text: String? = nil, show: Bool? = nil, page: Int? = nil, since: Date? = nil, tab: String? = nil
+        ) -> IPCRequest {
+            IPCRequest(
+                command: command, text: text, focus: false, show: show, pageIndex: page, updatedSince: since, isQuery: true,
+                tabID: tab, context: context
+            )
+        }
+        expectEqual(try parse("--list", "--json"), .query(query(.list), format: .json), "--list --json")
+        expectEqual(try parse("--status"), .query(query(.print, show: false), format: .statusLine), "--status")
+        expectEqual(
+            try parse("--json", "--status", "--tab", "active"), .query(query(.print, show: false, tab: "active"), format: .json),
+            "--status --json for another tab"
+        )
+        expectEqual(
+            try parse("-p", "--page", "2", "--json"), .query(query(.print, show: true, page: 2), format: .json), "-p --json asks for text"
+        )
+        expectEqual(try parse("--find", "a b", "--json"), .query(query(.search, text: "a b"), format: .json), "--find --json")
+        expectEqual(try parse("--templates", "--json"), .listTemplates(asJSON: true), "--templates --json")
+        expectEqual(try parse("-l"), .request(IPCRequest(command: .list, context: context)), "the plain list is unchanged")
+        expectEqual(
+            try parse("-p", "--page", "2"), .request(IPCRequest(command: .print, pageIndex: 2, context: context)), "and so is -p"
+        )
+        expectEqual(try parse("--", "--json"), .request(IPCRequest(command: .open, text: "--json", context: context)), "text after --")
+        for arguments in [["--json"], ["--json", "text"], ["--json", "-c"], ["--list", "--tab", "x"], ["-p", "--tab", "x"], ["--tab"]] {
+            expect((try? CLIParser.parse(arguments: arguments, context: context)) == nil, "\(arguments) is refused")
+        }
+        let old = #"{"command":"print","replace":false,"focus":true}"#
+        expectEqual(try JSONDecoder().decode(IPCRequest.self, from: Data(old.utf8)).isQuery, nil, "an older CLI still works")
+    }
+
+    private mutating func testMemoReport() throws {
+        var store = MemoSessionStore()
+        let updatedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        store.updateSession(MemoSession(
+            contextID: "ghostty:a/b", label: "api",
+            pages: [MemoPage(text: "- [ ] 一\n  - [x] 子\n- 点\n```\n- [ ] コード\n```"), MemoPage(text: "- [x] \"二\"")],
+            activePageIndex: 1, colorTag: .blue, updatedAt: updatedAt, customName: "名前"
+        ))
+        store.updateSession(MemoSession(contextID: "ghostty:empty", label: "empty", updatedAt: updatedAt))
+        store.activeContextID = "ghostty:a/b"
+
+        let report = store.report(for: "ghostty:a/b")
+        expectEqual(report?.openTaskCount, 1, "open tasks, without the ones in code")
+        expectEqual(report?.completedTaskCount, 2, "completed tasks on every page")
+        expectEqual(report?.statusLine, L10n.tr(ja: "未完了 1・完了 2", en: "1 open, 2 done"), "one line for a status bar")
+        expectEqual(store.report(for: "ghostty:empty"), nil, "an empty, closed memo is not a memo")
+        expectEqual(store.report(for: "ghostty:none"), nil, "nor is an unknown tab")
+        let blank = MemoSession(contextID: "ghostty:open", isOpen: true)
+        expectEqual(TabReport(session: blank, isActive: true).statusLine, nil, "nothing to say about an open, blank memo")
+        let plain = MemoSession(contextID: "ghostty:plain", pages: [MemoPage(text: "x")])
+        expectEqual(TabReport(session: plain, isActive: true).statusLine, L10n.tr(ja: "メモあり", en: "Memo"), "a memo without tasks")
+        expectEqual(store.reports().map(\.id), ["ghostty:a/b"], "the list has only tabs with a memo")
+        expectEqual(store.reports().first?.pages, nil, "without the text")
+        expectEqual(
+            store.report(for: "ghostty:a/b", includesText: true, pageNumber: 2)?.pages?.map(\.text), ["- [x] \"二\""], "one page"
+        )
+
+        let tab = #"{"activePage":2,"characterCount":46,"color":"blue","completedTaskCount":2,"id":"ghostty:a/b","isActive":true,"#
+            + #""isCollapsed":false,"isOpen":false,"isPinned":true,"name":"名前","openTaskCount":1,"pageCount":2,"#
+            + #""updatedAt":"2027-01-15T08:00:00Z"}"#
+        let count = report?.characterCount ?? 0
+        let expected = tab.replacingOccurrences(of: #""characterCount":46"#, with: #""characterCount":\#(count)"#)
+        expectEqual(try MemoJSON.tab(report, isRunning: true), #"{"isRunning":true,"schemaVersion":1,"tab":\#(expected)}"#, "a tab")
+        expectEqual(try MemoJSON.tab(nil, isRunning: false), #"{"isRunning":false,"schemaVersion":1,"tab":null}"#, "no memo is null")
+        expectEqual(try MemoJSON.tabs([], isRunning: false), #"{"isRunning":false,"schemaVersion":1,"tabs":[]}"#, "no tabs")
+        expectEqual(try MemoJSON.templates(["a"]), #"{"schemaVersion":1,"templates":["a"]}"#, "templates")
+        expectEqual(try MemoJSON.failure("a\nb"), #"{"error":{"message":"a\nb"},"schemaVersion":1}"#, "an error stays on one line")
+        let result = MemoSearchResult(contextID: "x", label: "n", updatedAt: updatedAt, snippet: "s")
+        expectEqual(
+            try MemoJSON.results([result], isRunning: true),
+            #"{"isRunning":true,"results":[{"id":"x","name":"n","snippet":"s","updatedAt":"2027-01-15T08:00:00Z"}],"schemaVersion":1}"#,
+            "search results"
+        )
+    }
+
     private mutating func testAttachDetachedSession() {
         func pages(_ count: Int) -> [MemoPage] { (1...count).map { MemoPage(text: "p\($0)") } }
 
@@ -3273,7 +3356,7 @@ struct QuickMemoTestsRunner {
             .request(IPCRequest(command: .open, text: "<review>\nextra", cursorOffset: 1)),
             "--template text precedes other text"
         )
-        expectEqual(try parse("--templates"), .listTemplates, "--templates")
+        expectEqual(try parse("--templates"), .listTemplates(), "--templates")
         expectEqual(
             try parse("--save-template", "review", "-r", "--page", "2"),
             .saveTemplate(name: "review", overwrite: true, request: IPCRequest(command: .print, pageIndex: 2)),

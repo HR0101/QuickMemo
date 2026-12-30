@@ -20,6 +20,7 @@ test:
 		Sources/Shared/GlobalHotkey.swift \
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \
+		Sources/Shared/MemoReport.swift \
 		Sources/Shared/SendQueue.swift \
 		Sources/Shared/ChecklistTidy.swift \
 		Sources/Shared/MarkdownEditing.swift \

@@ -7,6 +7,7 @@
 - **Template variables**: `{{cwd}}`, `{{branch}}`, `{{git_status}}`, `{{git_diff_stat}}`, `{{clipboard}}`, `{{date}}`, and `{{time}}` are filled in when you insert a template from the menu or with `!m --template`, and `$CURSOR` sets where the cursor goes. Outside a Git repository, the text says so instead of failing.
 - **One note per repository**: under **Settings > Saving > Which Note**, **Done** can append to a note for each repository or each worktree instead of the daily note. **Add Tags and Branch** adds a tag and the branch to each memo, and properties to new repository notes. **Open the Note for This Memo** opens it, in Obsidian if it is in a vault.
 - **What changed in Git after you sent**: when a memo is shown again and the branch, commit, or number of changed files is different from when you last sent text, one line at the bottom of the memo says so. Turn it off under **Settings > General**.
+- **JSON output and `--status`** for other tools: `--json` works with `--list`, `--print`, `--find`, and `--templates`, and `--status` prints the open and completed task counts of a tab, for example in Starship or the tmux status bar. These commands only read memos and never start QuickMemo.
 
 ### Changed
 - **Memos stay visible when you switch to Finder**, so that you can drag files into them. Switching to any other app still hides them.

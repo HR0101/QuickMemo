@@ -162,6 +162,10 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var name: String?
     /// 開いた後にカーソルを置く位置．`text` の先頭からの UTF-16 の長さで表す．
     public var cursorOffset: Int?
+    /// 状態を読み取るだけの問い合わせか．アプリの状態を変えず，`TabReport` で答える．
+    public var isQuery: Bool?
+    /// 問い合わせるタブの ID．省略すると，コマンドを実行したタブ．
+    public var tabID: String?
     public var context: TerminalContextHint?
 
     public init(
@@ -180,6 +184,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         overflow: PageOverflow? = nil,
         name: String? = nil,
         cursorOffset: Int? = nil,
+        isQuery: Bool? = nil,
+        tabID: String? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -197,6 +203,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.overflow = overflow
         self.name = name
         self.cursorOffset = cursorOffset
+        self.isQuery = isQuery
+        self.tabID = tabID
         self.context = context
     }
 }
@@ -212,6 +220,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var exportPath: String?
     public var sessions: [SessionSummary]?
     public var searchResults: [MemoSearchResult]?
+    /// 問い合わせへの答え．問い合わせに対応する前のアプリは，何も入れない．
+    public var tabs: [TabReport]?
     /// プライバシーモードのため，メモを画面に出していない．
     public var hiddenForPrivacy: Bool?
 
@@ -226,6 +236,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         exportPath: String? = nil,
         sessions: [SessionSummary]? = nil,
         searchResults: [MemoSearchResult]? = nil,
+        tabs: [TabReport]? = nil,
         hiddenForPrivacy: Bool? = nil
     ) {
         self.ok = ok
@@ -238,6 +249,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.exportPath = exportPath
         self.sessions = sessions
         self.searchResults = searchResults
+        self.tabs = tabs
         self.hiddenForPrivacy = hiddenForPrivacy
     }
 }
@@ -812,12 +824,20 @@ public enum QuickMemoPaths {
 
 public enum CLIAction: Sendable, Equatable {
     case request(IPCRequest)
-    case listTemplates
+    /// 状態を読み取るだけの操作．QuickMemo が起動していなくても，起動しない．
+    case query(IPCRequest, format: QueryFormat)
+    case listTemplates(asJSON: Bool = false)
     /// 現在のページの本文を request で取得し，テンプレートとして保存する．
     case saveTemplate(name: String, overwrite: Bool, request: IPCRequest)
     case deleteTemplate(name: String)
     case help
     case version
+}
+
+public enum QueryFormat: Sendable, Equatable {
+    case json
+    /// 人が読む短い 1 行．
+    case statusLine
 }
 
 public struct CLIParseError: Error, LocalizedError, Equatable {
@@ -832,6 +852,9 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 
 public enum CLIParser {
     public static let versionString = "0.12.0"
+    public static let jsonOption = "--json"
+    /// `--tab` で，最後に使ったタブを指す名前．
+    public static let activeTabName = "active"
 
     public static func parse(
         arguments: [String],
@@ -858,6 +881,9 @@ public enum CLIParser {
         var shouldPrint = false
         var shouldCopy = false
         var shouldList = false
+        var shouldShowStatus = false
+        var asJSON = false
+        var tabID: String? = nil
         var shouldQuit = false
         var shouldExport = false
         var shouldArchive = false
@@ -971,6 +997,12 @@ public enum CLIParser {
                 shouldCopy = true
             case "-l", "--list":
                 shouldList = true
+            case "--status":
+                shouldShowStatus = true
+            case jsonOption:
+                asJSON = true
+            case "--tab":
+                tabID = try value("a tab ID from --list --json, or \(activeTabName)")
             case "-a", "--all":
                 allTabs = true
             case "-q", "--quit":
@@ -1022,6 +1054,44 @@ public enum CLIParser {
             throw CLIParseError("--merge and --keep-rest work only with --restore.")
         }
 
+        if asJSON || shouldShowStatus || tabID != nil {
+            guard textParts.isEmpty, !readStdin else {
+                throw CLIParseError("--json, --status, and --tab only read memos. They take no text.")
+            }
+            if shouldListTemplates { return .listTemplates(asJSON: true) }
+            let command: MemoCommand
+            if shouldList {
+                command = .list
+            } else if findQuery != nil || updatedSince != nil {
+                command = .search
+            } else if shouldShowStatus || shouldPrint {
+                command = .print
+            } else {
+                throw CLIParseError("--json works with --list, --status, --print, --find, and --templates.")
+            }
+            guard tabID == nil || command == .print else {
+                throw CLIParseError("--tab works with --status and --print.")
+            }
+            guard asJSON || shouldShowStatus else {
+                throw CLIParseError("Add --json to use --tab with --print.")
+            }
+            return .query(
+                IPCRequest(
+                    command: command,
+                    text: command == .search ? findQuery ?? "" : nil,
+                    focus: false,
+                    // 状態だけを求めるときは，文章を渡さない．
+                    show: command == .print ? shouldPrint : nil,
+                    pageIndex: shouldPrint ? pageIndex : nil,
+                    updatedSince: updatedSince,
+                    isQuery: true,
+                    tabID: tabID,
+                    context: context
+                ),
+                format: asJSON ? .json : .statusLine
+            )
+        }
+
         if shouldQuit {
             return .request(IPCRequest(command: .quit, context: context))
         }
@@ -1029,7 +1099,7 @@ public enum CLIParser {
             return .request(IPCRequest(command: .list, context: context))
         }
         if shouldListTemplates {
-            return .listTemplates
+            return .listTemplates()
         }
         if let deleteTemplateName {
             return .deleteTemplate(name: deleteTemplateName)
@@ -1212,6 +1282,9 @@ public enum CLIParser {
           -y, --copy             Copy current tab's memo text to clipboard
           -l, --list             List tabs with active temporary memos
           -a, --all              Apply --clear to all tabs
+              --status           Print current tab's open and completed task counts (nothing without a memo)
+              --json             Print JSON with --list, --status, --print, --find, or --templates
+              --tab <id>         With --status or --print --json: another tab, or "active" for the last used one
           -f, --find <text>      Search saved memos by title and text (requires saving to be on)
               --since <when>     Only memos updated since e.g. 7d, 12h, or 2026-12-27
               --restore [id]     Move a restored memo into the current tab (default: most recent)

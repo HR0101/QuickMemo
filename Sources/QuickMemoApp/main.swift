@@ -590,7 +590,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        if request.command != .ping {
+        // 状態の問い合わせは，利用者がメモを開いたことにはならない．
+        if request.command != .ping, request.isQuery != true {
             hasReceivedIPC = true
             fallbackShowWorkItem?.cancel()
             fallbackShowWorkItem = nil
@@ -606,6 +607,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     contextID: windowController.activeContextID
                 )
             )
+            return
+
+        case .list where request.isQuery == true:
+            reply(IPCResponse(ok: true, contextID: windowController.activeContextID, tabs: windowController.tabReports()))
+            return
+
+        case .print where request.isQuery == true:
+            answerTabQuery(request, controller: windowController, watcher: watcher, reply: reply)
             return
 
         case .list:
@@ -636,7 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let results = MemoSearch.search(
                 windowController.allSessions(), query: request.text ?? "", updatedSince: request.updatedSince
             )
-            reply(IPCResponse(ok: true, searchResults: results))
+            reply(IPCResponse(ok: true, searchResults: results, tabs: request.isQuery == true ? [] : nil))
             return
 
         case .clear where request.all == true:
@@ -863,6 +872,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 extension AppDelegate {
+    /// 1 つのタブのメモを答える．フォルダや最後に使ったターミナルなどの記録は変えない．
+    private func answerTabQuery(
+        _ request: IPCRequest,
+        controller: MemoWindowController,
+        watcher: TerminalContextWatcher,
+        reply: @escaping @Sendable (IPCResponse) -> Void
+    ) {
+        func answer(_ contextID: String?) {
+            let report = contextID.flatMap {
+                controller.tabReport(for: $0, includesText: request.show == true, pageNumber: request.pageIndex)
+            }
+            reply(IPCResponse(ok: true, contextID: contextID, tabs: report.map { [$0] } ?? []))
+        }
+        if let tabID = request.tabID {
+            answer(tabID == CLIParser.activeTabName ? controller.activeContextID : tabID)
+        } else {
+            watcher.resolveCLIContext(request.context, recordsUse: false) { contextID, _, _, _ in
+                answer(contextID)
+            }
+        }
+    }
+
     private static var savingIsOffMessage: String {
         L10n.tr(
             ja: "メモの保存がオフのため検索できません．設定の「保存」にある「メモの保存」で期間を選んでください",

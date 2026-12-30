@@ -751,16 +751,20 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// - Parameter recordsUse: 作業フォルダや最後に使ったターミナルとして記録するか．状態を読み取るだけなら false．
     func resolveCLIContext(
         _ hint: TerminalContextHint?,
+        recordsUse: Bool = true,
         completion report: @escaping @MainActor (String, String, String?, NSRect?) -> Void
     ) {
         let completion: @MainActor (String, String, String?, NSRect?) -> Void = { [weak self] contextID, label, bundleID, frame in
-            self?.workingFolders.recordMemo(contextID, ttyPath: hint?.ttyPath, folder: hint?.workingDirectory)
+            if recordsUse {
+                self?.workingFolders.recordMemo(contextID, ttyPath: hint?.ttyPath, folder: hint?.workingDirectory)
+            }
             report(contextID, label, bundleID, frame)
         }
         guard let hint else {
-            if let front = NSWorkspace.shared.frontmostApplication,
+            if recordsUse, let front = NSWorkspace.shared.frontmostApplication,
                let bid = front.bundleIdentifier,
                TerminalBundleID.tracked.contains(bid)
             {
@@ -770,7 +774,9 @@ final class TerminalContextWatcher {
             return
         }
 
-        if let bundleID = hint.bundleIdentifier {
+        if !recordsUse {
+            // 最後に使ったターミナルは変えない．
+        } else if let bundleID = hint.bundleIdentifier {
             seedTerminalApplication(bundleID: bundleID)
         } else {
             switch hint.terminalKind {
@@ -806,7 +812,9 @@ final class TerminalContextWatcher {
                         case .noMatch, .failed:
                             break
                         }
-                        self?.recordOwner(bundleID: bundleID, pid: pid, for: contextID)
+                        if recordsUse {
+                            self?.recordOwner(bundleID: bundleID, pid: pid, for: contextID)
+                        }
                         completion(contextID, label, bundleID, frame)
                     }
                 }
@@ -816,6 +824,10 @@ final class TerminalContextWatcher {
         switch hint.terminalKind {
         case .orca:
             let ctxID = hint.explicitContextID ?? hint.fallbackContextID ?? "orca:default"
+            guard recordsUse else {
+                completion(ctxID, cachedOrcaTabTitles[ctxID] ?? hint.label ?? "Orca", TerminalBundleID.orca, nil)
+                return
+            }
             if let handle = hint.terminalHandle, !handle.isEmpty {
                 cachedOrcaTerminalHandles[ctxID] = handle
             }
