@@ -938,12 +938,16 @@ private struct SettingsContentView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let model: SettingsModel
+    /// 高さを調べ直すまでの間に，失敗の理由などの行が増えても入り切るようにする余裕．
     private static let growthAllowance: CGFloat = 80
+    /// 不透明度を動かしている間などに，何度も調べないようにする．
+    private static let measuringDelay: RunLoop.SchedulerTimeType.Stride = .milliseconds(200)
     private static let minimumHeight: CGFloat = 200
 
     private let tabs = NSTabViewController()
     /// 閉じた後に，元の作業へ戻るためのアプリ．
     private var previousApplication: NSRunningApplication?
+    private var modelObservation: AnyCancellable?
 
     init(model: SettingsModel) {
         self.model = model
@@ -967,6 +971,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         model.window = window
+        // 設定を変えると，説明や項目が増えて，画面に入り切らなくなることがある．
+        modelObservation = model.objectWillChange
+            .debounce(for: Self.measuringDelay, scheduler: RunLoop.main)
+            .sink { [weak self] in
+                guard self?.window?.isVisible == true else { return }
+                self?.updateHeightLimit()
+            }
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(applicationDidActivate(_:)),
@@ -1013,7 +1024,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// - Parameter contentHeights: それぞれのタブの，中身をすべて出したときの高さ．
     static func heightLimit(available: CGFloat, contentHeights: [CGFloat]) -> CGFloat? {
-        // 開いている間に，説明や項目が増えることがある．
         guard let tallest = contentHeights.max(), tallest + growthAllowance > available else { return nil }
         return max(available, minimumHeight)
     }

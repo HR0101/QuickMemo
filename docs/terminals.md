@@ -73,6 +73,6 @@ quick-memo doctor --copy   # Also copies the result, for an issue report
 - **`!m` doesn't open a memo**: if the AI is working, use `⌃⌥M` instead ([details](usage.md#opening-a-memo-while-the-ai-is-working)). Memos also stay hidden while Privacy Mode is on.
 - **You are not sure why**: run [`m doctor`](#checking-your-setup).
 - **The memo doesn't change when you switch tabs**: check the Automation permission above. You may need to allow it again after an upgrade.
-- **"Pasted, not submitted" is shown**: the text is in the input box, but the submit key could not be pressed. Sending again would add it twice, so press Enter there instead. This applies to tmux and WezTerm.
+- **"Pasted, not submitted" is shown**: the text is in the input box, but the submit key could not be pressed. Sending again would add it twice, so press your submit key (usually Enter) there instead. This applies to tmux and WezTerm.
 - **The menu bar says "Commands Are Unavailable"**: `m` does not work in terminals right now. The item shows the reason; choose it to try again.
 - **"Copied" is shown when sending**: the original tab could not be reached, so the text was copied. "Not allowed. Copied" means that Automation permission is missing. Go to the tab you want and press `⌘V`. The text is marked so that clipboard managers can skip it, though not every app honors the mark. If it contains a secret such as an API key, it is removed after 30 seconds.

@@ -1371,15 +1371,17 @@ struct QuickMemoTestsRunner {
         check("x", "x\r", keys: SubmitKeys(setting: .controlEnter), "the chosen key is only for AI CLIs")
         expectEqual(tmux("list-buffers", "-F", "#{buffer_sample}"), "copied by the user", "the user's copied text is kept")
 
-        // 貼り付けた文字で終わるプログラム．Enter を押すときには，ペインがなくなっている．
-        _ = tmux("new-window", "-d", "-t", "作業 1", "stty raw; head -c 1 > /dev/null")
+        // 文字が入った直後にペインを閉じ，Enter を押せないようにする．
+        _ = tmux("new-window", "-d", "-t", "作業 1", "exec sleep 60")
         if let closing = tmux("list-panes", "-a", "-F", "#{pane_id}").split(separator: "\n").last.map(String.init),
            let pane = TmuxPane(server: first.server, paneID: closing)
         {
+            _ = tmux("set-hook", "-g", "after-send-keys", "kill-pane -t \(closing)")
             expectEqual(
                 TmuxCLI.send("x", to: pane, submitKeys: SubmitKeys(setting: .enter)), .pastedOnly,
                 "pasted text is not reported as unsent when only Enter fails"
             )
+            _ = tmux("set-hook", "-gu", "after-send-keys")
         } else {
             expect(false, "a pane that closes was opened")
         }

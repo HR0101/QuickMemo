@@ -50,6 +50,7 @@ final class MemoWindowTestsRunner {
             testAppendingWhileInUse()
             testCommandsFromTabsNotViewed()
             testRestoringFromTabsNotViewed()
+            testAttachingToTabsNotViewed()
             testPastingWithoutSubmitting()
             testBroadcastWithoutSubmitting()
             testScreenChoice()
@@ -223,6 +224,27 @@ final class MemoWindowTestsRunner {
             type("，続き", in: editor)
             expect(texts(target, in: controller)?.contains("消したメモ") == true, "and typing does not bring back the old contents")
             expect(texts("viewed", in: controller)?.contains { $0.hasSuffix("，続き") } == true, "typing still goes to the memo on screen")
+            close(controller)
+        }
+    }
+
+    /// 復元したメモを，見ていないタブへ移す．
+    private func testAttachingToTabsNotViewed() {
+        for target in ["tab", "viewed"] {
+            let controller = makeController()
+            let editor = find(MemoTextView.self, in: controller)
+            let detachedID = MemoArchiver.detachedPrefix + "test"
+            var detached = MemoSession(contextID: detachedID, label: "old")
+            detached.currentPage.text = "復元したメモ"
+            controller.addRestoredSessions([detached])
+            open("viewed", "見ているメモ", in: controller)
+            let result = controller.attachDetachedSession(detachedID, to: target, label: target, focus: true, inBackground: true)
+            expect(result == .attached && controller.activeContextID == "viewed", "moved to \(target) without going there")
+            expectEqual(editor.string, "見ているメモ", "the page on screen does not change, \(target)")
+            expect(texts(target, in: controller)?.contains("復元したメモ") == true, "the memo is in \(target)")
+            type("，続き", in: editor)
+            expect(texts("viewed", in: controller)?.contains("見ているメモ，続き") == true, "typing still goes to the page on screen")
+            expect(texts(target, in: controller)?.contains("復元したメモ") == true, "and the moved memo stays, \(target)")
             close(controller)
         }
     }

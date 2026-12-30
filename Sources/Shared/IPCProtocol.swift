@@ -179,7 +179,7 @@ public enum MemoCommand: String, Codable, Sendable {
         }
     }
 
-    /// 実行すると，メモを画面に出すか．`clear` は `--show` を付けたときだけ出す．
+    /// 実行すると，メモを画面に出すか．`clear` は，消した後に加える文章があるときなど，表示も頼まれたときだけ出す．
     public func showsMemo(show: Bool?) -> Bool {
         switch self {
         case .open, .toggle, .restore, .undelete: return true
