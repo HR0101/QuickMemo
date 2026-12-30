@@ -21,6 +21,7 @@ test:
 		Sources/Shared/MarkdownBlocks.swift \
 		Sources/Shared/ChecklistOutline.swift \
 		Sources/Shared/MemoReport.swift \
+		Sources/Shared/Diagnostics.swift \
 		Sources/Shared/SendQueue.swift \
 		Sources/Shared/ChecklistTidy.swift \
 		Sources/Shared/MarkdownEditing.swift \

@@ -50,6 +50,7 @@ Inside an AI CLI, start with `!`. In a regular shell, run `m` or `memo` without 
 | `--status` | Print the open and completed task counts of the current tab [on one line](#using-quickmemo-from-other-tools) (nothing without a memo) |
 | `--json` | Print [JSON](#using-quickmemo-from-other-tools) with `--list`, `--status`, `--print`, `--find`, or `--templates` |
 | `--tab <id>` | With `--status` or `--print --json`: another tab (`active` is the last used one) |
+| `doctor` | [Check](terminals.md#checking-your-setup) permissions, the connection, and the terminal (`--copy` copies the result without paths) |
 | `--pin` / `--unpin` | Toggle always-on-top floating state for the current tab |
 | `--no-focus` | Open or update memo without stealing focus from terminal |
 | `-, --stdin` | Read text from stdin and append to current tab's memo |

@@ -9,6 +9,18 @@ public enum TerminalKind: String, Codable, Sendable {
     case wezterm
     case warp
     case other
+
+    public var displayName: String {
+        switch self {
+        case .ghostty: return "Ghostty"
+        case .orca: return "Orca"
+        case .terminalApp: return "Terminal"
+        case .iterm2: return "iTerm2"
+        case .wezterm: return "WezTerm"
+        case .warp: return "Warp"
+        case .other: return L10n.tr(ja: "その他", en: "Other")
+        }
+    }
 }
 
 public enum MemoColorTag: String, Codable, Sendable, CaseIterable {
@@ -222,6 +234,8 @@ public struct IPCResponse: Codable, Sendable, Equatable {
     public var searchResults: [MemoSearchResult]?
     /// 問い合わせへの答え．問い合わせに対応する前のアプリは，何も入れない．
     public var tabs: [TabReport]?
+    /// `doctor` への答え．
+    public var diagnostics: AppDiagnostics?
     /// プライバシーモードのため，メモを画面に出していない．
     public var hiddenForPrivacy: Bool?
 
@@ -237,6 +251,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         sessions: [SessionSummary]? = nil,
         searchResults: [MemoSearchResult]? = nil,
         tabs: [TabReport]? = nil,
+        diagnostics: AppDiagnostics? = nil,
         hiddenForPrivacy: Bool? = nil
     ) {
         self.ok = ok
@@ -250,6 +265,7 @@ public struct IPCResponse: Codable, Sendable, Equatable {
         self.sessions = sessions
         self.searchResults = searchResults
         self.tabs = tabs
+        self.diagnostics = diagnostics
         self.hiddenForPrivacy = hiddenForPrivacy
     }
 }
@@ -830,6 +846,8 @@ public enum CLIAction: Sendable, Equatable {
     /// 現在のページの本文を request で取得し，テンプレートとして保存する．
     case saveTemplate(name: String, overwrite: Bool, request: IPCRequest)
     case deleteTemplate(name: String)
+    /// QuickMemo の状態を調べる．
+    case diagnose(copies: Bool)
     case help
     case version
 }
@@ -853,6 +871,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 public enum CLIParser {
     public static let versionString = "0.12.0"
     public static let jsonOption = "--json"
+    private static let doctorCommand = "doctor"
     /// `--tab` で，最後に使ったタブを指す名前．
     public static let activeTabName = "active"
 
@@ -863,6 +882,10 @@ public enum CLIParser {
         expandedTemplate: ((String) throws -> ExpandedTemplate)? = nil,
         stdinText: (() throws -> String)? = nil
     ) throws -> CLIAction {
+        // ほかの文字が続くときは，これまでどおりメモに書く文章として扱う．
+        if arguments == [doctorCommand] { return .diagnose(copies: false) }
+        if arguments == [doctorCommand, "--copy"] { return .diagnose(copies: true) }
+
         var findQuery: String? = nil
         var updatedSince: Date? = nil
         var shouldRestore = false
@@ -1302,6 +1325,7 @@ public enum CLIParser {
               --unpin            Disable always-on-top for current tab
               --no-focus         Open/update without stealing focus from terminal
           -,  --stdin            Read text from stdin and append to current tab's memo
+          doctor                 Check permissions, the connection, and this terminal (--copy: copy without private details)
           -q, --quit             Quit QuickMemo (discards all memos unless saving is on)
           -h, --help             Show this help message
           -v, --version          Show version

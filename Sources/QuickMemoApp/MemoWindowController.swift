@@ -6,10 +6,17 @@ import UniformTypeIdentifiers
 final class MemoTextView: NSTextView {
     var onEscapePressed: (() -> Void)?
     var onTextMutated: (() -> Void)?
-    var placeholderText: String = L10n.tr(
+    static let usualPlaceholder = L10n.tr(
         ja: "一時メモを入力…  (⌘↩ ターミナルへ貼付 / ⌘L チェック / Esc で閉じる)",
         en: "Quick temporary note…  (⌘↩ Paste to Terminal / ⌘L Checklist / Esc Close)"
-    ) {
+    )
+    /// 初めて送るまで表示する．手順どおりに試すと，接続と送信を確かめられる．
+    static let firstStepsPlaceholder = L10n.tr(
+        ja: "はじめに\n1. ここに「テスト」と入力\n2. ⌘↩ で，元のタブの入力欄に入ることを確認\n3. 入らないときは，ターミナルで m doctor を実行",
+        en: "Getting started\n1. Type “test” here\n2. Press ⌘↩ and check that it appears in the tab’s input line\n3. If it does not, run m doctor in the terminal"
+    )
+
+    var placeholderText = usualPlaceholder {
         didSet { needsDisplay = true }
     }
 
@@ -1291,6 +1298,9 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             defer: false
         )
         self.textView = MemoTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 284))
+        if !AppPreferences.shared.hasSentText {
+            textView.placeholderText = MemoTextView.firstStepsPlaceholder
+        }
         self.scrollView = NSScrollView()
         self.paper = MemoPaperView(
             headerHeight: Self.headerHeight, editor: textView, preview: preview.textView, style: style
@@ -2452,6 +2462,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let removal = removalNote(removedCount)
         switch result {
         case .sent:
+            finishFirstSteps()
             showStatusToast(L10n.tr(ja: "送信しました", en: "Sent") + removal)
         case .copiedToClipboardFallback(let isTemporary):
             let seconds = Int(TerminalClipboard.secretLifetime)
@@ -2462,6 +2473,16 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case .failed(let msg):
             showStatusToast(msg)
         }
+    }
+
+    func notifySendDenied() {
+        showStatusToast(L10n.tr(ja: "許可がないためコピーしました", en: "Not allowed. Copied"), color: .systemOrange)
+    }
+
+    private func finishFirstSteps() {
+        guard !AppPreferences.shared.hasSentText else { return }
+        AppPreferences.shared.hasSentText = true
+        textView.placeholderText = MemoTextView.usualPlaceholder
     }
 
     private func removalNote(_ removedCount: Int) -> String {

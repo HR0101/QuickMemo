@@ -306,6 +306,8 @@ private func runCLI() -> Int32 {
     case .version:
         print("quick-memo \(CLIParser.versionString)")
         return 0
+    case .diagnose(let copies):
+        return Doctor(executable: currentExecutableURL(), app: resolveAppBundleURL(), terminal: context).run(copies: copies)
     case .listTemplates(let asJSON):
         if asJSON {
             return printJSON { try MemoJSON.templates(templates.names()) }

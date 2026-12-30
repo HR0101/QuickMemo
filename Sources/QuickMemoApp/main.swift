@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var memoSaver: MemoSaver?
 
-    private var automationWarningText: String?
+    /// オートメーションの許可がないターミナル．
+    private var automationDeniedApp: String?
 
     private var warningMenuItem: NSMenuItem?
     private var toggleMenuItem: NSMenuItem?
@@ -107,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let controller = self.windowController else { return }
             switch observation {
             case .terminal(_, let contextID, let label, let windowFrame):
-                self.automationWarningText = nil
+                self.automationDeniedApp = nil
                 let handle = self.watcher?.terminalHandle(for: contextID)
                 controller.switchToTerminalContext(
                     contextID: contextID,
@@ -118,12 +119,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .otherApp:
                 controller.hideTemporarily()
             case .automationDenied(let appName):
-                self.automationWarningText = L10n.tr(
-                    ja: "\(appName) のタブ追従にオートメーション許可が必要です（クリックで設定を開く）",
-                    en: "Allow Automation for \(appName) in System Settings (click to open)"
-                )
+                self.automationDeniedApp = appName
                 self.refreshStatusMenuItems()
             }
+        }
+
+        contextWatcher.onSendDenied = { [weak self] appName in
+            self?.automationDeniedApp = appName
+            self?.refreshStatusMenuItems()
+            self?.windowController?.notifySendDenied()
         }
 
         contextWatcher.onLabelUpdated = { [weak self] contextID, newLabel in
@@ -266,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        let warnItem = addItem(to: menu, title: "", action: #selector(openAutomationSettings))
+        let warnItem = addItem(to: menu, title: "", action: #selector(showAutomationHelp))
         warnItem.isHidden = true
         warningMenuItem = warnItem
         let failureItem = addItem(to: menu, title: "", action: #selector(menuOpenSavingSettings))
@@ -364,8 +368,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshStatusMenuItems() {
         guard let windowController else { return }
 
-        if let warn = automationWarningText {
-            warningMenuItem?.title = "⚠️ \(warn)"
+        if let appName = automationDeniedApp {
+            warningMenuItem?.title = L10n.tr(
+                ja: "⚠️ \(appName) を操作する許可がありません（直し方を表示）", en: "⚠️ Not Allowed to Control \(appName) (Show How to Fix)"
+            )
             warningMenuItem?.isHidden = false
         } else {
             warningMenuItem?.isHidden = true
@@ -476,10 +482,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func openAutomationSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
-            NSWorkspace.shared.open(url)
-        }
+    @objc private func showAutomationHelp() {
+        guard let automationDeniedApp else { return }
+        AutomationAccess.showHelp(appName: automationDeniedApp)
     }
 
     @objc private func menuToggleWindow() {
@@ -598,6 +603,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         switch request.command {
+        case .ping where request.isQuery == true:
+            AutomationAccess.diagnose { reply(IPCResponse(ok: true, diagnostics: $0)) }
+            return
+
         case .ping:
             reply(
                 IPCResponse(
