@@ -3372,6 +3372,16 @@ struct QuickMemoTestsRunner {
         _ = store.detachSession("ghostty:a")
         expect(!store.detachedSessions.isEmpty, "the memo is kept after its tab is gone")
         expect(!store.hasTabMemo, "memos without a tab need no following")
+        for independent in [TerminalContextID.global, TerminalContextID.warp] {
+            var store = MemoSessionStore()
+            store.updateSession(MemoSession(contextID: independent, pages: [MemoPage(text: "text")], isOpen: true))
+            store.activeContextID = independent
+            expect(store.hasTabMemo, "\(independent): followed while shown, to hide it in a tab")
+            store.activeContextID = "ghostty:b"
+            expect(!store.hasTabMemo, "\(independent): not followed in another tab")
+            store.updateSession(MemoSession(contextID: "ghostty:a", isOpen: true))
+            expect(store.hasTabMemo, "\(independent): a tab's memo is still followed")
+        }
     }
 
     private mutating func testOutgoingText() {
