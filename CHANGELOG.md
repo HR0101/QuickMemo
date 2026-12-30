@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.14.0] - 2026-12-30
 
 ### Added
 - **Let the AI read your memo**: `quick-memo --for-ai` prints every page of the memo for the tab the AI CLI is in. If the tab cannot be identified, it prints nothing instead of using another tab's memo. Nothing is handed over in Privacy Mode, and pages containing a secret are left out. With the skill in `skills/quickmemo`, Claude Code runs it when you say "look at my memo".
