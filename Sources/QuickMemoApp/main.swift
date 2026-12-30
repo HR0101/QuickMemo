@@ -402,11 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openNoteMenuItem?.isHidden = AppPreferences.shared.noteFolder == nil
         exclusionMenuItem?.state = windowController.isActiveSessionExcludedFromSaving ? .on : .off
 
-        let failure = memoSaver?.lastErrorMessage ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage
-        let hasSetAsideFile = memoSaver?.setAsideURLs.isEmpty == false
-        failureMenuItem?.title = failure.map { L10n.tr(ja: "⚠️ 保存できませんでした: \($0)", en: "⚠️ Could not save: \($0)") }
-            ?? L10n.tr(ja: "⚠️ 保存したファイルが壊れていました（控えを表示）", en: "⚠️ A Saved File Was Damaged (Show Where It Was Kept)")
-        failureMenuItem?.isHidden = failure == nil && !hasSetAsideFile
+        let warning = savingWarning()
+        failureMenuItem?.title = warning ?? ""
+        failureMenuItem?.isHidden = warning == nil
 
         quitMenuItem?.title = memoSaver?.isSaving == true
             ? L10n.tr(ja: "QuickMemo を終了", en: "Quit QuickMemo")
@@ -589,6 +587,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withCurrentTab { [weak self] in
             self?.openSession(contextID)
         }
+    }
+
+    private func savingWarning() -> String? {
+        if let failure = memoSaver?.memoFailure ?? memoSaver?.cloud.lastErrorMessage ?? noteArchiver?.lastErrorMessage {
+            return L10n.tr(ja: "⚠️ 保存できませんでした: \(failure)", en: "⚠️ Could not save: \(failure)")
+        }
+        if let failure = memoSaver?.historyFailure {
+            return L10n.tr(ja: "⚠️ 送信履歴を保存していません: \(failure)", en: "⚠️ Send History Is Not Being Saved: \(failure)")
+        }
+        guard memoSaver?.hasFoundDamagedFile == true else { return nil }
+        return L10n.tr(ja: "⚠️ 保存したファイルが壊れていました…", en: "⚠️ A Saved File Was Damaged…")
     }
 
     private func openSession(_ contextID: String) {

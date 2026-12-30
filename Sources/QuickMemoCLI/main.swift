@@ -284,7 +284,8 @@ private func runNotification(_ request: IPCRequest) -> Int32 {
     do {
         let response = try IPCClient().send(request, timeoutMs: responseTimeoutMs)
         return response.ok ? 0 : reportFailure(response.message ?? "unknown error", asJSON: false, exitCode: 1)
-    } catch let error as IPCSocketError where error.isNotRunning {
+    } catch let error as IPCSocketError where error.isNotRunning || error.isBlocked {
+        // フックから何度も呼ばれるため，つながらないだけでは AI CLI の作業を妨げない．
         return 0
     } catch {
         return reportFailure(error.localizedDescription, asJSON: false, exitCode: 1)

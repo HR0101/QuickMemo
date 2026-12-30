@@ -315,6 +315,20 @@ final class MemoWindowTestsRunner {
             }
             close(controller)
         }
+
+        let controller = makeController(isInUse: true)
+        open("other", "ほか", in: controller)
+        open("tab", "本文", in: controller)
+        let editor = find(MemoTextView.self, in: controller)
+        editor.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0), replacementRange: editor.selectedRange())
+        _ = send("追記", to: "tab", in: controller)
+        controller.discardFinishedMemo("tab", isTabClosed: true, isRecoverable: false)
+        controller.switchToTerminalContext(contextID: "other", label: "other", terminalWindowFrame: nil)
+        editor.unmarkText()
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        runLoop()
+        expectEqual(texts("other", in: controller), ["ほか"], "waiting text goes away with its memo")
+        close(controller)
     }
 
     // MARK: - 文字とウインドウの大きさ
@@ -450,10 +464,18 @@ final class MemoWindowTestsRunner {
         expect(saver.isSaving && saver.lastErrorMessage == nil, "a damaged file does not stop saving")
         open("global", "新しい一言", in: controller)
         saver.saveNow()
-        expectEqual(try saver.setAsideURLs.map { try Data(contentsOf: $0) }, [damaged], "the damaged file is kept and shown")
+        expect(saver.hasFoundDamagedFile, "the user is warned")
+        expectEqual(try saver.damagedFileURLs.map { try Data(contentsOf: $0) }, [damaged], "the damaged file is kept and shown")
         expectEqual(try MemoArchiveFile(url: memoURL).load().count, 1, "new memos are saved")
-        saver.setRetention(.off)
-        expectEqual(saver.setAsideURLs, [], "turning saving off removes it too")
         close(controller)
+
+        let nextController = makeController()
+        let nextSaver = makeSaver(nextController)
+        nextSaver.restore()
+        expect(!nextSaver.hasFoundDamagedFile, "the warning does not repeat after a restart")
+        expectEqual(nextSaver.damagedFileURLs.count, 1, "but the settings still show the file")
+        nextSaver.setRetention(.off)
+        expectEqual(nextSaver.damagedFileURLs, [], "turning saving off removes it too")
+        close(nextController)
     }
 }

@@ -27,9 +27,9 @@ final class MemoSaver {
     }
     /// 送信履歴を開けないか．メモは使えるようにし，開けない履歴だけは上書きしない．
     private(set) var isHistoryLocked = false
-    /// 壊れていたため，退避したファイル．
-    private(set) var setAsideURLs: [URL] = [] {
-        didSet { if setAsideURLs != oldValue { onErrorChanged?() } }
+    /// 起動してから，壊れたファイルを見つけたか．
+    private(set) var hasFoundDamagedFile = false {
+        didSet { if hasFoundDamagedFile != oldValue { onErrorChanged?() } }
     }
     /// 暗号化の設定を変えられなかった理由．
     private(set) var encryptionErrorMessage: String?
@@ -39,9 +39,15 @@ final class MemoSaver {
     private(set) var historyErrorMessage: String? {
         didSet { if historyErrorMessage != oldValue { onErrorChanged?() } }
     }
-    var lastErrorMessage: String? {
-        lockError?.localizedDescription ?? memoErrorMessage ?? historyErrorMessage
+    /// メモを保存できない理由．
+    var memoFailure: String? {
+        lockError?.localizedDescription ?? memoErrorMessage
     }
+    /// 送信履歴を保存できない理由．
+    var historyFailure: String? { historyErrorMessage }
+    var lastErrorMessage: String? { memoFailure ?? historyFailure }
+    /// 壊れていたため，別の名前で残してあるファイル．次に起動した後も分かるように，フォルダを調べる．
+    var damagedFileURLs: [URL] { file.corruptURLs + historyFile.corruptURLs }
     /// 失敗した理由が変わったときに呼ぶ．
     var onErrorChanged: (() -> Void)?
 
@@ -85,7 +91,7 @@ final class MemoSaver {
             try unlock()
             let contents = try file.loadContents(cipher: cipher)
             memos = contents.memos
-            if let url = contents.setAsideURL { setAsideURLs.append(url) }
+            if contents.setAsideURL != nil { hasFoundDamagedFile = true }
             restoreHistory()
         } catch {
             lockError = error
@@ -107,7 +113,7 @@ final class MemoSaver {
     private func restoreHistory() {
         do {
             let contents = try historyFile.loadContents(cipher: cipher)
-            if let url = contents.setAsideURL { setAsideURLs.append(url) }
+            if contents.setAsideURL != nil { hasFoundDamagedFile = true }
             isHistoryLocked = false
             historyErrorMessage = nil
             let current = history.items.reversed()
@@ -210,7 +216,6 @@ final class MemoSaver {
             memoErrorMessage = error.localizedDescription
         }
         deleteHistory()
-        setAsideURLs.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
     }
 
     // MARK: - 暗号化
@@ -304,7 +309,7 @@ final class MemoSaver {
             try historyFile.deleteAll()
             isHistoryLocked = false
             historyErrorMessage = nil
-            setAsideURLs.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
+            if damagedFileURLs.isEmpty { hasFoundDamagedFile = false }
         } catch {
             historyErrorMessage = error.localizedDescription
         }

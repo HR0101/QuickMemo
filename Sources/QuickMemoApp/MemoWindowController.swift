@@ -613,6 +613,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         if loadedContextID == contextID {
             // 表示中の内容が，消したメモとして保存し直されるのを防ぐ．
+            pendingCommandTexts = []
             loadedContextID = nil
             loadedPageID = nil
             let wasActive = isMemoFocused

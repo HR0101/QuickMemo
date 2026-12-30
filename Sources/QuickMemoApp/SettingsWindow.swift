@@ -693,7 +693,7 @@ private struct SavingSettingsView: View {
                             ja: "「保存しない」にすると，保存分を消します．",
                             en: "Choosing Do Not Save deletes the saved file."
                         ),
-                        error: model.saver.lastErrorMessage.map {
+                        error: model.saver.memoFailure.map {
                             L10n.tr(ja: "保存に失敗しました: \($0)", en: "Could not save: \($0)")
                         }
                     )
@@ -710,30 +710,19 @@ private struct SavingSettingsView: View {
                             )
                         )
                     }
-                } else if model.saver.isHistoryLocked {
-                    LabeledContent {
-                        Button(L10n.tr(ja: "もう一度試す", en: "Try Again"), action: model.retryUnlocking)
-                    } label: {
-                        SettingLabel(
-                            title: L10n.tr(ja: "送信履歴を開けません", en: "Send History Cannot Be Opened"),
-                            note: L10n.tr(
-                                ja: "開けるまで，送信履歴は保存しません．メモは保存しています．",
-                                en: "Send history is not saved until then. Memos are still saved."
-                            )
-                        )
-                    }
                 }
-                if let url = model.saver.setAsideURLs.last {
+                let damagedFileURLs = model.saver.damagedFileURLs
+                if let url = damagedFileURLs.last {
                     LabeledContent {
                         Button(L10n.tr(ja: "Finder で表示", en: "Show in Finder")) {
-                            NSWorkspace.shared.activateFileViewerSelecting(model.saver.setAsideURLs)
+                            NSWorkspace.shared.activateFileViewerSelecting(damagedFileURLs)
                         }
                     } label: {
                         SettingLabel(
-                            title: L10n.tr(ja: "保存したファイルが壊れていました", en: "A Saved File Was Damaged"),
+                            title: L10n.tr(ja: "壊れていたファイルを残しています", en: "A Damaged File Was Kept"),
                             note: L10n.tr(
-                                ja: "消さずに「\(url.lastPathComponent)」として残し，新しく保存しています．",
-                                en: "It was kept as “\(url.lastPathComponent)”, and a new file is being used."
+                                ja: "「\(url.lastPathComponent)」です．不要なら，Finder で削除してください．",
+                                en: "It is “\(url.lastPathComponent)”. Delete it in Finder if you do not need it."
                             )
                         )
                     }
@@ -770,6 +759,9 @@ private struct SavingSettingsView: View {
             }
             Section {
                 LabeledContent {
+                    if model.saver.isHistoryLocked {
+                        Button(L10n.tr(ja: "もう一度試す", en: "Try Again"), action: model.retryUnlocking)
+                    }
                     Button(L10n.tr(ja: "すべて削除…", en: "Delete All…")) { isConfirmingDeletion = true }
                         .disabled(!model.hasSendHistory)
                 } label: {
@@ -778,7 +770,10 @@ private struct SavingSettingsView: View {
                         note: L10n.tr(
                             ja: "送った文章を，メモと同じ期間だけ残します．",
                             en: "Text you sent to a terminal, kept as long as memos."
-                        )
+                        ),
+                        error: model.saver.historyFailure.map {
+                            L10n.tr(ja: "履歴を保存していません: \($0)", en: "History is not being saved: \($0)")
+                        }
                     )
                 }
                 .confirmationDialog(
