@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.15.0] - 2026-12-31
 
 ### Added
 - The window size and the font size are remembered, for memos you create later and after a restart.
