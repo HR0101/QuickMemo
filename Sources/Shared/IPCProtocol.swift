@@ -932,7 +932,7 @@ public struct CLIParseError: Error, LocalizedError, Equatable {
 }
 
 public enum CLIParser {
-    public static let versionString = "0.14.0"
+    public static let versionString = "0.14.1"
     public static let jsonOption = "--json"
     public static let agentOption = "--agent"
     static let doctorCommand = "doctor"
