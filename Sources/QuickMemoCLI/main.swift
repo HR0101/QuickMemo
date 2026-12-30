@@ -14,6 +14,24 @@ private func detectTerminalContext() -> TerminalContextHint {
     return context
 }
 
+/// クリップボードを読む上限（秒）．
+private let clipboardTimeout: TimeInterval = 3
+
+private func clipboardText() -> String? {
+    let output = ProcessRunner.run(
+        executablePath: "/usr/bin/pbpaste", arguments: ["-Prefer", "txt"],
+        extraEnvironment: ["LC_ALL": "en_US.UTF-8"], timeout: clipboardTimeout
+    )
+    return output.flatMap { $0.succeeded ? String(data: $0.standardOutput, encoding: .utf8) : nil }
+}
+
+/// 変数を，コマンドを実行した場所の情報に置き換える．
+private func expandedTemplate(_ text: String, folder: String?) -> ExpandedTemplate {
+    let template = PromptTemplate(text)
+    let values = TemplateValues(folder: folder, clipboard: template.variables.contains(.clipboard) ? clipboardText() : nil)
+    return template.expanded(values.text(for:))
+}
+
 private func currentExecutableURL() -> URL? {
     var size: UInt32 = 0
     _ = _NSGetExecutablePath(nil, &size)
@@ -214,7 +232,7 @@ private func runCLI() -> Int32 {
         action = try CLIParser.parse(
             arguments: args,
             context: context,
-            templateText: { try templates.text(named: $0) },
+            expandedTemplate: { expandedTemplate(try templates.text(named: $0), folder: context.workingDirectory) },
             stdinText: {
                 let data = FileHandle.standardInput.readDataToEndOfFile()
                 return String(data: data, encoding: .utf8) ?? ""

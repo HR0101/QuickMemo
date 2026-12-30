@@ -160,6 +160,8 @@ public struct IPCRequest: Codable, Sendable, Equatable {
     public var overflow: PageOverflow?
     /// タブに付ける名前．空なら，ターミナルが付けた名前に戻す．
     public var name: String?
+    /// 開いた後にカーソルを置く位置．`text` の先頭からの UTF-16 の長さで表す．
+    public var cursorOffset: Int?
     public var context: TerminalContextHint?
 
     public init(
@@ -177,6 +179,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         excludeFromSaving: Bool? = nil,
         overflow: PageOverflow? = nil,
         name: String? = nil,
+        cursorOffset: Int? = nil,
         context: TerminalContextHint? = nil
     ) {
         self.command = command
@@ -193,6 +196,7 @@ public struct IPCRequest: Codable, Sendable, Equatable {
         self.excludeFromSaving = excludeFromSaving
         self.overflow = overflow
         self.name = name
+        self.cursorOffset = cursorOffset
         self.context = context
     }
 }
@@ -817,7 +821,7 @@ public enum CLIParser {
         arguments: [String],
         context: TerminalContextHint? = nil,
         now: Date = Date(),
-        templateText: ((String) throws -> String)? = nil,
+        expandedTemplate: ((String) throws -> ExpandedTemplate)? = nil,
         stdinText: (() throws -> String)? = nil
     ) throws -> CLIAction {
         var findQuery: String? = nil
@@ -1061,9 +1065,12 @@ public enum CLIParser {
         }
 
         var combinedText: String? = textParts.isEmpty ? nil : textParts.joined(separator: " ")
+        var cursorOffset: Int?
         if let templateName {
-            let template = try templateText?(templateName) ?? ""
-            combinedText = [template, combinedText].compactMap { $0 }.joined(separator: "\n")
+            let template = try expandedTemplate?(templateName) ?? ExpandedTemplate(text: "")
+            // テンプレートは先頭に置くため，位置はそのまま使える．
+            cursorOffset = template.cursorOffset
+            combinedText = [template.text, combinedText].compactMap { $0 }.joined(separator: "\n")
         }
         if readStdin {
             let piped = try stdinText?() ?? ""
@@ -1091,6 +1098,7 @@ public enum CLIParser {
                         color: colorTag,
                         excludeFromSaving: excludeFromSaving,
                         name: name,
+                        cursorOffset: cursorOffset,
                         context: context
                     )
                 )
@@ -1120,6 +1128,7 @@ public enum CLIParser {
                     color: colorTag,
                     excludeFromSaving: excludeFromSaving,
                     name: name,
+                    cursorOffset: cursorOffset,
                     context: context
                 )
             )
@@ -1144,6 +1153,7 @@ public enum CLIParser {
                 color: colorTag,
                 excludeFromSaving: excludeFromSaving,
                 name: name,
+                cursorOffset: cursorOffset,
                 context: context
             )
         )
@@ -1194,6 +1204,8 @@ public enum CLIParser {
               --undelete         Bring back the last cleared or deleted memo, until QuickMemo quits
               --no-save          Keep current tab's memo off the disk until QuickMemo quits (--allow-save to undo)
               --template <name>  Insert a prompt template into the current page
+                                 ({{cwd}}, {{branch}}, {{git_status}}, {{git_diff_stat}}, {{clipboard}},
+                                 {{date}}, and {{time}} are filled in; $CURSOR sets the cursor)
               --templates        List prompt templates
               --save-template <name>    Save the current page as a template (-r to overwrite)
               --delete-template <name>  Delete a template

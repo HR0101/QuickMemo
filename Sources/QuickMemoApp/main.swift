@@ -671,6 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     pin: request.pin,
                     pageIndexOneBased: request.pageIndex,
                     colorTag: request.color,
+                    cursorOffset: request.cursorOffset,
                     focus: request.focus
                 )
                 reply(
@@ -694,6 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     pin: request.pin,
                     pageIndexOneBased: request.pageIndex,
                     colorTag: request.color,
+                    cursorOffset: request.cursorOffset,
                     focus: request.focus
                 )
                 reply(

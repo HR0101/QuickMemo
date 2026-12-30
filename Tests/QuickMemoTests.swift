@@ -117,6 +117,8 @@ struct QuickMemoTestsRunner {
             testSecretBlocksSaving()
             testSecretPermission()
             try testPromptTemplates()
+            testTemplateVariables()
+            try testGitReader()
             try testPersistenceCLIOptions()
             try testCLIParser()
             try testIPCRoundTrip()
@@ -2763,6 +2765,136 @@ struct QuickMemoTestsRunner {
         }
     }
 
+    private mutating func testTemplateVariables() {
+        func expand(_ text: String) -> String {
+            let result = PromptTemplate(text).expanded { "<\($0.rawValue)>" }
+            guard let offset = result.cursorOffset else { return result.text }
+            return (result.text as NSString).replacingCharacters(in: NSRange(location: offset, length: 0), with: "|")
+        }
+        expectEqual(
+            expand("{{cwd}} {{branch}} {{git_status}} {{git_diff_stat}} {{clipboard}} {{date}} {{ time }}"),
+            "<cwd> <branch> <git_status> <git_diff_stat> <clipboard> <date> <time>", "every variable"
+        )
+        expectEqual(expand("変更を見て: $CURSOR\n{{branch}}"), "変更を見て: |\n<branch>", "$CURSOR sets the cursor")
+        expectEqual(expand("{{branch}} 🎉 {{cursor}}。"), "<branch> 🎉 |。", "so does {{cursor}}, after the values")
+        expectEqual(expand("a $CURSOR b {{cursor}} c $CURSOR"), "a | b  c ", "only the first position is used")
+        for text in ["", "そのまま", "{{unknown}} {{ user.name }} {{Date}} {{}} {date} {{date", "$CURSOR_X $CURSORS $cursor", "{{date:YYYY}}"] {
+            expectEqual(expand(text), text, "left as it is: \(text)")
+        }
+
+        var asked: [TemplateVariable] = []
+        let nested = PromptTemplate("{{clipboard}} {{clipboard}}").expanded {
+            asked.append($0)
+            return "{{date}} $CURSOR"
+        }
+        expectEqual(nested, ExpandedTemplate(text: "{{date}} $CURSOR {{date}} $CURSOR"), "values are never expanded again")
+        expectEqual(asked, [.clipboard], "each value is read once")
+        expectEqual(PromptTemplate("{{cwd}} {{x}} {{date}}").variables, [.cwd, .date], "variables in use")
+        expectEqual(TemplateVariable.allCases.filter(\.usesGit), [.branch, .gitStatus, .gitDiffStat], "variables that run Git")
+
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 5, minute: 6)) ?? Date()
+        let values = TemplateValues(folder: "/a b", clipboard: String(repeating: "あ", count: 30_000), now: now)
+        expectEqual(values.text(for: .cwd), "/a b", "the folder")
+        expectEqual(values.text(for: .date), "2026-03-04", "the date")
+        expectEqual(values.text(for: .time), "05:06", "the time")
+        expect(values.text(for: .clipboard).count < 20_100, "a very long clipboard is cut")
+        let unknown = TemplateValues(folder: nil, clipboard: "", now: now)
+        for variable in [TemplateVariable.cwd, .branch, .gitStatus, .gitDiffStat, .clipboard] {
+            expect(!unknown.text(for: variable).isEmpty, "\(variable) says that nothing is known")
+        }
+    }
+
+    private mutating func testGitReader() throws {
+        guard let path = GitReader.installedPath() else {
+            expect(false, "Git is needed for this test")
+            return
+        }
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 利用者の設定に左右されないようにする．
+        let environment = [
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com",
+        ]
+        let git = GitReader(executablePath: path, extraEnvironment: environment)
+        let repository = root.appendingPathComponent("repo", isDirectory: true)
+        let folder = repository.appendingPathComponent("サブ フォルダ", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func run(_ arguments: String...) {
+            let output = ProcessRunner.run(
+                executablePath: path, arguments: ["-C", repository.path] + arguments, extraEnvironment: environment, timeout: 10
+            )
+            expect(output?.succeeded == true, "git \(arguments.joined(separator: " "))")
+        }
+        func write(_ name: String, _ text: String) throws {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        func values(_ url: URL) -> TemplateValues { TemplateValues(folder: url.path, clipboard: nil, git: git) }
+
+        expectEqual(GitReader.repositoryRoot(of: folder.path), nil, "not a repository yet")
+        expectEqual(git.head(in: folder.path), .failure(.notRepository), "outside Git")
+        expectEqual(values(folder).text(for: .branch), L10n.tr(ja: "（Git 管理外）", en: "(not a Git repository)"), "said in words")
+
+        run("init", "-q", "-b", "main")
+        expectEqual(GitReader.repositoryRoot(of: folder.path), repository.path, "found from a folder inside")
+        expectEqual(git.head(in: folder.path), .success(GitHead(branch: "main", commit: nil)), "before the first commit")
+        expectEqual(git.changedFiles(in: folder.path), .success(""), "an empty folder is not a change")
+        try write("a.txt", "1\n")
+        run("add", ".")
+        let staged = values(folder).text(for: .gitDiffStat)
+        expect(staged.contains("a.txt") && staged.contains("1 insertion"), "staged files before the first commit: \(staged)")
+        run("commit", "-q", "-m", "first")
+        run("checkout", "-q", "-b", "feat/日本語")
+        expectEqual(values(folder).text(for: .branch), "feat/日本語", "the branch")
+        expectEqual(values(folder).text(for: .gitStatus), L10n.tr(ja: "（変更なし）", en: "(no changes)"), "clean")
+
+        try write("a.txt", "1\n2\n")
+        try write("新しい 名前.txt", "x")
+        expectEqual(
+            git.changedFiles(in: folder.path), .success(" M a.txt\n?? \"新しい 名前.txt\""), "changed files, relative to the folder"
+        )
+        let stat = values(folder).text(for: .gitDiffStat)
+        expect(stat.contains("a.txt") && stat.contains("1 file changed"), "the amount of change: \(stat)")
+        for index in 0..<GitReader.maxLines { try write("n\(index)", "") }
+        let many = values(folder).text(for: .gitStatus).split(separator: "\n")
+        expectEqual(many.count, GitReader.maxLines + 1, "a long list is cut")
+        expect(many.last?.contains("2") == true, "with the number of the rest: \(many.last ?? "")")
+
+        run("checkout", "-q", "--detach")
+        let head = try git.head(in: folder.path).get()
+        expect(head.branch == nil && (head.commit?.count ?? 0) >= 4, "a detached commit")
+        expect(values(folder).text(for: .branch).hasPrefix(head.commit ?? "-"), "is shown by its ID")
+
+        // リポジトリの設定にあるコマンドを動かさない．
+        let marker = root.appendingPathComponent("ran")
+        run("config", "core.fsmonitor", "touch '\(marker.path)'; false")
+        run("config", "diff.external", "touch '\(marker.path)'")
+        run("config", "diff.x.textconv", "touch '\(marker.path)'; cat")
+        try Data("*.txt diff=x\n".utf8).write(to: repository.appendingPathComponent(".gitattributes"))
+        let index = repository.appendingPathComponent(".git/index")
+        let before = try FileManager.default.attributesOfItem(atPath: index.path)[.modificationDate] as? Date
+        _ = git.changedFiles(in: folder.path)
+        _ = git.diffStat(in: folder.path)
+        expectEqual(FileManager.default.fileExists(atPath: marker.path), false, "commands in the repository's settings are not run")
+        let after = try FileManager.default.attributesOfItem(atPath: index.path)[.modificationDate] as? Date
+        expectEqual(before, after, "the index is not written")
+
+        let missing = GitReader(executablePath: nil)
+        expectEqual(missing.head(in: folder.path), .failure(.unavailable), "without Git")
+        let slow = root.appendingPathComponent("slow")
+        try Data("#!/bin/sh\nexec sleep 5\n".utf8).write(to: slow)
+        chmod(slow.path, 0o700)
+        expectEqual(
+            GitReader(executablePath: slow.path, timeout: 0.2).head(in: folder.path), .failure(.unavailable), "a slow Git is given up"
+        )
+        let misled = GitReader(executablePath: path, extraEnvironment: environment)
+        setenv("GIT_DIR", "/nonexistent", 1)
+        let inherited = GitReader(executablePath: path, extraEnvironment: environment).head(in: folder.path)
+        unsetenv("GIT_DIR")
+        expectEqual(inherited, misled.head(in: folder.path), "GIT_DIR from a hook is ignored")
+    }
+
     private mutating func testPromptTemplates() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2816,7 +2948,7 @@ struct QuickMemoTestsRunner {
         }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func parse(_ arguments: String...) throws -> CLIAction {
-            try CLIParser.parse(arguments: arguments, now: now, templateText: { "<\($0)>" })
+            try CLIParser.parse(arguments: arguments, now: now, expandedTemplate: { ExpandedTemplate(text: "<\($0)>", cursorOffset: 1) })
         }
 
         expectEqual(
@@ -2860,7 +2992,7 @@ struct QuickMemoTestsRunner {
         )
         expectEqual(
             try parse("--template", "review", "extra"),
-            .request(IPCRequest(command: .open, text: "<review>\nextra")),
+            .request(IPCRequest(command: .open, text: "<review>\nextra", cursorOffset: 1)),
             "--template text precedes other text"
         )
         expectEqual(try parse("--templates"), .listTemplates, "--templates")

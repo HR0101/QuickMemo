@@ -31,9 +31,11 @@ public enum ProcessRunner {
     }
 
     /// 起動の失敗または時間切れの場合は nil を返す．
+    /// - Parameter environment: 引き継ぐ環境変数．
     public static func run(
         executablePath: String,
         arguments: [String],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         extraEnvironment: [String: String] = [:],
         standardInput: String? = nil,
         timeout: TimeInterval
@@ -41,7 +43,7 @@ public enum ProcessRunner {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, new in new }
+        process.environment = environment.merging(extraEnvironment) { _, new in new }
         process.standardError = FileHandle.nullDevice
 
         let outputPipe = Pipe()
