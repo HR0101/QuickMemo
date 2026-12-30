@@ -100,25 +100,19 @@ public enum HeaderItem: String, CaseIterable, Sendable {
     }
 }
 
-/// 送信して実行するときに，ターミナルで押すキー．
+/// 送信して実行するときに，Claude Code で押すキーの選び方．
 public enum SubmitKey: String, CaseIterable, Sendable {
+    /// Claude Code のキー設定に合わせる．
+    case automatic
     case enter
     case controlEnter = "control_enter"
 
-    private static let claudeCodeCommand = "claude"
-
     public var displayName: String {
         switch self {
+        case .automatic: return L10n.tr(ja: "自動", en: "Automatic")
         case .enter: return "Enter"
         case .controlEnter: return "⌃Enter"
         }
-    }
-
-    /// 選んだキーは Claude Code だけに使う．シェルなどは，Enter でないと実行しない．
-    /// - Parameter command: 送信先で動いているプログラムの名前かパス．調べられなければ nil．
-    public func resolved(forCommand command: String?) -> SubmitKey {
-        let name = command.map { ($0.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent }
-        return name == Self.claudeCodeCommand ? self : .enter
     }
 }
 
@@ -233,7 +227,7 @@ public struct SettingsReport {
             name: L10n.tr(ja: "危険なコマンドを実行する前に確認", en: "Confirm Before Running Risky Commands")
         )
         addChoice(
-            SettingKeys.submitKey, standard: SubmitKey.enter,
+            SettingKeys.submitKey, standard: SubmitKey.automatic,
             name: L10n.tr(ja: "Claude Code の送信キー", en: "Submit Key for Claude Code"), text: \.displayName
         )
         addSwitch(

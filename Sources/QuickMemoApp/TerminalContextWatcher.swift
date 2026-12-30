@@ -130,7 +130,7 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
     ) {
         queue.async {
             // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
-            let key = submitKey.map { Self.resolve($0, tabID: tabID) }
+            let key = submitKey.map { SubmitKeys(setting: $0).key(for: Self.agent(tabID: tabID)) }
             let source = TerminalScripts.ghosttySend(text: text, tabID: tabID, submitKey: key, presentation: presentation)
             completion(AppleScriptRunner.runReturningBool(source))
         }
@@ -152,15 +152,11 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
         }
     }
 
-    private static func resolve(_ key: SubmitKey, tabID: String) -> SubmitKey {
-        key == .enter ? key : key.resolved(forCommand: foregroundCommand(tabID: tabID))
-    }
-
-    /// タブで動いているプログラムの名前．調べられなければ nil．
-    private static func foregroundCommand(tabID: String) -> String? {
+    /// タブで動いている AI CLI．ほかのプログラムか，調べられなければ nil．
+    private static func agent(tabID: String) -> AgentCLI? {
         let script = TerminalScripts.ghosttyForegroundProcess(tabID: tabID)
         guard case .success(let descriptor) = AppleScriptRunner.run(script), descriptor.int32Value > 0 else { return nil }
-        return TTYFolder.command(of: descriptor.int32Value)
+        return AgentCLI.running(as: descriptor.int32Value)
     }
 
     private func activeTab() -> TabQueryResult {

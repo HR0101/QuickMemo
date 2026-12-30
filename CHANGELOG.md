@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- `⇧⌘↩` and `⌥⌘↩` now follow your AI CLI's own key settings in Ghostty and tmux. If you have remapped Enter to insert a newline in Claude Code, Codex CLI, or Antigravity CLI, QuickMemo presses the key you use to submit. **Submit Key for Claude Code** is now **Automatic** unless you have chosen a key.
+- An empty memo no longer lists shortcuts. Press `⌘/` to see them.
+
 ## [0.14.0] - 2026-12-30
 
 ### Added

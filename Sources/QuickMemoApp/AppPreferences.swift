@@ -83,7 +83,7 @@ final class AppPreferences {
 
     /// Claude Code で送信に使うキー．
     var submitKey: SubmitKey {
-        get { defaults.string(forKey: Keys.submitKey).flatMap(SubmitKey.init(rawValue:)) ?? .enter }
+        get { defaults.string(forKey: Keys.submitKey).flatMap(SubmitKey.init(rawValue:)) ?? .automatic }
         set { defaults.set(newValue.rawValue, forKey: Keys.submitKey) }
     }
 

@@ -102,7 +102,7 @@ Press `⌘L` to make a checklist item and click it when it's done. Press `⌘E` 
   <img src="docs/images/send-en-light.png" alt="Only the text selected in the memo is pasted into Claude Code with Command-Return" width="100%" />
 </picture>
 
-`⌘↩` pastes into the input box of the **tab the memo belongs to**. It sends the selected text, or the whole page if nothing is selected. `⇧⌘↩` also presses Enter. If that tab can't be found, the text is copied to the clipboard and never sent to another tab.
+`⌘↩` pastes into the input box of the **tab the memo belongs to**. It sends the selected text, or the whole page if nothing is selected. `⇧⌘↩` also submits it. If that tab can't be found, the text is copied to the clipboard and never sent to another tab.
 
 ### Pick the paper you like
 

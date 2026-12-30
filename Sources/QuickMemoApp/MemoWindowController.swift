@@ -6,10 +6,7 @@ import UniformTypeIdentifiers
 final class MemoTextView: NSTextView {
     var onEscapePressed: (() -> Void)?
     var onTextMutated: (() -> Void)?
-    static let usualPlaceholder = L10n.tr(
-        ja: "一時メモを入力…  (⌘↩ ターミナルへ貼付 / ⌘L チェック / Esc で閉じる)",
-        en: "Quick temporary note…  (⌘↩ Paste to Terminal / ⌘L Checklist / Esc Close)"
-    )
+    static let usualPlaceholder = L10n.tr(ja: "一時メモを入力…", en: "Quick temporary note…")
     /// 初めて送るまで表示する．手順どおりに試すと，接続と送信を確かめられる．
     static let firstStepsPlaceholder = L10n.tr(
         ja: "はじめに\n1. ここに「テスト」と入力\n2. ⌘↩ で，元のタブの入力欄に入ることを確認\n3. 入らないときは，ターミナルで m doctor を実行",

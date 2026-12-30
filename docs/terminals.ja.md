@@ -24,8 +24,11 @@
 ## 送信のしくみ
 
 - **`⌘↩`**: 元のタブの入力欄に貼り付けます。送る前に `@file` を加えるなどの調整ができます。
-- **`⇧⌘↩`**: 貼り付けて Enter を押します。AI CLI の設定で Enter を改行に割り当てている場合は送信されないため、ご自身の送信キーを押してください。
-- **Claude Code の送信キー**: Ghostty と tmux では、設定の「一般」で `⌃Enter` に変えられます。Claude Code の `keybindings.json` で `ctrl+enter` を `chat:submit` に割り当てているときに選んでください。`⇧⌘↩` と `⌥⌘↩` に使います。シェルなど Claude Code 以外が動いているタブと、SSH の中では、選んでいても Enter を押します。
+- **`⇧⌘↩`**: 貼り付けて、送信のキーを押します。通常は Enter です。
+- **送信のキーを変えている場合**: Ghostty と tmux では、Claude Code、Codex CLI、Antigravity CLI のキー設定を読み取り、Enter を改行に割り当てていても、送信に割り当てたキー（`⌃Enter` など）を押します。`⇧⌘↩` と `⌥⌘↩` に使います。
+  - 読み取るファイルは `~/.claude/keybindings.json`、`~/.codex/config.toml`、`~/.gemini/antigravity-cli/keybindings.json` です。調べるのは送信のキーだけで、内容は保存せず、外部にも送りません。別の場所にあるときや、読み取れないときは、Enter を押します。Claude Code だけは、設定の「一般」の「Claude Code の送信キー」で、Enter か `⌃Enter` に決められます。
+  - シェルなどほかのプログラムが動いているタブ、SSH の中、ほかのターミナルでは、いつも Enter を押します。AI CLI で Enter を改行に割り当てていると送信されないため、ご自身の送信キーを押してください。
+  - Codex CLI で送信を `⌃Enter` に変えていると、`/status` のような `/` で始まるコマンドは、候補の一覧が開いて実行されません。貼り付けた後に Enter を押してください。
 - **実行前の確認**: `⇧⌘↩` で `rm -rf`、`sudo`、`| sh`、`git push --force` などを送るときと、root・SSH・本番環境につながっていそうなタブへ送るときは、先に確認します。貼り付けだけに変えることもできます。よくあるコマンドを探す目安なので、すべての危険な操作を見つけるものではありません。設定の「一般」でオフにできます。
 - **見えない文字**: ESC などの制御文字、文字の並びを逆にする文字、幅のない空白などは、送る前に取り除きます。取り除いた数はメモの右上に表示し、メモの文章は変えません。
 - **複数行**: Ghostty の `input text`、WezTerm の `wezterm cli send-text`、Orca の `orca terminal send`、iTerm2 の `write text`（bracketed paste 付き）で、まとめて貼り付けます。Orca と iTerm2 では、macOS 標準の bash 3.2 のように bracketed paste に対応しないシェルへ送ると、改行のたびにその行が実行され、`00~` などの余分な文字も入ります。

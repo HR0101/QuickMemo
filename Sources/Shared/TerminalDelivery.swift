@@ -10,6 +10,207 @@ public enum TabPresentation: Sendable {
     case keep
 }
 
+/// 修飾キーと一緒に押す Enter．
+public struct EnterKey: Hashable, Sendable {
+    /// 値は，端末がキーを表すとき（CSI u）のビット．
+    private enum Modifier: Int {
+        case shift = 1
+        case option = 2
+        case control = 4
+        case command = 8
+    }
+
+    private static let enterNames: Set<String> = ["enter", "return"]
+    private static let enterCode = 13
+
+    public static let enter = EnterKey(modifiers: 0)
+    public static let controlEnter = EnterKey(modifiers: Modifier.control.rawValue)
+
+    private let modifiers: Int
+
+    private init(modifiers: Int) {
+        self.modifiers = modifiers
+    }
+
+    /// `ctrl+enter` や `ctrl-enter` のような，AI CLI の設定での書き方を読む．Enter を使わないキーと，続けて押すキーは nil．
+    init?(name: String) {
+        var parts = name.lowercased().split(whereSeparator: { "+-".contains($0) }).map(String.init)
+        guard let key = parts.popLast(), Self.enterNames.contains(key) else { return nil }
+        var modifiers = 0
+        for part in parts {
+            guard let modifier = Self.modifier(named: part) else { return nil }
+            modifiers |= modifier.rawValue
+        }
+        self.modifiers = modifiers
+    }
+
+    private static func modifier(named name: String) -> Modifier? {
+        switch name {
+        case "shift": return .shift
+        case "alt", "opt", "option", "meta": return .option
+        case "ctrl", "control": return .control
+        case "cmd", "command", "super", "win": return .command
+        default: return nil
+        }
+    }
+
+    /// `ESC [` に続けて送ると，このキーを押したことになる文字列．Enter だけなら nil．
+    var controlSequence: String? {
+        modifiers == 0 ? nil : "\(Self.enterCode);\(modifiers + 1)u"
+    }
+
+    /// 送信に使えるキーが複数あるときに選ぶ 1 つ．Enter，⌃Enter の順に優先し，1 つもなければ Enter とする．
+    static func preferred(from keys: some Collection<EnterKey>) -> EnterKey {
+        [.enter, .controlEnter].first(where: keys.contains) ?? keys.min { $0.modifiers < $1.modifiers } ?? .enter
+    }
+}
+
+/// 送信に使うキーを利用者が変えられる AI CLI．
+public enum AgentCLI: Sendable {
+    case claudeCode
+    case codex
+    case antigravity
+
+    private static let codexProgram = "codex"
+    private static let nodeProgram = "node"
+
+    init?(command: String) {
+        switch Self.programName(command) {
+        case "claude": self = .claudeCode
+        case Self.codexProgram: self = .codex
+        case "agy": self = .antigravity
+        default: return nil
+        }
+    }
+
+    /// 端末の前面のプロセスから調べる．シェルなど，ほかのプログラムなら nil．
+    public static func running(as pid: pid_t) -> AgentCLI? {
+        guard let command = TTYFolder.command(of: pid) else { return nil }
+        if let agent = AgentCLI(command: command) { return agent }
+        // npm で入れた Codex は node が先頭になり，本体は同じグループの別のプロセスになる．
+        guard programName(command) == nodeProgram, TTYFolder.groupNames(of: pid).contains(codexProgram) else { return nil }
+        return .codex
+    }
+
+    private static func programName(_ command: String) -> String {
+        (command.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).lastPathComponent
+    }
+}
+
+/// 送信して実行するときに，AI CLI ごとに押すキー．それぞれのキー設定のファイルを読み，分からなければ Enter とする．
+public struct SubmitKeys: Sendable {
+    private let claudeCode: EnterKey
+    private let codex: EnterKey
+    private let antigravity: EnterKey
+
+    /// - Parameters:
+    ///   - setting: Claude Code で押すキーの選び方．
+    ///   - home: AI CLI の設定があるホームフォルダ．
+    public init(setting: SubmitKey, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        func contents(_ path: String) -> Data? { try? Data(contentsOf: home.appendingPathComponent(path)) }
+        switch setting {
+        case .automatic: claudeCode = contents(".claude/keybindings.json").map(Self.claudeCodeKey) ?? .enter
+        case .enter: claudeCode = .enter
+        case .controlEnter: claudeCode = .controlEnter
+        }
+        codex = contents(".codex/config.toml").map(Self.codexKey) ?? .enter
+        antigravity = contents(".gemini/antigravity-cli/keybindings.json").map(Self.antigravityKey) ?? .enter
+    }
+
+    /// - Parameter agent: 送信先で動いている AI CLI．どれも Enter なら調べない．
+    public func key(for agent: @autoclosure () -> AgentCLI?) -> EnterKey {
+        guard Set([claudeCode, codex, antigravity]) != [.enter] else { return .enter }
+        switch agent() {
+        case .claudeCode: return claudeCode
+        case .codex: return codex
+        case .antigravity: return antigravity
+        // シェルなどは，Enter でないと実行しない．
+        case nil: return .enter
+        }
+    }
+
+    // MARK: - キー設定のファイル
+
+    private static func claudeCodeKey(_ data: Data) -> EnterKey {
+        var keys: Set<EnterKey> = [.enter]
+        for block in jsonObject(data)?["bindings"] as? [[String: Any]] ?? [] where block["context"] as? String == "Chat" {
+            for (name, action) in block["bindings"] as? [String: Any] ?? [:] {
+                guard let key = EnterKey(name: name) else { continue }
+                if action as? String == "chat:submit" {
+                    keys.insert(key)
+                } else {
+                    keys.remove(key)
+                }
+            }
+        }
+        return .preferred(from: keys)
+    }
+
+    private static func antigravityKey(_ data: Data) -> EnterKey {
+        let value = jsonObject(data)?["cli.enter"]
+        let names = value as? [String] ?? (value as? String).map { [$0] } ?? []
+        return .preferred(from: names.compactMap(EnterKey.init(name:)))
+    }
+
+    private static func jsonObject(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any]
+    }
+
+    private static func codexKey(_ data: Data) -> EnterKey {
+        let lines = String(decoding: data, as: UTF8.self).components(separatedBy: .newlines)
+        // 入力欄の設定がなければ，全体の設定が使われる．
+        let names = ["composer", "global"].lazy.compactMap { tomlStrings(in: lines, table: "tui.keymap.\($0)", key: "submit") }.first
+        return .preferred(from: (names ?? []).compactMap(EnterKey.init(name:)))
+    }
+
+    /// TOML の `[table]` にある `key` の，文字列か文字列の配列を読む．書かれていなければ nil．
+    private static func tomlStrings(in lines: [String], table: String, key: String) -> [String]? {
+        var isInTable = false
+        for (index, line) in lines.enumerated() {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("[") {
+                isInTable = text.hasPrefix("[\(table)]")
+                continue
+            }
+            let parts = text.split(separator: "=", maxSplits: 1)
+            guard isInTable, parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == key else { continue }
+            var (strings, isClosed) = quotedStrings(in: parts[1])
+            guard parts[1].trimmingCharacters(in: .whitespaces).hasPrefix("[") else { return strings }
+            // 配列は，複数の行に分けて書ける．
+            for following in lines.dropFirst(index + 1) where !isClosed {
+                let next = quotedStrings(in: following[...])
+                strings += next.strings
+                isClosed = next.isClosed
+            }
+            return strings
+        }
+        return nil
+    }
+
+    /// 引用符で囲まれた文字列と，その外に配列の終わりがあるか．コメントは読まない．
+    private static func quotedStrings(in text: Substring) -> (strings: [String], isClosed: Bool) {
+        var strings: [String] = []
+        var quote: Character?
+        for character in text {
+            if let opening = quote {
+                if character == opening {
+                    quote = nil
+                } else {
+                    strings[strings.count - 1].append(character)
+                }
+            } else if character == "\"" || character == "'" {
+                quote = character
+                strings.append("")
+            } else if character == "]" {
+                return (strings, true)
+            } else if character == "#" {
+                break
+            }
+        }
+        return (strings, false)
+    }
+}
+
 /// メモの送信先．タブを確実に特定できる場合だけ直接送信し，それ以外はクリップボードへコピーする．
 public enum TerminalSendRoute: Sendable, Equatable {
     case ghostty(tabID: String)
@@ -212,7 +413,7 @@ public enum TerminalScripts {
     /// - Parameters:
     ///   - submitKey: 貼り付けた後に押すキー．貼り付けるだけなら nil．
     public static func ghosttySend(
-        text: String, tabID: String, submitKey: SubmitKey?, presentation: TabPresentation = .front
+        text: String, tabID: String, submitKey: EnterKey?, presentation: TabPresentation = .front
     ) -> String {
         let activatePart = presentation == .front ? "activate window w" : ""
         // 入力はタブを選んでから行い，終わったら元のタブに戻す．
@@ -247,14 +448,10 @@ public enum TerminalScripts {
         """
     }
 
-    private static func ghosttyPress(_ key: SubmitKey) -> String {
-        switch key {
-        case .enter:
-            return "send key \"enter\" to targetTerm"
-        case .controlEnter:
-            // `send key` では Ghostty のショートカット（全画面表示など）が働くことがあるため，キーを表す文字列を直接送る．
-            return "perform action \"csi:13;5u\" on targetTerm"
-        }
+    private static func ghosttyPress(_ key: EnterKey) -> String {
+        guard let code = key.controlSequence else { return "send key \"enter\" to targetTerm" }
+        // `send key` では Ghostty のショートカット（全画面表示など）が働くことがあるため，キーを表す文字列を直接送る．
+        return "perform action \"csi:\(code)\" on targetTerm"
     }
 
     /// 指定したタブで動いているプログラムのプロセス ID を返す．タブが見つからなければ 0．
