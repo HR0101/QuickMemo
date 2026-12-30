@@ -544,9 +544,11 @@ public struct MemoSessionStore: Sendable {
     }
 
     /// タブの切り替えに合わせて表示するメモがあるか．空のまま閉じたメモと，タブに結び付いていないメモは数えない．
+    /// 特定のタブのものではないメモは，表示中だけ数える．ターミナルのタブに移ったときに隠すため．
     public var hasTabMemo: Bool {
         sessions.contains { contextID, session in
-            !MemoArchiver.isDetached(contextID) && (session.isOpen || session.hasText)
+            guard !MemoArchiver.isDetached(contextID), session.isOpen || session.hasText else { return false }
+            return !MemoArchiver.isTabIndependent(contextID) || contextID == activeContextID
         }
     }
 

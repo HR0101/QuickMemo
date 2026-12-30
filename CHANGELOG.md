@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- QuickMemo no longer keeps asking the terminal for its current tab when the only memo left does not belong to a tab, such as the one shown when you open the app directly.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added
