@@ -141,7 +141,7 @@ A theme changes the lettering as well as the paper. Choose one under **Settings�
 
 > **While the AI is working, use `⌃⌥M`.** Claude Code queues an `!m` typed during a task and runs it only when the task ends. `⌃⌥M` doesn't go through the input box, so the memo opens right away. QuickMemo must already be running: turn on **Open at Login** under **Settings…** in the menu bar, or run `!m` once first.
 
-See [Usage](docs/usage.md) for every command and shortcut.
+Press `⌘/` in a memo to see every shortcut. See [Usage](docs/usage.md) for every command.
 
 ## Supported terminals
 

@@ -311,9 +311,15 @@ final class MemoPanel: NSPanel {
     var onZoomInShortcut: (() -> Void)?
     var onSendToTerminalShortcut: ((Bool) -> Void)?
     var onSendNextShortcut: (() -> Void)?
+    var onOrderOut: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func orderOut(_ sender: Any?) {
+        onOrderOut?()
+        super.orderOut(sender)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Caps Lock（入力の切り替えにも使われる）やテンキーの印が付いていても，同じキー操作として扱う．
@@ -395,6 +401,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private let pinButton: NSButton
     private let copyButton: NSButton
     private let clearButton: NSButton
+    private let shortcutsButton = NSButton()
     private let moreButton = NSButton()
     private let secretButton = NSButton()
     private let addPageButton = NSButton()
@@ -456,6 +463,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     /// メモのタブで作業しているフォルダを調べる．
     var onWorkingFolderRequested: ((_ contextID: String) -> String?)?
     let palette = CommandPaletteController()
+    let shortcutList = ShortcutListController()
     var askTabName: (TabNamePrompt) -> String? = { $0.ask() }
     var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
 
@@ -472,7 +480,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 設定画面や保存先の選択画面など，メモ以外のウインドウを操作しているか．
     private var isOtherWindowKey: Bool {
-        palette.isShown || NSApp.keyWindow.map { $0 !== panel } ?? false
+        palette.isShown || NSApp.keyWindow.map { $0 !== panel && $0 !== shortcutList.window } ?? false
     }
 
     /// 利用者がメモを操作しているか．
@@ -727,6 +735,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case .collapse: return collapseButton
         case .privacy: return privacyButton
         case .clear: return clearButton
+        case .shortcuts: return shortcutsButton
         case .addPage, .charCount: return nil
         }
     }
@@ -781,7 +790,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     /// 設定に応じて，マウスを乗せている間だけボタンを出す．配置は変えず，透明にするだけにする．
     private func updateHeaderVisibility(animated: Bool) {
-        let isShown = !AppPreferences.shared.showsHeaderOnHover || isMouseInside || isMoreMenuOpen
+        let isShown = !AppPreferences.shared.showsHeaderOnHover || isMouseInside || isMoreMenuOpen || shortcutList.isShown
         let buttons = HeaderItem.allCases.compactMap(headerButton(for:)) + [moreButton, addPageButton]
         // 選択中の文字数と送信などの結果は，操作の手がかりになるため常に出す．
         let isCountFixed = !visibleSelection.isEmpty || statusToastWorkItem != nil
@@ -815,6 +824,11 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         let position = NSPoint(x: 0, y: moreButton.isFlipped ? moreButton.bounds.maxY + 4 : -4)
         makeMoreMenu().popUp(positioning: nil, at: position, in: moreButton)
         isMoreMenuOpen = false
+        refreshMouseInside()
+    }
+
+    /// メニューなどを開いていた間に動いた，マウスの位置を反映する．
+    private func refreshMouseInside() {
         isMouseInside = panel.frame.contains(NSEvent.mouseLocation)
         updateHeaderVisibility(animated: true)
     }
@@ -1002,6 +1016,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         case .collapse: return (#selector(toggleCollapse), "m", .command)
         case .privacy: return (#selector(turnOnPrivacyMode), "h", [.command, .shift])
         case .clear: return (#selector(clearMemo), "k", .command)
+        case .shortcuts: return (#selector(toggleShortcutList), "/", .command)
         case .charCount: return nil
         }
     }
@@ -1185,10 +1200,42 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
     }
 
+    // MARK: - ショートカットの一覧
+
+    @objc func toggleShortcutList() {
+        guard !shortcutList.isShown else {
+            shortcutList.close()
+            return
+        }
+        guard panel.isVisible, let menu = NSApp.mainMenu else { return }
+        let columns = ShortcutGroup.columns(in: menu, hotkey: AppPreferences.shared.hotkey)
+        shortcutList.show(columns, from: shortcutsButton.isHidden ? moreButton : shortcutsButton)
+        updateHeaderVisibility(animated: true)
+    }
+
+    private func configureShortcutList() {
+        shortcutList.onClose = { [weak self] in
+            self?.refreshMouseInside()
+        }
+        panel.onOrderOut = { [weak self] in
+            self?.shortcutList.close()
+        }
+    }
+
+    /// 一覧を開いているときの Esc は，メモではなく一覧を閉じる．
+    private func handleEscape() {
+        if shortcutList.isShown {
+            shortcutList.close()
+        } else {
+            closeCurrentSession()
+        }
+    }
+
     // MARK: - パレット
 
     @objc func showPalette() {
         guard !palette.isShown, let menu = NSApp.mainMenu else { return }
+        shortcutList.close()
         saveCurrentSessionUIState()
         palette.show(over: panel, content: PaletteContent(
             pages: PageSearch(Array(store.sessions.values), shownPageID: loadedPageID),
@@ -1199,6 +1246,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
 
     @objc func showSendHistory() {
         guard !palette.isShown else { return }
+        shortcutList.close()
         let history = onSendHistoryRequested?()
         palette.show(over: panel, content: PaletteContent(
             history: history ?? SendHistory(), isHistoryOnly: true, isHistoryOff: history == nil
@@ -1459,6 +1507,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         configureWindow()
         configureUI()
         configurePalette()
+        configureShortcutList()
         applyTheme()
         applyOpacity(AppPreferences.shared.opacity, persist: false)
         applyCaptureExclusion()
@@ -1593,6 +1642,12 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             action: #selector(clearMemo)
         )
         configureHeaderButton(
+            shortcutsButton,
+            symbolName: "keyboard",
+            toolTip: L10n.tr(ja: "ショートカット一覧 (⌘/)", en: "Keyboard Shortcuts (⌘/)"),
+            action: #selector(toggleShortcutList)
+        )
+        configureHeaderButton(
             moreButton,
             symbolName: "ellipsis",
             toolTip: L10n.tr(ja: "その他の操作", en: "More"),
@@ -1608,8 +1663,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         configureAddPageButton()
 
         let buttonStack = NSStackView(views: [
-            countLabel, secretButton, viewModeButton, finishButton, privacyButton, collapseButton, pinButton, clearButton, copyButton, sendButton,
-            moreButton,
+            countLabel, secretButton, shortcutsButton, viewModeButton, finishButton, privacyButton, collapseButton, pinButton,
+            clearButton, copyButton, sendButton, moreButton,
         ])
         buttonStack.orientation = .horizontal
         buttonStack.alignment = .centerY
@@ -1650,7 +1705,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 14, height: 12)
         textView.onEscapePressed = { [weak self] in
-            self?.closeCurrentSession()
+            self?.handleEscape()
         }
         textView.onTextMutated = { [weak self] in
             self?.handleEditorDidChange()
@@ -1679,7 +1734,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             self?.textView.undoManager
         }
         preview.textView.onEscapePressed = { [weak self] in
-            self?.closeCurrentSession()
+            self?.handleEscape()
         }
         preview.textView.onCheckboxClicked = { [weak self] offset in
             self?.toggleCheckbox(at: offset)
@@ -1816,7 +1871,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     private func applyHeaderColors(for session: MemoSession?) {
         titleLabel.textColor = style.secondaryInk
         sentStateBar.apply(style)
-        for button in [sendButton, finishButton, privacyButton, copyButton, clearButton, moreButton] {
+        for button in [sendButton, finishButton, privacyButton, copyButton, clearButton, shortcutsButton, moreButton] {
             button.contentTintColor = style.secondaryInk
         }
         secretButton.contentTintColor = style.warning

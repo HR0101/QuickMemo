@@ -72,6 +72,7 @@ public enum HeaderItem: String, CaseIterable, Sendable {
     case pin
     case collapse
     case privacy
+    case shortcuts
     case charCount
     case clear
 
@@ -79,7 +80,7 @@ public enum HeaderItem: String, CaseIterable, Sendable {
 
     /// 幅が足りないときに，残す順．
     public static let displayPriority: [HeaderItem] = [
-        .send, .collapse, .viewMode, .finish, .copy, .pin, .privacy, .clear, .charCount,
+        .send, .collapse, .viewMode, .finish, .copy, .pin, .privacy, .clear, .shortcuts, .charCount,
     ]
 
     public var displayName: String {
@@ -92,6 +93,7 @@ public enum HeaderItem: String, CaseIterable, Sendable {
         case .pin: return L10n.tr(ja: "常に最前面に表示", en: "Always on Top")
         case .collapse: return L10n.tr(ja: "ミニバーに折りたたむ", en: "Collapse to Mini-Bar")
         case .privacy: return L10n.tr(ja: "プライバシーモード（メモを隠す）", en: "Privacy Mode (Hide Memos)")
+        case .shortcuts: return L10n.tr(ja: "ショートカット一覧", en: "Keyboard Shortcuts")
         case .charCount: return L10n.tr(ja: "文字数", en: "Character Count")
         case .clear: return L10n.tr(ja: "このページをクリア", en: "Clear Current Page")
         }

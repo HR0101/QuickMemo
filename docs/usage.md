@@ -97,6 +97,8 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 
 ## Shortcuts
 
+To see this list in the app, press `⌘/` in a memo or choose **Keyboard Shortcuts** in its **⋯** menu. Press `⌘/` again or `Esc` to close it. To keep a button for it at the top right, select **Keyboard Shortcuts** under [Choose Buttons…](#pages-colors-and-display).
+
 | Category | Shortcut | Action |
 | --- | --- | --- |
 | **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
@@ -129,6 +131,7 @@ If `⌃⌥M` conflicts with another app, click **Change…** under **Settings > 
 | | `⌘+` / `⌘-` / `⌘0` | Zoom font size in / out / reset |
 | | `⌘S` / `⌘⇧S` | Save as Markdown… / Quick Export to folder |
 | | `⇧⌘D` | Append to notes and clear |
+| | `⌘/` | Show or close the shortcut list |
 | | `⌘,` | Open Settings |
 | | `⌘Q` | Quit QuickMemo (discards all memos unless saving is on) |
 

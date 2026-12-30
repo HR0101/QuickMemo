@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// パレットから実行する操作．メニューの項目をそのまま使い，名前とショートカットがずれないようにする．
 @MainActor
@@ -550,5 +551,229 @@ private final class PaletteCellView: NSTableCellView {
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+}
+
+// MARK: - ショートカットの一覧
+
+struct ShortcutRow {
+    let title: String
+    let keys: String
+}
+
+/// 一覧に並べる，操作の種類．
+@MainActor
+struct ShortcutGroup {
+    private enum Kind {
+        case terminal, search, editing, pages, window
+
+        /// 左右の列に，上から並べる順．
+        static let columns: [[Kind]] = [[.terminal, .search, .window], [.editing, .pages]]
+
+        var title: String {
+            switch self {
+            case .terminal: return L10n.tr(ja: "開閉・送信", en: "Open & Send")
+            case .search: return L10n.tr(ja: "検索", en: "Search")
+            case .editing: return L10n.tr(ja: "編集", en: "Editing")
+            case .pages: return L10n.tr(ja: "ページ・色", en: "Pages & Colors")
+            case .window: return L10n.tr(ja: "保存・ウインドウ", en: "Saving & Window")
+            }
+        }
+    }
+
+    let title: String
+    let rows: [ShortcutRow]
+
+    /// メニューの項目から作り，名前とキーがずれないようにする．メニューにないキーだけを書き加える．
+    /// - Parameter hotkey: ほかのアプリからメモを開くキー．オフなら nil．
+    static func columns(in menu: NSMenu, hotkey: GlobalHotkey?) -> [[ShortcutGroup]] {
+        // 設定と終了のある，アプリ自身のメニューは最後に並べる．
+        let menus = menu.items.compactMap(\.submenu)
+        let items = (menus.dropFirst() + menus.prefix(1)).flatMap(\.items)
+        return Kind.columns.map { column in
+            column.map { kind in
+                let fromMenu = items.filter { self.kind(of: $0) == kind }.compactMap(row)
+                return ShortcutGroup(
+                    title: kind.title,
+                    rows: rowsBeforeMenu(kind, hotkey: hotkey) + fromMenu + rowsAfterMenu(kind, items: items)
+                )
+            }
+        }
+    }
+
+    /// - Returns: 一覧に出さないか，まとめて書き加える項目は nil．
+    private static func kind(of item: NSMenuItem) -> Kind? {
+        switch item.action {
+        case #selector(NSText.cut(_:)), #selector(NSText.copy(_:)), #selector(NSText.paste(_:)),
+             #selector(NSText.selectAll(_:)):
+            // どのアプリでも同じキーなので，一覧を短くするために省く．
+            return nil
+        case Selector(("undo:")), Selector(("redo:")), #selector(NSWindow.performClose(_:)),
+             #selector(MemoWindowController.selectColorTagFromMenu(_:)):
+            return nil
+        case #selector(MemoWindowController.sendToTerminalPasteOnly), #selector(MemoWindowController.sendToTerminalAndSubmit),
+             #selector(MemoWindowController.sendNextInstruction), #selector(MemoWindowController.importTerminalOutput):
+            return .terminal
+        case #selector(MemoWindowController.showPalette), #selector(MemoWindowController.showSendHistory),
+             #selector(NSTextView.performFindPanelAction(_:)):
+            return .search
+        case #selector(MemoWindowController.toggleChecklistLine), #selector(MemoWindowController.moveCompletedItemsToEnd),
+             #selector(MemoWindowController.applyMarkdownMark(_:)), #selector(MemoWindowController.toggleViewMode),
+             #selector(MemoWindowController.copyAll), #selector(MemoWindowController.clearMemo):
+            return .editing
+        case #selector(MemoWindowController.addSubPage), #selector(MemoWindowController.removeCurrentSubPage),
+             #selector(MemoWindowController.selectPreviousSubPage), #selector(MemoWindowController.selectNextSubPage),
+             #selector(MemoWindowController.restoreLastDeletedMemo):
+            return .pages
+        default:
+            return .window
+        }
+    }
+
+    private static func row(for item: NSMenuItem) -> ShortcutRow? {
+        guard let command = PaletteCommand(item), !command.shortcut.isEmpty else { return nil }
+        let title = command.title.hasSuffix("…") ? String(command.title.dropLast()) : command.title
+        return ShortcutRow(title: title, keys: command.shortcut)
+    }
+
+    private static func rowsBeforeMenu(_ kind: Kind, hotkey: GlobalHotkey?) -> [ShortcutRow] {
+        switch kind {
+        case .terminal:
+            let open = hotkey.map {
+                ShortcutRow(title: L10n.tr(ja: "メモを開く / ターミナルへ戻る", en: "Open Memo / Back to Terminal"), keys: $0.displayName)
+            }
+            return [open].compactMap { $0 }
+        case .editing:
+            // メニューの「取り消す」は，直前の操作によって名前が変わる．
+            return [ShortcutRow(title: L10n.tr(ja: "取り消す / やり直す", en: "Undo / Redo"), keys: "⌘Z / ⇧⌘Z")]
+        case .search, .pages, .window:
+            return []
+        }
+    }
+
+    private static func rowsAfterMenu(_ kind: Kind, items: [NSMenuItem]) -> [ShortcutRow] {
+        switch kind {
+        case .terminal:
+            return [ShortcutRow(title: L10n.tr(ja: "メモを閉じてターミナルへ戻る", en: "Close Memo, Back to Terminal"), keys: "esc / ⌘W")]
+        case .editing:
+            return [
+                ShortcutRow(title: L10n.tr(ja: "行を上 / 下へ移動", en: "Move Lines Up / Down"), keys: "⌥↑ / ⌥↓"),
+                ShortcutRow(title: L10n.tr(ja: "行を上 / 下に複製", en: "Duplicate Lines Above / Below"), keys: "⌥⇧↑ / ⌥⇧↓"),
+                ShortcutRow(title: L10n.tr(ja: "字下げ / 戻す", en: "Indent / Unindent"), keys: "⇥ / ⇧⇥"),
+                ShortcutRow(title: L10n.tr(ja: "選んだ文字に URL を貼ってリンクに", en: "Paste URL onto Text to Link It"), keys: "⌘V"),
+            ]
+        case .pages:
+            let colors = items.filter { $0.action == #selector(MemoWindowController.selectColorTagFromMenu(_:)) }
+            guard let first = colors.first.flatMap(row), let last = colors.last.flatMap(row) else { return [] }
+            return [ShortcutRow(title: L10n.tr(ja: "色を変える", en: "Change Color"), keys: "\(first.keys) – \(last.keys)")]
+        case .search, .window:
+            return []
+        }
+    }
+}
+
+private struct ShortcutListView: View {
+    static let columnWidth: CGFloat = 270
+    static let columnSpacing: CGFloat = 28
+    static let margin: CGFloat = 16
+    private static let groupSpacing: CGFloat = 16
+    private static let rowSpacing: CGFloat = 5
+
+    let columns: [[ShortcutGroup]]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Self.columnSpacing) {
+            ForEach(columns.indices, id: \.self) { column in
+                VStack(alignment: .leading, spacing: Self.groupSpacing) {
+                    ForEach(columns[column], id: \.title) { group in
+                        groupView(group)
+                    }
+                }
+                .frame(width: Self.columnWidth)
+            }
+        }
+        .padding(Self.margin)
+        .fixedSize()
+    }
+
+    private func groupView(_ group: ShortcutGroup) -> some View {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+            Text(group.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(group.rows, id: \.keys) { row in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(row.title)
+                    Spacer(minLength: Self.margin)
+                    Text(row.keys)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .font(.system(size: 12))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// メモのボタンから開く，ショートカットの一覧．
+@MainActor
+final class ShortcutListController: NSObject, NSPopoverDelegate {
+    /// 画面の高さのうち，一覧に使う割合．収まらなければスクロールする．
+    private static let maxHeightRatio: CGFloat = 0.8
+
+    var onClose: (() -> Void)?
+
+    /// 開いている間だけ持つ．閉じ始めてから消えるまでの間は，閉じたものとして扱う．
+    private var popover: NSPopover?
+    private weak var anchor: NSView?
+
+    var isShown: Bool {
+        popover != nil
+    }
+
+    var window: NSWindow? {
+        popover?.contentViewController?.view.window
+    }
+
+    func show(_ columns: [[ShortcutGroup]], from anchor: NSView) {
+        guard let parent = anchor.window else { return }
+        close()
+        self.anchor = anchor
+        let list = ShortcutListView(columns: columns)
+        var size = NSHostingView(rootView: list).fittingSize
+        if let screen = parent.screen ?? NSScreen.main {
+            size.height = min(size.height, (screen.visibleFrame.height * Self.maxHeightRatio).rounded(.down))
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
+        popover.contentViewController = NSHostingController(rootView: ScrollView { list })
+        popover.contentSize = size
+        self.popover = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .maxY : .minY)
+        // 一覧を見ながら，そのままメモを操作できるようにする．
+        if window?.isKeyWindow == true {
+            parent.makeKey()
+        }
+    }
+
+    func close() {
+        popover?.close()
+    }
+
+    /// 開いているときにボタンを押したら，押した後の操作で閉じる．ここで閉じると，すぐに開き直してしまう．
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard let anchor = anchor as? NSButton, anchor.action == #selector(MemoWindowController.toggleShortcutList),
+              let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === anchor.window
+        else { return true }
+        return !anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover else { return }
+        popover = nil
+        onClose?()
     }
 }
