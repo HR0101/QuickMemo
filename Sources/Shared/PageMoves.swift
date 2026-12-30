@@ -39,12 +39,14 @@ extension MemoSession {
         added.forEach { currentPage.append($0.text) }
     }
 
-    /// 「保存しない」の指定と，秘密の情報を保存してよいかを，加えるページと一緒に引き継ぐ．ページを加える前に呼ぶ．
-    fileprivate mutating func inheritSavingRules(from source: MemoSession, for added: [MemoPage]) {
+    /// 「保存しない」と「AI に見せない」の指定と，秘密の情報を保存してよいかを，加えるページと一緒に引き継ぐ．
+    /// ページを加える前に呼ぶ．
+    fileprivate mutating func inheritRules(from source: MemoSession, for added: [MemoPage]) {
         var moved = source
         moved.pages = added
         combineSecretPermission(with: moved)
         isExcludedFromSaving = isExcludedFromSaving || source.isExcludedFromSaving
+        isHiddenFromAI = isHiddenFromAI || source.isHiddenFromAI
     }
 
     /// ページを取り除く．ページがなくならないよう，最後の 1 ページは空のページに置き換える．
@@ -105,7 +107,7 @@ extension MemoSessionStore {
 
         var target = ensureSession(contextID: contextID)
         guard target.hasText else {
-            target.inheritSavingRules(from: source, for: source.pages)
+            target.inheritRules(from: source, for: source.pages)
             target.pages = source.pages
             target.activePageIndex = source.activePageIndex
             target.colorTag = source.colorTag
@@ -131,7 +133,7 @@ extension MemoSessionStore {
             break
         }
 
-        target.inheritSavingRules(from: source, for: overflow == .merge ? incoming : fitting)
+        target.inheritRules(from: source, for: overflow == .merge ? incoming : fitting)
         target.appendPages(fitting)
         if overflow == .merge && !rest.isEmpty {
             target.appendToLastPage(rest)
@@ -159,7 +161,7 @@ extension MemoSessionStore {
               let page = source.takePage(pageID), !page.isBlank
         else { return .notFound }
 
-        target.inheritSavingRules(from: source, for: [page])
+        target.inheritRules(from: source, for: [page])
         var result = PageMoveResult.moved
         if !target.hasText {
             target.pages = [page]

@@ -367,7 +367,7 @@ public final class IPCServer: @unchecked Sendable {
             guard foundNewline || !data.isEmpty,
                   let request = try? JSONDecoder().decode(IPCRequest.self, from: data)
             else {
-                respond(IPCResponse(ok: false, message: "Invalid IPC request"))
+                respond(IPCResponse(ok: false, message: IPCResponse.unknownRequestMessage))
                 return
             }
 

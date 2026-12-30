@@ -116,6 +116,7 @@ xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-m
 - **[プロンプトのテンプレート](docs/usage.ja.md#テンプレート)**: よく使う指示を保存して、すぐに呼び出せます。
 - **[Obsidian やフォルダへの追記](docs/saving.ja.md#終わったメモをノートに残す)**: 終わったメモを、今日のノートに残せます。
 - **[制約と却下案の記録](docs/saving.ja.md#制約と却下案を残す)**: 決めたことをリポジトリごとに残し、次の指示に添えられます。
+- **[AI にメモを読ませる](docs/usage.ja.md#ai-にメモを読ませる)**: Claude Code に「メモを見て」と頼むと、そのタブのメモを読みます。見せたくないメモは除けます。
 - **[プライバシーモード](docs/saving.ja.md#画面共有中にメモを隠す)**: 画面共有の前に、すべてのメモを一度に隠せます。
 
 ## 基本の使い方

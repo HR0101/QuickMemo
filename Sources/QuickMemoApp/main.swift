@@ -606,7 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // 状態の問い合わせや，AI CLI のフックからの知らせは，利用者がメモを開いたことにはならない．
-        if request.command != .ping, request.command != .agent, request.isQuery != true {
+        if request.command != .ping, request.command != .agent, request.command != .readForAI, request.isQuery != true {
             hasReceivedIPC = true
             fallbackShowWorkItem?.cancel()
             fallbackShowWorkItem = nil
@@ -649,6 +649,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
 
+        case .readForAI:
+            watcher.identifyTab(of: request.context) { contextID in
+                reply(windowController.answerForAI(contextID: contextID))
+            }
+            return
+
         case .list where request.isQuery == true:
             reply(IPCResponse(ok: true, contextID: windowController.activeContextID, tabs: windowController.tabReports()))
             return
@@ -683,7 +689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             let results = MemoSearch.search(
-                windowController.allSessions(), query: request.text ?? "", updatedSince: request.updatedSince
+                windowController.allSessions().filter { !$0.isHiddenFromAI }, query: request.text ?? "", updatedSince: request.updatedSince
             )
             reply(IPCResponse(ok: true, searchResults: results, tabs: request.isQuery == true ? [] : nil))
             return
@@ -725,6 +731,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 windowController.renameSession(name, for: contextID)
             }
             let effectiveHandle = explicitHandle ?? watcher.terminalHandle(for: contextID)
+            if request.command.releasesText, let refusal = windowController.refusalForAI(for: contextID) {
+                reply(IPCResponse(ok: false, message: refusal, contextID: contextID))
+                return
+            }
 
             switch request.command {
             case .open:
@@ -912,7 +922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     controller: windowController
                 ))
 
-            case .ping, .agent, .list, .search, .quit:
+            case .ping, .agent, .readForAI, .list, .search, .quit:
                 break
             }
         }

@@ -881,6 +881,13 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
             withTitle: L10n.tr(ja: "タブの名前を変更…", en: "Rename This Tab…"), action: #selector(renameTab), keyEquivalent: ""
         )
         renameItem.target = self
+        let hideFromAIItem = menu.addItem(
+            withTitle: L10n.tr(ja: "このメモを AI に見せない", en: "Hide This Memo from AI"),
+            action: #selector(toggleHiddenFromAI),
+            keyEquivalent: ""
+        )
+        hideFromAIItem.state = loadedContextID.flatMap { store.session(for: $0) }?.isHiddenFromAI == true ? .on : .off
+        hideFromAIItem.target = self
         if AppPreferences.shared.noteFolder != nil {
             menu.addItem(withTitle: Self.openNoteTitle, action: #selector(openNote), keyEquivalent: "").target = self
         }
@@ -1296,6 +1303,18 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         onStateChanged?()
     }
 
+    /// 解除するコマンドは，AI も実行できるため作らない．
+    @objc func toggleHiddenFromAI() {
+        saveCurrentSessionUIState()
+        guard var session = loadedContextID.flatMap({ store.session(for: $0) }) else { return }
+        session.isHiddenFromAI.toggle()
+        store.updateSession(session)
+        showStatusToast(session.isHiddenFromAI
+            ? L10n.tr(ja: "AI に見せません", en: "Hidden from AI")
+            : L10n.tr(ja: "AI が読めます", en: "AI can read it"))
+        onStateChanged?()
+    }
+
     @objc func renameTab() {
         guard let session = loadedContextID.flatMap({ store.session(for: $0) }),
               let name = askTabName(TabNamePrompt(currentName: session.customName ?? "", automaticName: session.label))
@@ -1387,6 +1406,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     func tabReports() -> [TabReport] {
         saveCurrentSessionUIState()
         return store.reports()
+    }
+
+    func answerForAI(contextID: String?) -> IPCResponse {
+        saveCurrentSessionUIState()
+        return store.answerForAI(contextID: contextID, isPrivacyModeOn: isPrivacyModeOn)
+    }
+
+    func refusalForAI(for contextID: String) -> String? {
+        store.session(for: contextID)?.refusalForAI
     }
 
     func tabReport(for contextID: String, includesText: Bool, pageNumber: Int?) -> TabReport? {
@@ -2178,7 +2206,7 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         var files: [URL] = []
         var failure: Error?
         for summary in store.summaries() {
-            guard let session = store.session(for: summary.contextID), session.hasText else { continue }
+            guard let session = store.session(for: summary.contextID), session.hasText, !session.isHiddenFromAI else { continue }
             let base = (defaultExportFilename(for: session) as NSString).deletingPathExtension
             let file = PrivateFile.unusedURL(in: folder, base: base)
             do {

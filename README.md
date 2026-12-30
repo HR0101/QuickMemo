@@ -116,6 +116,7 @@ A theme changes the lettering as well as the paper. Choose one under **Settingsâ
 - **[Prompt templates](docs/usage.md#templates)**: save the prompts you reuse and insert them when you need them.
 - **[Append to Obsidian or a folder](docs/saving.md#keeping-finished-memos-in-your-notes)**: move finished memos into today's note.
 - **[Constraints and dead-ends](docs/saving.md#keeping-constraints-and-dead-ends)**: keep your decisions for each repository and add them to your next instruction.
+- **[Let the AI read your memo](docs/usage.md#letting-the-ai-read-your-memo)**: ask Claude Code to look at your memo, and it reads the one for its tab. You can hide memos from it.
 - **[Privacy Mode](docs/saving.md#hiding-memos-while-screen-sharing)**: hide every memo at once before you share your screen.
 
 ## Basics
