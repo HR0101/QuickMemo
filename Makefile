@@ -31,6 +31,8 @@ test:
 		Sources/Shared/ProcessRunner.swift \
 		Sources/Shared/PromptTemplates.swift \
 		Sources/Shared/TerminalContext.swift \
+		Sources/Shared/WorkingFolder.swift \
+		Sources/Shared/FileReference.swift \
 		Sources/Shared/TerminalDelivery.swift \
 		Sources/Shared/TerminalOutput.swift \
 		Tests/QuickMemoTests.swift \

@@ -402,6 +402,13 @@ public enum MarkdownEditing {
             && MarkdownParser.safeURL(text) != nil
     }
 
+    /// 範囲が，コードブロックか行の中のコードにあるか．
+    public static func isCode(in text: String, at range: NSRange) -> Bool {
+        let source = text as NSString
+        let marked = source.replacingCharacters(in: range, with: placeholder)
+        return isInCodeBlock(MarkdownParser.blocks(in: marked)) || run(at: range, in: source)?.style.contains(.code) == true
+    }
+
     /// コードの中と，すでにリンクになっている文字は，リンクにしない．
     private static func canContainLink(in source: NSString, at selection: NSRange) -> Bool {
         let marked = source.replacingCharacters(in: selection, with: placeholder)

@@ -45,6 +45,8 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
     public var terminalHandle: String?
     public var ttyPath: String?
     public var label: String?
+    /// CLI を実行したフォルダ．
+    public var workingDirectory: String?
 
     public init(
         terminalKind: TerminalKind,
@@ -53,7 +55,8 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         fallbackContextID: String? = nil,
         terminalHandle: String? = nil,
         ttyPath: String? = nil,
-        label: String? = nil
+        label: String? = nil,
+        workingDirectory: String? = nil
     ) {
         self.terminalKind = terminalKind
         self.bundleIdentifier = bundleIdentifier
@@ -62,6 +65,7 @@ public struct TerminalContextHint: Codable, Sendable, Equatable {
         self.terminalHandle = terminalHandle
         self.ttyPath = ttyPath
         self.label = label
+        self.workingDirectory = workingDirectory
     }
 }
 

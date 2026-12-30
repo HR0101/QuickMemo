@@ -1,0 +1,117 @@
+import Darwin
+import Foundation
+
+/// 端末を使っているプログラムから調べた，作業フォルダ．
+public enum TTYFolder: Sendable, Equatable {
+    case folder(String)
+    /// SSH の接続先など，この Mac にはないフォルダ．
+    case remote
+    /// tmux など，端末の中に別の端末がある．
+    case multiplexer
+    case unknown
+
+    private static let remotePrograms: Set<String> = ["ssh", "mosh-client"]
+    private static let multiplexerPrograms: Set<String> = ["tmux", "screen", "zellij"]
+
+    /// 端末の前面で動いているプログラムの作業フォルダを調べる．AppleScript もファイルの読み取りも使わない．
+    public static func lookup(ttyPath: String) -> TTYFolder {
+        guard let process = foregroundProcess(ttyPath: ttyPath) else { return .unknown }
+        return classify(program: name(of: process), folder: currentFolder(of: process.kp_proc.p_pid))
+    }
+
+    static func classify(program: String, folder: String?) -> TTYFolder {
+        if remotePrograms.contains(program) { return .remote }
+        if multiplexerPrograms.contains(program) { return .multiplexer }
+        return folder.map { .folder($0) } ?? .unknown
+    }
+
+    /// 前面のプロセスグループの先頭．先に終わっていれば，同じグループのほかのプロセス．
+    private static func foregroundProcess(ttyPath: String) -> kinfo_proc? {
+        var status = stat()
+        guard stat(ttyPath, &status) == 0, status.st_mode & S_IFMT == S_IFCHR else { return nil }
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_TTY, status.st_rdev]
+        var size = 0
+        guard sysctl(&name, u_int(name.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var processes = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 1)
+        size = processes.count * stride
+        guard sysctl(&name, u_int(name.count), &processes, &size, nil, 0) == 0 else { return nil }
+        let foreground = processes.prefix(size / stride).filter { $0.kp_eproc.e_pgid == $0.kp_eproc.e_tpgid }
+        return foreground.first { $0.kp_proc.p_pid == $0.kp_eproc.e_pgid } ?? foreground.first
+    }
+
+    private static func name(of process: kinfo_proc) -> String {
+        withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    /// `sudo` など，ほかのユーザーのプロセスでは読めない．
+    private static func currentFolder(of pid: pid_t) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return path.hasPrefix("/") ? path : nil
+    }
+}
+
+/// タブごとの作業フォルダ．タブの端末を覚えておき，必要になったときに今のフォルダを調べる．
+public struct WorkingFolders: Sendable {
+    private struct Entry: Sendable {
+        /// ターミナルから聞いた，タブの端末．
+        var tabTTY: String?
+        /// `!m` を実行した端末．tmux の中では，タブの端末とは異なる．
+        var memoTTY: String?
+        /// 最後に分かったフォルダ．タブを閉じた後にも使う．
+        var folder: String?
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    /// タブの端末を覚える．端末の名前は再利用されるため，前に使っていたタブからは外す．
+    public mutating func observe(_ contextID: String, ttyPath: String?) {
+        guard let ttyPath, !ttyPath.isEmpty, entries[contextID]?.tabTTY != ttyPath else { return }
+        release(ttyPath, except: contextID)
+        entries[contextID, default: Entry()].tabTTY = ttyPath
+    }
+
+    /// `!m` を実行した場所を覚える．
+    public mutating func recordMemo(_ contextID: String, ttyPath: String?, folder: String?) {
+        if let ttyPath {
+            release(ttyPath, except: contextID)
+            entries[contextID, default: Entry()].memoTTY = ttyPath
+        }
+        if let folder {
+            entries[contextID, default: Entry()].folder = folder
+        }
+    }
+
+    /// タブの今の作業フォルダ．複数のタブで共有するメモと，SSH の接続先では nil．
+    public mutating func folder(
+        for contextID: String, lookup: (String) -> TTYFolder = TTYFolder.lookup(ttyPath:)
+    ) -> String? {
+        guard !MemoArchiver.isTabIndependent(contextID) else { return nil }
+        let entry = entries[contextID]
+        let ownTTY = TerminalContextID.value(of: contextID, prefix: TerminalContextID.ttyPrefix)
+        for ttyPath in [entry?.tabTTY ?? ownTTY, entry?.memoTTY].compactMap({ $0 }) {
+            switch lookup(ttyPath) {
+            case .folder(let folder):
+                entries[contextID, default: Entry()].folder = folder
+                return folder
+            case .remote:
+                return nil
+            case .multiplexer, .unknown:
+                continue
+            }
+        }
+        return entry?.folder
+    }
+
+    private mutating func release(_ ttyPath: String, except contextID: String) {
+        for id in entries.keys where id != contextID {
+            if entries[id]?.tabTTY == ttyPath { entries[id]?.tabTTY = nil }
+            if entries[id]?.memoTTY == ttyPath { entries[id]?.memoTTY = nil }
+        }
+    }
+}

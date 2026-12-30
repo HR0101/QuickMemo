@@ -90,6 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
 
+        controller.onWorkingFolderRequested = { [weak contextWatcher] contextID in
+            contextWatcher?.workingFolder(for: contextID)
+        }
+
         controller.onTerminalReadRequested = { [weak contextWatcher] contextID, terminalHandle, completion in
             guard let contextWatcher else {
                 completion(.failed)
@@ -172,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller?.hideOnLock()
         }
 
+        PastedImageStore().removeExpired()
         setupStatusItem()
         saver.restore()
         updateTabTracking()

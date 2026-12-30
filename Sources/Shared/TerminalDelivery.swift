@@ -93,14 +93,19 @@ public enum TerminalScripts {
     /// 前面のタブを繰り返し調べるときの上限（秒）．
     static let queryTimeoutSeconds = 2
 
-    /// 前面のタブを `{ウインドウ ID, タブ ID, 名前}` で返す．ウインドウがなければ `{}`．
+    /// 前面のタブを `{ウインドウ ID, タブ ID, 名前, TTY}` で返す．ウインドウがなければ `{}`．
+    /// `tty` プロパティがない古い Ghostty では，TTY を空にする．
     public static let ghosttyActiveTab = """
         with timeout of \(queryTimeoutSeconds) seconds
             tell application "Ghostty"
                 if (count of windows) is 0 then return {}
                 set w to front window
                 set t to selected tab of w
-                return {id of w, id of t, name of t}
+                set ttyPath to ""
+                try
+                    set ttyPath to tty of focused terminal of t
+                end try
+                return {id of w, id of t, name of t, ttyPath}
             end tell
         end timeout
         """
@@ -116,13 +121,13 @@ public enum TerminalScripts {
         end timeout
         """
 
-    /// 前面のセッションを `{ID, 名前}` で返す．ウインドウがなければ `{}`．
+    /// 前面のセッションを `{ID, 名前, TTY}` で返す．ウインドウがなければ `{}`．
     public static let iTerm2ActiveSession = """
         with timeout of \(queryTimeoutSeconds) seconds
             tell application "iTerm2"
                 if (count of windows) is 0 then return {}
                 tell current session of current window
-                    return {unique ID, name}
+                    return {unique ID, name, tty}
                 end tell
             end tell
         end timeout

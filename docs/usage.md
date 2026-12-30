@@ -160,6 +160,22 @@ Press `⇧⌘I` in a memo to insert the text shown in its tab as a code block at
 - Imported text is part of the memo: it is saved if saving is on, and a [secret](saving.md#when-a-secret-is-found) in it stops the memo from being saved.
 - If you switch tabs or pages while importing, it is canceled so that nothing is written to another memo.
 
+## Adding files and images
+
+Drag files or folders from Finder into a memo in edit mode to insert paths your AI CLI can read, right where you drop them. Copying them in Finder and pressing `⌘V` does the same. `⌘Z` undoes it.
+
+| What you add | What is inserted |
+| --- | --- |
+| A file inside the tab's working folder | `@src/main.swift` (`@"My Files/a.txt"` if there are spaces, `@src/` for a folder) |
+| A file anywhere else | An absolute path that also works in a shell (`/Users/me/My\ Files/a.txt`) |
+| A copied image, such as a screenshot | The path to a PNG file saved in a temporary folder |
+
+- **Working folder**: the folder of the program now running in the memo's tab, so it follows `cd`. In Orca and inside tmux, it is where you ran `!m`.
+- **When paths are absolute**: the working folder is unknown in tabs connected with SSH, in Warp, and in tabs QuickMemo has not been able to check yet.
+- **Pasting a path as text**: if the text is only the path of an existing file inside the working folder, it changes to the `@` form. `⌘Z` brings the path back. Paths in code are left as they are.
+- **Where images are kept**: in a temporary folder only you can read (`$TMPDIR/QuickMemo`). Images older than 7 days are deleted the next time QuickMemo starts or saves an image. **Deleting a memo does not delete its images right away.** If an app copies both text and a picture, such as a spreadsheet, the text is pasted.
+- **Finder**: memos now stay visible when you switch to Finder, so that you can drag from it.
+
 ## Sending instructions one at a time
 
 Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and run them one by one from the top.

@@ -4,11 +4,14 @@ import Foundation
 private func detectTerminalContext() -> TerminalContextHint {
     let environment = ProcessInfo.processInfo.environment
     let envTTY = environment["TTY"].flatMap { $0.isEmpty ? nil : $0 }
-    return TerminalEnvironmentDetector.detect(
+    let workingDirectory = FileManager.default.currentDirectoryPath
+    var context = TerminalEnvironmentDetector.detect(
         environment: environment,
         ttyPath: ControllingTTY.currentPath() ?? envTTY,
-        label: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
+        label: URL(fileURLWithPath: workingDirectory).lastPathComponent
     )
+    context.workingDirectory = workingDirectory
+    return context
 }
 
 private func currentExecutableURL() -> URL? {

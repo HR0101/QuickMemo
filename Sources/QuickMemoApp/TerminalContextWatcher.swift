@@ -32,7 +32,7 @@ enum TerminalObservation: Sendable {
 
 /// ターミナルに「今どのタブか」を問い合わせた結果．
 private enum TabQueryResult: Sendable {
-    case resolved(contextID: String, label: String)
+    case resolved(contextID: String, label: String, ttyPath: String? = nil)
     case noMatch
     case automationDenied
     case failed
@@ -190,7 +190,9 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
     private static func parseTab(_ descriptor: NSAppleEventDescriptor, idIndex: Int) -> TabQueryResult? {
         guard let tabID = descriptor.atIndex(idIndex)?.stringValue, !tabID.isEmpty else { return nil }
         let name = descriptor.atIndex(idIndex + 1)?.stringValue ?? "Ghostty"
-        return .resolved(contextID: TerminalContextID.ghostty(tabID: tabID), label: name)
+        return .resolved(
+            contextID: TerminalContextID.ghostty(tabID: tabID), label: name, ttyPath: descriptor.atIndex(idIndex + 2)?.stringValue
+        )
     }
 }
 
@@ -331,7 +333,10 @@ private final class AppleTerminalScriptWorker: @unchecked Sendable {
                     return
                 }
                 let name = descriptor.atIndex(2)?.stringValue ?? ""
-                completion(.resolved(contextID: makeContextID(id), label: name.isEmpty ? defaultLabel : name))
+                completion(.resolved(
+                    contextID: makeContextID(id), label: name.isEmpty ? defaultLabel : name,
+                    ttyPath: descriptor.atIndex(3)?.stringValue
+                ))
             }
         }
     }
@@ -437,6 +442,8 @@ final class TerminalContextWatcher {
     private let appleScriptWorker = AppleTerminalScriptWorker()
     private let weztermWorker = WezTermWorker()
 
+    private static let finderBundleID = "com.apple.finder"
+
     private var pollTimer: Timer?
     private var activationObserver: NSObjectProtocol?
     private var activePolledBundleID: String?
@@ -447,6 +454,9 @@ final class TerminalContextWatcher {
     private var cachedOrcaTerminalHandles: [String: String] = [:]
     /// メモを開いたターミナルのプロセス．タブ ID はこのプロセスが動いている間だけ有効．
     private var ownersByContext: [String: TerminalOwner] = [:]
+    private var workingFolders = WorkingFolders()
+    /// 端末を調べ終えた WezTerm のペイン．失敗しても，タブを調べるたびに繰り返さない．
+    private var listedPanes: Set<String> = []
     private var terminationObserver: NSObjectProtocol?
     /// 追いかけるメモがない間は，電力を使わないよう，定期的な問い合わせを止める．
     private var isTrackingEnabled = false
@@ -465,6 +475,29 @@ final class TerminalContextWatcher {
     /// contextID のタブを見つけたときのターミナル．後から起動した同じアプリとは区別する．
     func terminalOwner(for contextID: String) -> TerminalOwner? {
         ownersByContext[contextID]
+    }
+
+    /// タブで作業しているフォルダ．分からないときと，SSH の接続先では nil．
+    func workingFolder(for contextID: String) -> String? {
+        workingFolders.folder(for: contextID)
+    }
+
+    /// 作業フォルダを調べるために，タブの端末を覚える．
+    private func recordTTY(_ ttyPath: String?, bundleID: String, for contextID: String) {
+        workingFolders.observe(contextID, ttyPath: ttyPath)
+        // WezTerm の前面のペインを調べる命令は，端末を返さない．
+        guard bundleID == TerminalBundleID.wezterm, let app = Self.runningApplication(bundleID),
+              listedPanes.insert(contextID).inserted
+        else { return }
+        weztermWorker.listPanes(app: app) { [weak self] panes in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for (paneID, ttyPath) in panes ?? [:] {
+                        self?.workingFolders.observe(TerminalContextID.wezterm(paneID: paneID), ttyPath: ttyPath)
+                    }
+                }
+            }
+        }
     }
 
     func registerOwner(_ owner: TerminalOwner, for contextID: String) {
@@ -718,8 +751,12 @@ final class TerminalContextWatcher {
 
     func resolveCLIContext(
         _ hint: TerminalContextHint?,
-        completion: @escaping @MainActor (String, String, String?, NSRect?) -> Void
+        completion report: @escaping @MainActor (String, String, String?, NSRect?) -> Void
     ) {
+        let completion: @MainActor (String, String, String?, NSRect?) -> Void = { [weak self] contextID, label, bundleID, frame in
+            self?.workingFolders.recordMemo(contextID, ttyPath: hint?.ttyPath, folder: hint?.workingDirectory)
+            report(contextID, label, bundleID, frame)
+        }
         guard let hint else {
             if let front = NSWorkspace.shared.frontmostApplication,
                let bid = front.bundleIdentifier,
@@ -759,7 +796,7 @@ final class TerminalContextWatcher {
                         var contextID = hint.fallbackContextID ?? fallbackID
                         var label = hint.label ?? appName
                         switch result {
-                        case .resolved(let resolvedID, let resolvedLabel):
+                        case .resolved(let resolvedID, let resolvedLabel, _):
                             contextID = resolvedID
                             if !resolvedLabel.isEmpty { label = resolvedLabel }
                         case .automationDenied:
@@ -859,7 +896,10 @@ final class TerminalContextWatcher {
             pollOnce(bundleID: bundleID, app: app)
         } else {
             stopPolling()
-            onObservation?(.otherApp)
+            // Finder からメモへファイルをドラッグできるように，メモを隠さない．
+            if bundleID != Self.finderBundleID {
+                onObservation?(.otherApp)
+            }
         }
     }
 
@@ -953,8 +993,9 @@ final class TerminalContextWatcher {
     @discardableResult
     private func deliver(_ result: TabQueryResult, bundleID: String, pid: pid_t, windowFrame: NSRect?) -> Bool {
         switch result {
-        case .resolved(let contextID, let label):
+        case .resolved(let contextID, let label, let ttyPath):
             recordOwner(bundleID: bundleID, pid: pid, for: contextID)
+            recordTTY(ttyPath, bundleID: bundleID, for: contextID)
             onObservation?(.terminal(
                 bundleID: bundleID,
                 contextID: contextID,

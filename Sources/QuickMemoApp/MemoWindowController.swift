@@ -15,7 +15,12 @@ final class MemoTextView: NSTextView {
 
     var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
     var pasteboard = NSPasteboard.general
+    /// メモのタブで作業しているフォルダ．ファイルを相対パスで表すために使う．
+    var workingFolder: () -> String? = { nil }
+    var images = PastedImageStore()
+    var onImageSaveFailed: (() -> Void)?
 
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
     private static let upArrowKeyCode: UInt16 = 126
     private static let downArrowKeyCode: UInt16 = 125
 
@@ -88,7 +93,131 @@ final class MemoTextView: NSTextView {
             perform(edit)
             return
         }
+        if insertAttachment(from: pasteboard) {
+            scrollRangeToVisible(selectedRange())
+            return
+        }
         super.paste(sender)
+        convertPastedPath()
+    }
+
+    /// 画像だけをコピーしたときも，「ペースト」を選べるようにする．
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), attachmentType(in: pasteboard) != nil {
+            return isEditable
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: - ファイルと画像
+
+    // 標準の動作では，ファイルは絶対パスになり，画像はドロップできない．
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        [.fileURL] + super.acceptableDragTypes + Self.imageTypes
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        return attachmentType(in: sender.draggingPasteboard) == nil ? operation : .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingUpdated(sender)
+        return attachmentType(in: sender.draggingPasteboard) == nil ? operation : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let isReady = super.prepareForDragOperation(sender)
+        return isReady || attachmentType(in: sender.draggingPasteboard) != nil
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard attachmentType(in: sender.draggingPasteboard) != nil else {
+            return super.performDragOperation(sender)
+        }
+        if hasMarkedText() {
+            unmarkText()
+        }
+        let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        setSelectedRange(NSRange(location: index, length: 0))
+        return insertAttachment(from: sender.draggingPasteboard)
+    }
+
+    /// ファイルか画像の種類．文字として扱うときは nil．
+    /// 表計算の表などは文字と画像の両方を持つため，画像は文字がないときだけ使う．
+    private func attachmentType(in pasteboard: NSPasteboard) -> NSPasteboard.PasteboardType? {
+        let type = pasteboard.availableType(from: [.fileURL, .string] + Self.imageTypes)
+        return type == .string ? nil : type
+    }
+
+    /// - Returns: 文字として扱うときは false．
+    private func insertAttachment(from pasteboard: NSPasteboard) -> Bool {
+        switch attachmentType(in: pasteboard) {
+        case nil:
+            return false
+        case .fileURL?:
+            let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+            insertFiles(pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? [])
+        default:
+            insertImage(from: pasteboard)
+        }
+        return true
+    }
+
+    private func insertFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let folder = workingFolder()
+        do {
+            insertReferences(try urls.map { url in
+                FileReference.text(for: try images.keepingShortLivedFile(url).path, in: folder)
+            })
+        } catch {
+            onImageSaveFailed?()
+        }
+    }
+
+    /// 画像は埋め込まず，一時フォルダに保存した場所を書く．
+    private func insertImage(from pasteboard: NSPasteboard) {
+        let png = pasteboard.data(forType: .png)
+            ?? pasteboard.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        do {
+            guard let png else { throw CocoaError(.fileReadCorruptFile) }
+            insertReferences([FileReference.text(for: try images.save(png).path, in: workingFolder())])
+        } catch {
+            onImageSaveFailed?()
+        }
+    }
+
+    private func insertReferences(_ references: [String]) {
+        if hasMarkedText() {
+            unmarkText()
+        }
+        let range = selectedRange()
+        let text = FileReference.insertion(of: references, in: string, at: range)
+        perform(TextEdit(
+            range: range, replacement: text, selection: NSRange(location: range.location + text.utf16.count, length: 0)
+        ))
+    }
+
+    /// 作業フォルダの中のパスだけを貼り付けたときは，`@相対パス` に変える．⌘Z で元のパスに戻せるよう，貼り付けとは分ける．
+    private func convertPastedPath() {
+        guard !hasMarkedText(), let pasted = pasteboard.string(forType: .string), let folder = workingFolder(),
+              let mention = FileReference.mention(forPastedPath: pasted, in: folder)
+        else { return }
+        let end = selectedRange().location
+        let range = NSRange(location: end - pasted.utf16.count, length: pasted.utf16.count)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.hasMarkedText(), range.location >= 0, self.selectedRange().location == end,
+                  end <= (self.string as NSString).length, (self.string as NSString).substring(with: range) == pasted,
+                  !MarkdownEditing.isCode(in: self.string, at: range)
+            else { return }
+            let remaining = (self.string as NSString).replacingCharacters(in: range, with: "")
+            let text = FileReference.insertion(of: [mention], in: remaining, at: NSRange(location: range.location, length: 0))
+            self.perform(TextEdit(
+                range: range, replacement: text, selection: NSRange(location: range.location + text.utf16.count, length: 0)
+            ))
+        }
     }
 
     func toggle(_ mark: MarkdownMark) {
@@ -293,6 +422,8 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
     var onTerminalReadRequested: ((
         _ contextID: String, _ terminalHandle: String?, _ completion: @escaping @MainActor (TerminalReadResult) -> Void
     ) -> Void)?
+    /// メモのタブで作業しているフォルダを調べる．
+    var onWorkingFolderRequested: ((_ contextID: String) -> String?)?
     let palette = CommandPaletteController()
     var askTabName: (TabNamePrompt) -> String? = { $0.ask() }
     var choosePageOverflow: (PageOverflowPrompt) -> PageOverflowPrompt.Choice = { $0.ask() }
@@ -1286,6 +1417,15 @@ final class MemoWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         }
         textView.onTextMutated = { [weak self] in
             self?.handleEditorDidChange()
+        }
+        // 書式のない編集画面は，登録しない限りドロップを受け取らない．
+        textView.registerForDraggedTypes(textView.acceptableDragTypes)
+        textView.workingFolder = { [weak self] in
+            guard let self, let contextID = self.loadedContextID else { return nil }
+            return self.onWorkingFolderRequested?(contextID)
+        }
+        textView.onImageSaveFailed = { [weak self] in
+            self?.showStatusToast(L10n.tr(ja: "ファイルを保存できませんでした", en: "Couldn't save the file"))
         }
 
         scrollView.documentView = textView
