@@ -73,6 +73,9 @@ struct QuickMemoTestsRunner {
             testControllingTTY()
             testSendQueue()
             testTerminalSendRouter()
+            testTmuxPane()
+            testTmuxParsing()
+            try testTmuxServer()
             testTerminalScripts()
             testWezTermCLI()
             testOrcaSendArguments()
@@ -839,6 +842,7 @@ struct QuickMemoTestsRunner {
         let tmux = detect(["TERM_PROGRAM": "tmux", "TMUX": "/tmp/s,1,0", "ITERM_SESSION_ID": "w0t0p0:OLD"], tty: tty)
         expectEqual(tmux.terminalKind, .iterm2, "the outer terminal is inferred inside tmux")
         expectEqual(tmux.explicitContextID, nil, "stale iTerm2 session IDs are not trusted inside tmux")
+        expectEqual(tmux.tmuxPane, nil, "the pane is only set after checking that tmux is a parent")
 
         let unknown = detect([:])
         expectEqual(unknown.terminalKind, .other, "empty environment is not attributed to any terminal")
@@ -933,6 +937,184 @@ struct QuickMemoTestsRunner {
                 "\(id ?? "nil") must not be sent to a guessed tab"
             )
         }
+    }
+
+    private mutating func testTmuxPane() {
+        func pane(_ value: String?, _ paneID: String? = "%3") -> TmuxPane? {
+            TmuxPane(environment: ["TMUX": value, "TMUX_PANE": paneID].compactMapValues { $0 })
+        }
+        let found = pane("/no/such dir/a,b,812,0")
+        expectEqual(found?.server, TmuxServer(socketPath: "/no/such dir/a,b", pid: 812), "the socket path may contain commas")
+        expectEqual(found?.contextID, "tmux:812:%3:/no/such dir/a,b", "the server is part of the ID")
+        expectEqual(TmuxPane(contextID: "tmux:812:%3:/no/such dir/a,b"), found, "the ID can be read back")
+        expectEqual(TmuxPane(contextID: "tmux:812:%3:/a:b")?.server.socketPath, "/a:b", "even with a colon in the path")
+        for value in [nil, "", "/tmp/s", "/tmp/s,0", "/tmp/s,x,0", "relative,812,0", "/tmp/s,1,0", ",812,0"] {
+            expectEqual(pane(value), nil, "TMUX=\(value ?? "nil") is not a pane")
+        }
+        for paneID in [nil, "", "3", "%", "%x", "%3;kill-server", "%３"] {
+            expectEqual(pane("/tmp/s,812,0", paneID), nil, "TMUX_PANE=\(paneID ?? "nil") is not a pane")
+        }
+        for id in ["tmux:%1", "tmux:default", "tmux:812:%3", "tmux:812:%3:relative", "ghostty:812:%3:/tmp/s", "global"] {
+            expectEqual(TmuxPane(contextID: id), nil, "\(id) is not a pane")
+        }
+        if let found {
+            expectEqual(TerminalSendRouter.route(contextID: found.contextID, terminalHandle: nil, knownBundleID: nil), .tmux(found), "a pane is sent to directly")
+            expectEqual(TerminalReadRoute.route(contextID: found.contextID, terminalHandle: nil, knownBundleID: nil), .tmux(found), "and read directly")
+        }
+        // VS Code を tmux の中から起動した場合など，環境変数だけが残っていることがある．
+        let parent = TmuxPane(environment: ["TMUX": "/tmp/s,\(getppid()),0", "TMUX_PANE": "%1"])
+        expectEqual(parent?.contains(getpid()), getppid() > 1, "a child of the server is inside tmux")
+        expectEqual(found?.contains(getpid()), false, "an inherited variable alone is not enough")
+
+        let old = #"{"terminalKind":"ghostty"}"#
+        expectEqual(try? JSONDecoder().decode(TerminalContextHint.self, from: Data(old.utf8)).tmuxPane, nil, "an older CLI sends no pane")
+    }
+
+    private mutating func testTmuxParsing() {
+        let clients = "/dev/ttys001 90 812 %1 /dev/ttys011 a b:1.0 vim  x\n/dev/ttys002 91 812 %2 /dev/ttys012 作業:2.1 \n"
+        let second = TmuxCLI.parseVisiblePane(clients, clientTTY: "/dev/ttys002", socketPath: "/tmp/s")
+        expectEqual(second?.pane.contextID, "tmux:812:%2:/tmp/s", "the pane shown in the terminal")
+        expectEqual(second?.ttyPath, "/dev/ttys012", "with the terminal inside it")
+        let first = TmuxCLI.parseVisiblePane(clients, clientTTY: "/dev/ttys001", socketPath: "/tmp/s")
+        expectEqual(first?.label, "a b:1.0 vim  x", "spaces in names are kept")
+        expectEqual(first?.clientPID, 90, "and the client is known")
+        expectEqual(TmuxCLI.parseVisiblePane(clients, clientTTY: "/dev/ttys00", socketPath: "/tmp/s"), nil, "another terminal")
+        expectEqual(TmuxCLI.parseVisiblePane("", clientTTY: "/dev/ttys001", socketPath: "/tmp/s"), nil, "no client")
+
+        let details = TmuxCLI.parseDetails("812 0 1 0 /dev/ttys011 a:1.0 vim\n", serverPID: 812)
+        expectEqual(
+            details, TmuxCLI.Details(isDead: false, isInMode: true, isActive: false, ttyPath: "/dev/ttys011", label: "a:1.0 vim"),
+            "the state of a pane"
+        )
+        expectEqual(TmuxCLI.parseDetails("813 0 0 1 /dev/ttys011 a:1.0 vim\n", serverPID: 812), nil, "a pane of a restarted server")
+        expectEqual(TmuxCLI.parseDetails("", serverPID: 812), nil, "a closed pane")
+
+        let watching = "%1 100 90 /dev/ttys001\n%1 300 91 /dev/ttys002\n%2 900 92 /dev/ttys003\n"
+        expectEqual(TmuxCLI.parseLatestClient(watching, paneID: "%1")?.pid, 91, "the terminal used last")
+        expect(TmuxCLI.parseLatestClient(watching, paneID: "%3") == nil, "a pane that is not shown")
+        expectEqual(TmuxCLI.parseOpenPanes("%1 /dev/ttys011\n%2 \n"), ["%1": "/dev/ttys011", "%2": ""], "open panes")
+        expectEqual(TmuxCLI.parseOpenPanes("%1 /dev/ttys011\nbroken\n"), nil, "a partial list is not trusted")
+
+        func literal(_ text: String) -> String? { TmuxCLI.literalArguments(text, paneID: "%1")?.last }
+        expectEqual(TmuxCLI.literalArguments("-l x", paneID: "%1"), ["send-keys", "-l", "-t", "%1", "--", "-l x"], "text is not an option")
+        expectEqual(literal("a; b;"), "a; b\\;", "the last semicolon would end the tmux command")
+        expectEqual(literal("a\\;"), "a\\\\;", "even after a backslash")
+        for text in ["a\nb", "a\rb", "", String(repeating: "あ", count: TmuxCLI.maxKeyBytes / 3 + 1)] {
+            expectEqual(literal(text), nil, "pasted from a buffer instead")
+        }
+        expectEqual(TmuxCLI.keyArguments(.enter, paneID: "%1"), ["send-keys", "-t", "%1", "Enter"], "Enter")
+        expectEqual(
+            TmuxCLI.keyArguments(.controlEnter, paneID: "%1").suffix(7).compactMap { UInt8($0, radix: 16) }, Array("\u{1b}[13;5u".utf8),
+            "Control-Enter is sent as its key code"
+        )
+    }
+
+    /// 専用のサーバーを起動して，実際の tmux で確かめる．利用者の tmux には触れない．
+    private mutating func testTmuxServer() throws {
+        let candidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
+        guard let tmuxPath = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            print("SKIP: tmux is not installed")
+            return
+        }
+        // ソケットの場所には長さの上限（104 バイト）がある．
+        let root = URL(fileURLWithPath: "/tmp/quickmemo-tmux-\(getpid())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socket = root.appendingPathComponent("s").path
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("TMUX") }
+        environment["TERM"] = "xterm-256color"
+        environment["LC_ALL"] = "en_US.UTF-8"
+        func tmux(_ arguments: String...) -> String {
+            let output = ProcessRunner.run(
+                executablePath: tmuxPath, arguments: ["-u", "-S", socket, "-f", "/dev/null"] + arguments, environment: environment, timeout: 5
+            )
+            return output.flatMap { String(data: $0.standardOutput, encoding: .utf8) }?.trimmingCharacters(in: .newlines) ?? ""
+        }
+        func waitUntil(_ condition: () -> Bool) -> Bool {
+            for _ in 0..<150 {
+                if condition() { return true }
+                usleep(20_000)
+            }
+            return false
+        }
+
+        // 届いた文字を，加工せずにファイルへ書き出すプログラムを動かす．
+        let received = root.appendingPathComponent("received")
+        let recorder = "stty raw -echo; printf '\\033[?2004h'; exec cat > '\(received.path)'"
+        _ = tmux("new-session", "-d", "-s", "作業 1", "-x", "80", "-y", "24", recorder)
+        defer { _ = tmux("kill-server") }
+        _ = tmux("new-window", "-d", "-t", "作業 1", "-n", "二つ目", "echo hello-from-pane; exec sleep 60")
+        guard let pid = pid_t(tmux("display-message", "-p", "#{pid}")),
+              let first = TmuxPane(environment: ["TMUX": "\(socket),\(pid),0", "TMUX_PANE": "%0"]),
+              let second = TmuxPane(server: first.server, paneID: "%1"),
+              let missing = TmuxPane(server: first.server, paneID: "%99")
+        else {
+            expect(false, "the test server starts")
+            return
+        }
+        expectEqual(TmuxCLI.openPanes(on: first.server)?.keys.sorted(), ["%0", "%1"], "both panes are listed")
+        expectEqual(TmuxCLI.state(of: first)?.clientTTY, nil, "no terminal shows the pane yet")
+
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        client.arguments = ["-q", "/dev/null", tmuxPath, "-S", socket, "attach"]
+        client.environment = environment
+        // 入力を閉じると，script コマンドが Control-D を送ってしまう．
+        let keyboard = Pipe()
+        client.standardInput = keyboard
+        client.standardOutput = FileHandle.nullDevice
+        try client.run()
+        defer {
+            client.terminate()
+            client.waitUntilExit()
+            try? keyboard.fileHandleForWriting.close()
+        }
+        expect(waitUntil { TmuxCLI.state(of: first)?.clientTTY != nil }, "a terminal shows the pane")
+        guard let shown = TmuxCLI.state(of: first), let clientTTY = shown.clientTTY, let clientPID = shown.clientPID,
+              let attached = TmuxClient(ttyPath: clientTTY)
+        else {
+            expect(false, "the client is found from its terminal")
+            return
+        }
+        expect(shown.label.hasPrefix("作業 1:0.0 "), "the label shows the place in tmux")
+        expect(ProcessIdentity.ancestors(of: clientPID).contains(getpid()), "the program showing tmux is found from its parents")
+        expectEqual(TmuxClient(ttyPath: shown.ttyPath), nil, "the terminal inside the pane is not a client")
+        expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, first, "both ways give the same ID")
+        _ = tmux("select-window", "-t", "%1")
+        expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, second, "switching windows is noticed")
+        expectEqual(TmuxCLI.visiblePane(of: attached)?.label, "作業 1:1.0 二つ目", "with the window name")
+        expect(waitUntil { TmuxCLI.screen(of: second)?.contains("hello-from-pane") == true }, "the screen is read")
+
+        // 利用者がコピーした文字を，送信で消したり並べ替えたりしない．
+        _ = tmux("set-buffer", "copied by the user")
+        func text() -> String { (try? String(contentsOf: received, encoding: .utf8)) ?? "" }
+        expect(waitUntil { FileManager.default.fileExists(atPath: received.path) }, "the recorder is ready")
+        var expected = ""
+        func check(_ sent: String, _ arrived: String, key: SubmitKey? = nil, _ message: String) {
+            expected += arrived
+            expect(TmuxCLI.send(sent, to: first, submitKey: key), "sent: \(message)")
+            let isReceived = waitUntil { text().utf8.count >= expected.utf8.count }
+            expect(isReceived, "arrived: \(message)")
+            expectEqual(text(), expected, message)
+        }
+        check("日本語; $(id) `id` #{pid};", "日本語; $(id) `id` #{pid};", "a line arrives as it is")
+        expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, first, "and its pane is shown")
+        check("-l a\\;", "-l a\\;", "a line that looks like an option")
+        check("一\n\ttwo;\n", "\u{1b}[200~一\r\ttwo;\r\u{1b}[201~", "several lines arrive as one paste")
+        let long = String(repeating: "あ", count: 9_000)
+        check(long, "\u{1b}[200~\(long)\u{1b}[201~", "a long line")
+        _ = tmux("copy-mode", "-t", "%0")
+        check("q", "q\r", key: .enter, "while looking at past output")
+        check("x", "x\r", key: .controlEnter, "the chosen key is only for Claude Code")
+        expectEqual(tmux("list-buffers", "-F", "#{buffer_sample}"), "copied by the user", "the user's copied text is kept")
+
+        expect(!TmuxCLI.send("x", to: missing, submitKey: nil), "a closed pane gets nothing")
+        expectEqual(TmuxCLI.screen(of: missing), nil, "and cannot be read")
+        let restarted = TmuxPane(contextID: "tmux:\(getpid()):%0:\(socket)")
+        expectEqual(restarted.flatMap(TmuxCLI.state(of:)), nil, "a pane of another server is not used")
+        _ = tmux("kill-server")
+        expect(waitUntil { TmuxCLI.openPanes(on: first.server) == nil }, "a stopped server has no list")
+        expect(!TmuxCLI.send("x", to: first, submitKey: nil), "and nothing is sent")
     }
 
     private mutating func testTerminalScripts() {
@@ -2347,6 +2529,15 @@ struct QuickMemoTestsRunner {
         expect(!hasProblem { $0.connection = .notRunning }, "not running is not a problem")
         expect(!hasProblem { $0.app?.isQuarantined = true }, "quarantine does not matter once the app runs")
         expect(hasProblem { $0.app?.isQuarantined = true; $0.connection = .notRunning }, "it does when the app is not running")
+
+        var inTmux = facts
+        inTmux.isInsideTmux = true
+        inTmux.terminal = TerminalContextHint(terminalKind: .other, fallbackContextID: "tty:/dev/ttys001")
+        expect(lines(inTmux).contains("tty:/dev/ttys001"), "an unidentified pane falls back to the tab")
+        let warned = lines(inTmux)
+        inTmux.terminal?.tmuxPane = TmuxPane(contextID: "tmux:812:%3:/tmp/s")
+        expect(lines(inTmux).contains("tmux:812:%3:/tmp/s") && lines(inTmux) != warned, "a known pane is shown")
+        expect(!lines(inTmux, isAnonymous: true).contains("812"), "but not in the copy")
 
         facts.connection = .connected(AppDiagnostics(
             version: CLIParser.versionString, savesMemos: false,

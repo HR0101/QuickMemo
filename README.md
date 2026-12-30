@@ -137,7 +137,7 @@ See [Usage](docs/usage.md) for every command and shortcut.
 
 | Terminal | One memo per tab | Sending with `⌘↩` |
 | --- | --- | --- |
-| Ghostty, iTerm2, WezTerm, Orca | Yes | Pasted into the original tab |
+| Ghostty, iTerm2, WezTerm, Orca, tmux | Yes | Pasted into the original tab |
 | Terminal.app | Yes | Copied to the clipboard |
 | Warp (not tested) | One for the whole app | Copied to the clipboard |
 

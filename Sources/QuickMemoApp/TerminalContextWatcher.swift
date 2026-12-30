@@ -81,8 +81,6 @@ private enum AppleScriptRunner {
 }
 
 private final class GhosttyScriptWorker: @unchecked Sendable {
-    private static let processQueryTimeout: TimeInterval = 1.0
-
     private let queue = DispatchQueue(label: "io.github.hr0101.quickmemo.ghostty-ax", qos: .userInteractive)
     private var compiledScript: NSAppleScript?
 
@@ -151,13 +149,7 @@ private final class GhosttyScriptWorker: @unchecked Sendable {
     private static func foregroundCommand(tabID: String) -> String? {
         let script = TerminalScripts.ghosttyForegroundProcess(tabID: tabID)
         guard case .success(let descriptor) = AppleScriptRunner.run(script), descriptor.int32Value > 0 else { return nil }
-        let output = ProcessRunner.run(
-            executablePath: "/bin/ps",
-            arguments: ["-o", "comm=", "-p", String(descriptor.int32Value)],
-            timeout: processQueryTimeout
-        )
-        guard let output, output.succeeded else { return nil }
-        return String(data: output.standardOutput, encoding: .utf8)
+        return TTYFolder.command(of: descriptor.int32Value)
     }
 
     private func activeTab() -> TabQueryResult {
@@ -441,8 +433,11 @@ final class TerminalContextWatcher {
     private let orcaWorker = OrcaQueryWorker()
     private let appleScriptWorker = AppleTerminalScriptWorker()
     private let weztermWorker = WezTermWorker()
+    private let tmuxWorker = TmuxWorker()
 
     private static let finderBundleID = "com.apple.finder"
+    /// タブを調べる方法がないアプリを表す，内部だけで使う ID の接頭辞．
+    private static let appPrefix = "app:"
 
     private var pollTimer: Timer?
     private var activationObserver: NSObjectProtocol?
@@ -458,6 +453,10 @@ final class TerminalContextWatcher {
     /// 端末を調べ終えた WezTerm のペイン．失敗しても，タブを調べるたびに繰り返さない．
     private var listedPanes: Set<String> = []
     private var terminationObserver: NSObjectProtocol?
+    /// 端末を教えないターミナルで，タブの中に tmux の画面があると分かったときの，その画面の端末．
+    private var tmuxClientTTYs: [String: String] = [:]
+    /// tmux のサーバーが終了したことを知るための監視．
+    private var tmuxServerMonitors: [pid_t: any DispatchSourceProcess] = [:]
     /// 追いかけるメモがない間は，電力を使わないよう，定期的な問い合わせを止める．
     private var isTrackingEnabled = false
     /// 現在のタブが分かるのを待っている処理．
@@ -506,20 +505,48 @@ final class TerminalContextWatcher {
 
     func registerOwner(_ owner: TerminalOwner, for contextID: String) {
         ownersByContext[contextID] = owner
+        if owner.bundleID == TerminalBundleID.tmux { monitorTmuxServer(owner) }
     }
 
+    /// tmux のペインは，ターミナルを閉じた後も tmux のサーバーが動いている間は残る．
     private func recordOwner(bundleID: String, pid: pid_t?, for contextID: String) {
-        guard let pid, ownersByContext[contextID]?.pid != pid else { return }
-        ownersByContext[contextID] = TerminalOwner(bundleID: bundleID, pid: pid)
+        let server = TmuxPane(contextID: contextID)?.server
+        guard let pid = server?.pid ?? pid, ownersByContext[contextID]?.pid != pid else { return }
+        guard let owner = TerminalOwner(bundleID: server == nil ? bundleID : TerminalBundleID.tmux, pid: pid) else {
+            ownersByContext[contextID] = nil
+            return
+        }
+        registerOwner(owner, for: contextID)
+    }
+
+    private func monitorTmuxServer(_ owner: TerminalOwner) {
+        guard tmuxServerMonitors[owner.pid] == nil else { return }
+        let source = DispatchSource.makeProcessSource(identifier: owner.pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.tmuxServerMonitors.removeValue(forKey: owner.pid)?.cancel()
+                self?.invalidateTabs(ownedBy: owner.pid)
+            }
+        }
+        tmuxServerMonitors[owner.pid] = source
+        source.resume()
     }
 
     private func handleTerminatedApplication(_ app: NSRunningApplication?) {
-        guard let app, let bundleID = app.bundleIdentifier, TerminalBundleID.tracked.contains(bundleID) else { return }
-        let contextIDs = ownersByContext.filter { $0.value.pid == app.processIdentifier }.map(\.key)
+        guard let app, let bundleID = app.bundleIdentifier else { return }
+        tmuxClientTTYs[Self.appPrefix + bundleID] = nil
+        if TerminalBundleID.tracked.contains(bundleID) {
+            invalidateTabs(ownedBy: app.processIdentifier)
+        }
+    }
+
+    private func invalidateTabs(ownedBy pid: pid_t) {
+        let contextIDs = ownersByContext.filter { $0.value.pid == pid }.map(\.key)
         for contextID in contextIDs {
             ownersByContext[contextID] = nil
             cachedOrcaTabTitles[contextID] = nil
             cachedOrcaTerminalHandles[contextID] = nil
+            tmuxClientTTYs[contextID] = nil
         }
         if !contextIDs.isEmpty {
             onTabsInvalidated?(contextIDs)
@@ -529,18 +556,23 @@ final class TerminalContextWatcher {
     /// 開いているタブのメモ ID と端末を調べる．取得できない場合と，対応していないターミナルでは nil を返す．
     /// Orca は休止中のタブが一覧から外れることがあり，Warp はタブを識別できないため対象にしない．
     func listOpenTabs(bundleID: String, completion: @escaping @MainActor ([String: Set<String>]?) -> Void) {
-        // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard running.count == 1, let app = running.first else {
-            completion(nil)
-            return
-        }
         let finish: @Sendable ([String: Set<String>]?) -> Void = { tabs in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     completion(tabs)
                 }
             }
+        }
+        if bundleID == TerminalBundleID.tmux {
+            let owned = ownersByContext.filter { $0.value.bundleID == bundleID && $0.value.isStillRunning }
+            tmuxWorker.listPanes(on: Set(owned.keys.compactMap { TmuxPane(contextID: $0)?.server }), completion: finish)
+            return
+        }
+        // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard running.count == 1, let app = running.first else {
+            completion(nil)
+            return
         }
         switch bundleID {
         case TerminalBundleID.ghostty:
@@ -582,18 +614,21 @@ final class TerminalContextWatcher {
         )
 
         // 送信先が見つからない・応答しない場合は，別のタブへ送らずクリップボードへ切り替える．
+        let complete: @MainActor @Sendable (Bool, @MainActor () -> Void) -> Void = { ok, activate in
+            let result: TerminalSendResult = ok
+                ? .sent
+                : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
+            // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
+            if !ok || !staysInMemo {
+                activate()
+            }
+            completion(result)
+        }
         func finish(bundleID: String) -> @Sendable (Bool) -> Void {
             { [weak self] ok in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        let result: TerminalSendResult = ok
-                            ? .sent
-                            : .copiedToClipboardFallback(isTemporary: TerminalClipboard().write(text))
-                        // 送れなかったときは，利用者が自分で貼り付けられるようにターミナルを出す．
-                        if !ok || !staysInMemo {
-                            Self.activate(bundleID: bundleID)
-                        }
-                        completion(result)
+                        complete(ok) { Self.activate(bundleID: bundleID) }
                         if !ok {
                             AutomationAccess.checkDenial(bundleID: bundleID) { self?.onSendDenied?($0) }
                         }
@@ -629,6 +664,17 @@ final class TerminalContextWatcher {
             }
             weztermWorker.sendText(text, paneID: paneID, submit: submit, app: app, completion: done)
 
+        case .tmux(let pane):
+            let submitKey = submit ? AppPreferences.shared.submitKey : nil
+            tmuxWorker.sendText(text, to: pane, submitKey: submitKey) { ok, state in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // ペインを表示しているターミナルがなければ，どのアプリも前面に出さない．
+                        complete(ok) { state?.clientPID.flatMap(TmuxHost.application(ofClient:))?.activate() }
+                    }
+                }
+            }
+
         case .clipboard(let bundleID):
             let isTemporary = TerminalClipboard().write(text)
             if let bundleID {
@@ -656,12 +702,6 @@ final class TerminalContextWatcher {
             completion(.unsupported)
             return
         }
-        // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: route.bundleID)
-        guard let app = running.first else {
-            completion(.failed)
-            return
-        }
         func finish(_ snapshot: ClipboardSnapshot? = nil) -> @Sendable (TerminalOutput?) -> Void {
             { output in
                 DispatchQueue.main.async {
@@ -674,6 +714,16 @@ final class TerminalContextWatcher {
         }
         let finishScreen: @Sendable (String?) -> Void = { [done = finish()] text in
             done(text.map { TerminalOutput(text: $0, isSelection: false) })
+        }
+        if case .tmux(let pane) = route {
+            tmuxWorker.readScreen(of: pane, completion: finishScreen)
+            return
+        }
+        // 終了したアプリを AppleScript が起動してしまわないよう，動いている場合だけ問い合わせる．
+        let running = route.bundleID.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? []
+        guard let app = running.first else {
+            completion(.failed)
+            return
         }
         switch route {
         case .ghostty(let tabID):
@@ -695,6 +745,8 @@ final class TerminalContextWatcher {
                 return
             }
             weztermWorker.readText(paneID: paneID, app: app, completion: finishScreen)
+        case .tmux:
+            break
         }
     }
 
@@ -749,8 +801,13 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// 前面のタブを調べられるアプリか．調べる方法がないアプリでも，tmux の画面が分かっていれば追いかける．
+    private func canFollow(_ bundleID: String) -> Bool {
+        TerminalBundleID.tracked.contains(bundleID) || tmuxClientTTYs[Self.appPrefix + bundleID] != nil
+    }
+
     func seedTerminalApplication(bundleID: String?) {
-        guard let bundleID, TerminalBundleID.tracked.contains(bundleID) else { return }
+        guard let bundleID, canFollow(bundleID) else { return }
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
             lastTerminalApplication = running
         }
@@ -762,9 +819,14 @@ final class TerminalContextWatcher {
         recordsUse: Bool = true,
         completion report: @escaping @MainActor (String, String, String?, NSRect?) -> Void
     ) {
+        if let hint, let pane = hint.tmuxPane {
+            resolveTmuxPane(pane, hint: hint, recordsUse: recordsUse, completion: report)
+            return
+        }
         let completion: @MainActor (String, String, String?, NSRect?) -> Void = { [weak self] contextID, label, bundleID, frame in
             if recordsUse {
                 self?.workingFolders.recordMemo(contextID, ttyPath: hint?.ttyPath, folder: hint?.workingDirectory)
+                self?.forgetTmux(in: contextID)
             }
             report(contextID, label, bundleID, frame)
         }
@@ -901,6 +963,71 @@ final class TerminalContextWatcher {
         }
     }
 
+    /// tmux の中で実行したときは，タブではなくペインのメモを使う．
+    private func resolveTmuxPane(
+        _ pane: TmuxPane,
+        hint: TerminalContextHint,
+        recordsUse: Bool,
+        completion: @escaping @MainActor (String, String, String?, NSRect?) -> Void
+    ) {
+        tmuxWorker.queryState(of: pane) { [weak self] state in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    guard let state else {
+                        // tmux が答えないときは，外側のターミナルのタブとして扱う．
+                        var outer = hint
+                        outer.tmuxPane = nil
+                        self.resolveCLIContext(outer, recordsUse: recordsUse, completion: completion)
+                        return
+                    }
+                    let host = state.clientPID.flatMap(TmuxHost.application(ofClient:))
+                    let report: @MainActor () -> Void = {
+                        let frame = host.flatMap { Self.frontmostWindowFrame(forPID: $0.processIdentifier) }
+                        completion(pane.contextID, state.label, host?.bundleIdentifier, frame)
+                    }
+                    guard recordsUse else {
+                        report()
+                        return
+                    }
+                    self.recordOwner(bundleID: TerminalBundleID.tmux, pid: nil, for: pane.contextID)
+                    self.workingFolders.recordMemo(pane.contextID, ttyPath: state.ttyPath, folder: hint.workingDirectory)
+                    self.connectTmux(clientTTY: state.clientTTY, to: host, completion: report)
+                }
+            }
+        }
+    }
+
+    /// 端末を教えないターミナルでは，`!m` を実行したときに前面にあったタブを，tmux の画面があるタブとして覚える．
+    private func connectTmux(clientTTY: String?, to host: NSRunningApplication?, completion: @escaping @MainActor () -> Void) {
+        guard let clientTTY, let host, let bundleID = host.bundleIdentifier, host.isActive else {
+            completion()
+            return
+        }
+        lastTerminalApplication = host
+        queryOuterTab(bundleID: bundleID, app: host) { [weak self] result in
+            switch result {
+            case .resolved(let contextID, _, let ttyPath):
+                if ttyPath?.isEmpty != false {
+                    self?.tmuxClientTTYs[contextID] = clientTTY
+                }
+            case .automationDenied:
+                self?.onObservation?(.automationDenied(appName: Self.appName(for: bundleID)))
+            case .noMatch, .failed:
+                break
+            }
+            completion()
+        }
+    }
+
+    /// tmux の外で `!m` を実行したら，そのタブのメモに戻す．
+    private func forgetTmux(in contextID: String) {
+        tmuxClientTTYs[contextID] = nil
+        if let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            tmuxClientTTYs[Self.appPrefix + bundleID] = nil
+        }
+    }
+
     private func handleActivatedApplication(_ app: NSRunningApplication?) {
         guard let app, let bundleID = app.bundleIdentifier else { return }
 
@@ -909,7 +1036,7 @@ final class TerminalContextWatcher {
             return
         }
 
-        if TerminalBundleID.tracked.contains(bundleID) {
+        if canFollow(bundleID) {
             lastTerminalApplication = app
             startPolling(for: bundleID, app: app)
             pollOnce(bundleID: bundleID, app: app)
@@ -932,7 +1059,7 @@ final class TerminalContextWatcher {
         // フォーカスを移さずにメモを開くと，ターミナルが前面のままで切り替えの通知が来ない．
         if let app = NSWorkspace.shared.frontmostApplication,
            let bundleID = app.bundleIdentifier,
-           TerminalBundleID.tracked.contains(bundleID)
+           canFollow(bundleID)
         {
             startPolling(for: bundleID, app: app)
         }
@@ -966,7 +1093,7 @@ final class TerminalContextWatcher {
     private func terminalToAsk(activeContextID: String?) -> NSRunningApplication? {
         if let front = NSWorkspace.shared.frontmostApplication,
            let bundleID = front.bundleIdentifier,
-           TerminalBundleID.tracked.contains(bundleID)
+           canFollow(bundleID)
         {
             return front
         }
@@ -1014,7 +1141,9 @@ final class TerminalContextWatcher {
         switch result {
         case .resolved(let contextID, let label, let ttyPath):
             recordOwner(bundleID: bundleID, pid: pid, for: contextID)
-            recordTTY(ttyPath, bundleID: bundleID, for: contextID)
+            recordTTY(
+                ttyPath, bundleID: TmuxPane(contextID: contextID) == nil ? bundleID : TerminalBundleID.tmux, for: contextID
+            )
             onObservation?(.terminal(
                 bundleID: bundleID,
                 contextID: contextID,
@@ -1057,8 +1186,44 @@ final class TerminalContextWatcher {
         }
     }
 
-    /// ターミナルで選ばれているタブを調べる．completion は必ず 1 回呼ぶ．
+    /// ターミナルで選ばれているタブを調べる．tmux が動いていれば，表示しているペインを調べる．completion は必ず 1 回呼ぶ．
     private func queryActiveTab(
+        bundleID: String,
+        app: NSRunningApplication,
+        completion: @escaping @MainActor (TabQueryResult) -> Void
+    ) {
+        queryOuterTab(bundleID: bundleID, app: app) { [weak self] result in
+            guard let self, case .resolved(let contextID, _, let ttyPath) = result,
+                  let clientTTY = self.terminalTTY(of: contextID, reported: ttyPath)
+            else {
+                completion(result)
+                return
+            }
+            self.tmuxWorker.lookUpVisiblePane(clientTTY: clientTTY) { lookup in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        switch lookup {
+                        case .pane(let state):
+                            completion(.resolved(contextID: state.pane.contextID, label: state.label, ttyPath: state.ttyPath))
+                        case .notRunning:
+                            self.tmuxClientTTYs[contextID] = nil
+                            completion(contextID.hasPrefix(Self.appPrefix) ? .noMatch : result)
+                        case .failed:
+                            completion(.failed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func terminalTTY(of contextID: String, reported ttyPath: String?) -> String? {
+        if let ttyPath, !ttyPath.isEmpty { return ttyPath }
+        return tmuxClientTTYs[contextID] ?? workingFolders.tabTTY(of: contextID)
+    }
+
+    /// ターミナルで選ばれているタブを調べる．completion は必ず 1 回呼ぶ．
+    private func queryOuterTab(
         bundleID: String,
         app: NSRunningApplication,
         completion: @escaping @MainActor (TabQueryResult) -> Void
@@ -1099,7 +1264,8 @@ final class TerminalContextWatcher {
             completion(.resolved(contextID: TerminalContextID.warp, label: ""))
 
         default:
-            completion(.failed)
+            // どのタブか分からないため，アプリ全体を 1 つのタブとして扱う．
+            completion(.resolved(contextID: Self.appPrefix + bundleID, label: ""))
         }
     }
 

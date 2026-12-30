@@ -137,7 +137,7 @@ xattr -dr com.apple.quarantine ~/Applications/QuickMemo.app ~/.local/bin/quick-m
 
 | ターミナル | タブごとのメモ | `⌘↩` での送信 |
 | --- | --- | --- |
-| Ghostty、iTerm2、WezTerm、Orca | 対応 | 元のタブへ直接貼り付け |
+| Ghostty、iTerm2、WezTerm、Orca、tmux | 対応 | 元のタブへ直接貼り付け |
 | Terminal.app | 対応 | クリップボードにコピー |
 | Warp（未確認） | アプリ全体で 1 つ | クリップボードにコピー |
 

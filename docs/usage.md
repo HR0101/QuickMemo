@@ -167,7 +167,7 @@ Press `⇧⌘I` in a memo to insert the text shown in its tab as a code block at
 | Terminal | What is imported |
 | --- | --- |
 | Ghostty | The selection, or the last 50 lines if nothing is selected |
-| WezTerm, Terminal.app | The last 50 lines |
+| WezTerm, Terminal.app, [tmux](terminals.md#inside-tmux) | The last 50 lines |
 | iTerm2, Orca | The text on screen, up to 50 lines |
 | Warp and others | Not supported. Copy in the terminal and paste into the memo with `⌘V` |
 
@@ -186,7 +186,7 @@ Drag files or folders from Finder into a memo in edit mode to insert paths your 
 | A file anywhere else | An absolute path that also works in a shell (`/Users/me/My\ Files/a.txt`) |
 | A copied image, such as a screenshot | The path to a PNG file saved in a temporary folder |
 
-- **Working folder**: the folder of the program now running in the memo's tab, so it follows `cd`. In Orca and inside tmux, it is where you ran `!m`.
+- **Working folder**: the folder of the program now running in the memo's tab, so it follows `cd`. In Orca, it is where you ran `!m`.
 - **When paths are absolute**: the working folder is unknown in tabs connected with SSH, in Warp, and in tabs QuickMemo has not been able to check yet.
 - **Pasting a path as text**: if the text is only the path of an existing file inside the working folder, it changes to the `@` form. `⌘Z` brings the path back. Paths in code are left as they are.
 - **Where images are kept**: in a temporary folder only you can read (`$TMPDIR/QuickMemo`). Images older than 7 days are deleted the next time QuickMemo starts or saves an image. **Deleting a memo does not delete its images right away.** If an app copies both text and a picture, such as a spreadsheet, the text is pasted.

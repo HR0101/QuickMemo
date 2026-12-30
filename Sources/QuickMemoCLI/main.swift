@@ -5,10 +5,12 @@ private func detectTerminalContext() -> TerminalContextHint {
     let environment = ProcessInfo.processInfo.environment
     let envTTY = environment["TTY"].flatMap { $0.isEmpty ? nil : $0 }
     let workingDirectory = FileManager.default.currentDirectoryPath
+    let tmuxPane = TmuxPane(environment: environment).flatMap { $0.contains(getpid()) ? $0 : nil }
     var context = TerminalEnvironmentDetector.detect(
         environment: environment,
         ttyPath: ControllingTTY.currentPath() ?? envTTY,
-        label: URL(fileURLWithPath: workingDirectory).lastPathComponent
+        label: URL(fileURLWithPath: workingDirectory).lastPathComponent,
+        tmuxPane: tmuxPane
     )
     context.workingDirectory = workingDirectory
     return context

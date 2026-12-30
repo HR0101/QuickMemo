@@ -38,10 +38,12 @@ test:
 		Sources/Shared/GitState.swift \
 		Sources/Shared/TemplateVariables.swift \
 		Sources/Shared/TerminalContext.swift \
+		Sources/Shared/TmuxPane.swift \
 		Sources/Shared/WorkingFolder.swift \
 		Sources/Shared/FileReference.swift \
 		Sources/Shared/TerminalDelivery.swift \
 		Sources/Shared/TerminalOutput.swift \
+		Sources/Shared/TmuxCLI.swift \
 		Tests/QuickMemoTests.swift \
 		-o build/quick-memo-tests
 	./build/quick-memo-tests

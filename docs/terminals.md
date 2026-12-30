@@ -10,6 +10,7 @@
 | **iTerm2** | Session ID | Yes | Direct, to the originating session | Automation | 3.7.11: tracking and sending |
 | **Terminal.app** | TTY | Yes | Copies to clipboard and focuses the app | Automation | macOS 26: window following and copying |
 | **Warp** | Tabs cannot be identified; one memo is shared by the whole app | Per app | Copies to clipboard and focuses the app | None | Not yet |
+| **tmux** (in any terminal, listed here or not) | Pane ID (`TMUX_PANE`) | Yes (windows and panes) | Direct, to the originating pane | None | 3.6b: tracking and sending through its commands, not yet in a terminal window |
 | **Others** | TTY | No (hidden when you switch apps; run `!m` to show it again) | Copies to clipboard | None | Not yet |
 
 **If the memo's tab is not available, nothing is sent to another tab.** When that tab was closed, the terminal does not respond, or permission is missing, the text is copied to the clipboard and "Copied" is shown instead.
@@ -17,16 +18,27 @@
 - **Splits**: Ghostty and Orca share one memo per tab, and Ghostty sends to the focused pane of that tab. iTerm2 and WezTerm keep a separate memo per pane.
 - **Terminal.app and other TTY-based terminals**: macOS can reuse a TTY after its tab closes, so a new tab may show the memo of a closed one. Clear memos you no longer need with `!m -c`.
 - **AI CLIs**: `!m` was tested on Codex CLI 0.180.0 and Antigravity CLI 1.6.4 in addition to Claude Code. Gemini CLI has not been tested.
-- **tmux and older Ghostty versions**: The originating tab cannot be determined from inside tmux, or in Ghostty versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
+- **tmux**: each pane has its own memo. See [Inside tmux](#inside-tmux).
+- **Older Ghostty versions**: the originating tab cannot be determined in versions that do not expose the TTY. The memo then belongs to whichever tab is in front when `!m` runs, and is sent to that tab.
 
 ## How sending works
 
 - **`⌘↩`** pastes into the input box of the original tab, so you can adjust it, for example by adding an `@file`, before you submit.
 - **`⇧⌘↩`** pastes and presses Enter. If you have remapped Enter to insert a newline in your AI CLI, the text is not submitted; press your own submit key.
-- **Submit Key for Claude Code**: in Ghostty, you can change the key to `⌃Enter` under Settings > General. Choose it if `ctrl+enter` is bound to `chat:submit` in Claude Code's `keybindings.json`. It applies to `⇧⌘↩` and `⌥⌘↩`. Tabs running anything other than Claude Code, such as a shell, still get Enter, and so does Claude Code inside tmux or SSH.
+- **Submit Key for Claude Code**: in Ghostty and tmux, you can change the key to `⌃Enter` under Settings > General. Choose it if `ctrl+enter` is bound to `chat:submit` in Claude Code's `keybindings.json`. It applies to `⇧⌘↩` and `⌥⌘↩`. Tabs running anything other than Claude Code, such as a shell, still get Enter, and so does Claude Code over SSH.
 - **Confirmation**: `⇧⌘↩` asks first when the text contains a command such as `rm -rf`, `sudo`, `| sh`, or `git push --force`, or when the tab looks like a root, SSH, or production session. You can choose to paste without running. It looks for common patterns and does not catch every dangerous command. Turn it off under **Settings > General**.
 - **Invisible characters**: control characters such as ESC, bidirectional overrides, and zero-width spaces are removed before sending. The number removed is shown at the top right of the memo, and the memo itself is not changed.
 - **Multiple lines**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.
+
+## Inside tmux
+
+Running `!m` inside tmux opens the memo of that pane. There is nothing to set up.
+
+- **Following**: the memo changes when you switch windows or panes. QuickMemo does not change your tmux settings or add hooks. It asks tmux every 0.5 seconds, only while tmux is in front and a memo is open.
+- **Sending**: a single line goes through `tmux send-keys -l`, and several lines or long text through `tmux paste-buffer -p`. If you are looking at past output (copy mode), that is closed first. Text you copied in tmux is kept. With `synchronize-panes` on, single lines and Enter reach the other panes too.
+- **Closing the terminal**: the memo stays with its pane as long as the tmux server runs. When the server exits, the memo is detached from the pane.
+- **Orca, Warp, Alacritty, and others**: some terminals do not tell other apps which TTY a tab uses. There, QuickMemo remembers the tab where you ran `!m`, or the whole app if tabs cannot be identified, as the one showing tmux. Run `!m` outside tmux to undo this.
+- **Not covered**: tmux on a machine you reached over SSH is treated as the tab of the outer terminal. tmux 3.2 or later is required.
 
 ## Permissions
 

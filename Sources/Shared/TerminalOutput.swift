@@ -8,14 +8,17 @@ public enum TerminalReadRoute: Sendable, Equatable {
     case iterm2(sessionID: String)
     case wezterm(paneID: Int)
     case terminalApp(ttyPath: String)
+    case tmux(TmuxPane)
 
-    public var bundleID: String {
+    /// 問い合わせるアプリ．tmux には，アプリを介さずに問い合わせる．
+    public var bundleID: String? {
         switch self {
         case .ghostty: return TerminalBundleID.ghostty
         case .orca: return TerminalBundleID.orca
         case .iterm2: return TerminalBundleID.iTerm2
         case .wezterm: return TerminalBundleID.wezterm
         case .terminalApp: return TerminalBundleID.terminalApp
+        case .tmux: return nil
         }
     }
 
@@ -31,6 +34,7 @@ public enum TerminalReadRoute: Sendable, Equatable {
         case .orca(let handle): return .orca(terminalHandle: handle)
         case .iterm2(let sessionID): return .iterm2(sessionID: sessionID)
         case .wezterm(let paneID): return .wezterm(paneID: paneID)
+        case .tmux(let pane): return .tmux(pane)
         case .clipboard:
             guard knownBundleID == TerminalBundleID.terminalApp else { return nil }
             return TerminalContextID.value(of: contextID, prefix: TerminalContextID.ttyPrefix)

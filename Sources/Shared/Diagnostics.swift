@@ -346,23 +346,24 @@ public struct DiagnosticReport: Sendable {
     private static func terminalItems(_ facts: DiagnosticFacts) -> [Item] {
         var items: [Item] = []
         if let terminal = facts.terminal {
-            let isKnown = terminal.terminalKind != .other
+            let isKnown = terminal.tmuxPane != nil || terminal.terminalKind != .other
+            let name = terminal.tmuxPane == nil ? terminal.terminalKind.displayName : "tmux"
             items.append(Item(
                 status: isKnown ? .ok : .note,
                 text: isKnown
-                    ? L10n.tr(ja: "このターミナル: \(terminal.terminalKind.displayName)", en: "This terminal: \(terminal.terminalKind.displayName)")
+                    ? L10n.tr(ja: "このターミナル: \(name)", en: "This terminal: \(name)")
                     : L10n.tr(ja: "このターミナル: 判別できません", en: "This terminal: not recognized"),
-                privateDetail: terminal.explicitContextID ?? terminal.fallbackContextID,
+                privateDetail: terminal.tmuxPane?.contextID ?? terminal.explicitContextID ?? terminal.fallbackContextID,
                 advice: isKnown ? nil : L10n.tr(
                     ja: "⌘↩ は，入力欄に入れる代わりにクリップボードへコピーします．",
                     en: "⌘↩ copies to the clipboard instead of filling the input line."
                 )
             ))
         }
-        if facts.isInsideTmux {
+        if facts.isInsideTmux, facts.terminal?.tmuxPane == nil {
             items.append(Item(
                 status: .note,
-                text: L10n.tr(ja: "tmux の中で実行しています", en: "Running inside tmux"),
+                text: L10n.tr(ja: "tmux のペインを特定できません", en: "The tmux pane could not be identified"),
                 advice: L10n.tr(
                     ja: "元のタブの代わりに，前面にあるタブのメモを使うことがあります．",
                     en: "The memo of the frontmost tab may be used instead of the original tab's."

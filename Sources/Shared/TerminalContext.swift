@@ -9,6 +9,8 @@ public enum TerminalBundleID {
     public static let iTerm2 = "com.googlecode.iterm2"
     public static let wezterm = "com.github.wez.wezterm"
     public static let warp = "dev.warp.Warp-Stable"
+    /// アプリではないが，タブを開いているプログラムとして，ターミナルと同じように扱う．
+    public static let tmux = "tmux"
 
     public static let tracked: Set<String> = [ghostty, orca, terminalApp, iTerm2, wezterm, warp]
 }
@@ -56,10 +58,12 @@ public enum TerminalContextID {
 public enum TerminalEnvironmentDetector {
     private static let multiplexerPrograms: Set<String> = ["tmux", "screen"]
 
+    /// - Parameter tmuxPane: CLI が tmux の中で動いていれば，そのペイン．
     public static func detect(
         environment env: [String: String],
         ttyPath: String?,
-        label: String?
+        label: String?,
+        tmuxPane: TmuxPane? = nil
     ) -> TerminalContextHint {
         let ttyFallback = ttyPath.map(TerminalContextID.tty)
             ?? nonEmpty(env["TMUX_PANE"]).map { TerminalContextID.tmuxPrefix + $0 }
@@ -80,7 +84,8 @@ public enum TerminalEnvironmentDetector {
                 fallbackContextID: ttyFallback ?? fallback,
                 terminalHandle: handle,
                 ttyPath: ttyPath,
-                label: label
+                label: label,
+                tmuxPane: tmuxPane
             )
         }
 
@@ -185,6 +190,21 @@ public enum ProcessIdentity {
     public static func identifier(of pid: pid_t) -> String? {
         guard let started = processInfo(pid)?.kp_proc.p_un.__p_starttime else { return nil }
         return "\(pid)@\(started.tv_sec).\(started.tv_usec)"
+    }
+
+    static func isOwnedByCurrentUser(_ pid: pid_t) -> Bool {
+        processInfo(pid)?.kp_eproc.e_ucred.cr_uid == getuid()
+    }
+
+    /// 近い順に並べた，親のプロセス．
+    public static func ancestors(of pid: pid_t) -> [pid_t] {
+        var found: [pid_t] = []
+        var current = pid
+        while found.count < ControllingTTY.maxDepth, let parent = processInfo(current)?.kp_eproc.e_ppid, parent > 1 {
+            found.append(parent)
+            current = parent
+        }
+        return found
     }
 }
 

@@ -502,8 +502,8 @@ private struct GeneralSettingsView: View {
                     SettingLabel(
                         title: L10n.tr(ja: "Claude Code の送信キー", en: "Submit Key for Claude Code"),
                         note: L10n.tr(
-                            ja: "⇧⌘↩ と ⌥⌘↩ で最後に押すキーです．Ghostty で使えます．Claude Code 以外には Enter を押します．",
-                            en: "Pressed last by ⇧⌘↩ and ⌥⌘↩. Works in Ghostty. Anything other than Claude Code gets Enter."
+                            ja: "⇧⌘↩ と ⌥⌘↩ で最後に押すキーです．Ghostty と tmux で使えます．Claude Code 以外には Enter を押します．",
+                            en: "Pressed last by ⇧⌘↩ and ⌥⌘↩. Works in Ghostty and tmux. Anything other than Claude Code gets Enter."
                         )
                     )
                 }
