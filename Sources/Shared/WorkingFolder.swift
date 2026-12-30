@@ -35,11 +35,6 @@ public enum TTYFolder: Sendable, Equatable {
         ProcessIdentity.processInfo(pid).map(name(of:))
     }
 
-    /// 端末の前面で動いているプログラムを起動したときの名前．調べられなければ nil．
-    static func foregroundCommand(ttyPath: String) -> String? {
-        foregroundProcess(ttyPath: ttyPath).flatMap { command(of: $0.kp_proc.p_pid) }
-    }
-
     /// プロセスを起動したときの名前．プログラムのファイル名とは異なることがある．
     public static func command(of pid: pid_t) -> String? {
         let output = ProcessRunner.run(
@@ -49,19 +44,29 @@ public enum TTYFolder: Sendable, Equatable {
         return String(data: output.standardOutput, encoding: .utf8)
     }
 
+    /// 同じプロセスグループで動いているプログラムのファイル名．
+    static func groupNames(of pid: pid_t) -> Set<String> {
+        guard let group = ProcessIdentity.processInfo(pid)?.kp_eproc.e_pgid else { return [] }
+        return Set(processes(KERN_PROC_PGRP, group).map(name(of:)))
+    }
+
     /// 前面のプロセスグループの先頭．先に終わっていれば，同じグループのほかのプロセス．
     private static func foregroundProcess(ttyPath: String) -> kinfo_proc? {
         var status = stat()
         guard stat(ttyPath, &status) == 0, status.st_mode & S_IFMT == S_IFCHR else { return nil }
-        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_TTY, status.st_rdev]
+        let foreground = processes(KERN_PROC_TTY, status.st_rdev).filter { $0.kp_eproc.e_pgid == $0.kp_eproc.e_tpgid }
+        return foreground.first { $0.kp_proc.p_pid == $0.kp_eproc.e_pgid } ?? foreground.first
+    }
+
+    private static func processes(_ condition: Int32, _ value: Int32) -> [kinfo_proc] {
+        var name: [Int32] = [CTL_KERN, KERN_PROC, condition, value]
         var size = 0
-        guard sysctl(&name, u_int(name.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        guard sysctl(&name, u_int(name.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }
         let stride = MemoryLayout<kinfo_proc>.stride
         var processes = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 1)
         size = processes.count * stride
-        guard sysctl(&name, u_int(name.count), &processes, &size, nil, 0) == 0 else { return nil }
-        let foreground = processes.prefix(size / stride).filter { $0.kp_eproc.e_pgid == $0.kp_eproc.e_tpgid }
-        return foreground.first { $0.kp_proc.p_pid == $0.kp_eproc.e_pgid } ?? foreground.first
+        guard sysctl(&name, u_int(name.count), &processes, &size, nil, 0) == 0 else { return [] }
+        return Array(processes.prefix(size / stride))
     }
 
     private static func name(of process: kinfo_proc) -> String {

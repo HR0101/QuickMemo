@@ -103,8 +103,8 @@ To see this list in the app, press `⌘/` in a memo or choose **Keyboard Shortcu
 | --- | --- | --- |
 | **Focus & Send** | `⌃⌥M` (global) | Open/focus current tab's memo, or return focus to terminal *(change it in Settings)* |
 | | `⌘↩` | Paste selection (or full page) into originating terminal |
-| | `⇧⌘↩` | Paste selection (or full page) and press Enter in terminal |
-| | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and press Enter |
+| | `⇧⌘↩` | Paste selection (or full page) and submit it |
+| | `⌥⌘↩` | Paste the [next instruction](#sending-instructions-one-at-a-time) (first unfinished checklist item) and submit it |
 | | `Esc` / `⌘W` | Close current tab's memo (keep in memory) and focus terminal |
 | | `⇧⌘I` | [Import terminal output](#importing-terminal-output) |
 | **Search** | `⇧⌘P` | [Search every memo and command](#searching-memos-and-commands) |
@@ -144,7 +144,7 @@ Press `⇧⌘P` in a memo to open the search window. **Search Memos and Commands
 | `↑` / `↓` | Select |
 | `↩` | Open the memo / run the command |
 | `⌘↩` | Paste the page into this tab's terminal without opening it |
-| `⇧⌘↩` | The same, then press Enter |
+| `⇧⌘↩` | The same, then submit |
 | `Esc` / `⇧⌘P` | Close |
 
 - **What is searched**: every page of the memos in all open tabs and of restored memos (`saved:`). Tab names match too. Separate words with spaces to find pages that contain all of them.
@@ -160,7 +160,7 @@ While [saving memos](saving.md#saving-on-your-mac) is on, QuickMemo keeps a hist
 | --- | --- |
 | `↩` | Insert at the cursor |
 | `⌘↩` | Paste into this tab's terminal |
-| `⇧⌘↩` | The same, then press Enter |
+| `⇧⌘↩` | The same, then submit |
 
 - Searching with `⇧⌘P` also lists matching history below memos and commands.
 - Sending the same text again moves it to the top instead of adding a copy. The newest 500 items are kept.
@@ -211,7 +211,7 @@ Write instructions for the AI as a checklist, then press `⌥⌘↩` to send and
 - **What is sent**: the first unfinished item on the page and the details indented under it, without `- [ ]`. Indented checkboxes are separate instructions and are sent later. Checkboxes in quotes and code are ignored.
 - **After sending**: an item that reached the original tab is checked off automatically (`⌘Z` undoes it). The cursor stays in the memo, so press `⌥⌘↩` again for the next item.
 - **When it is not checked off**: if the text was copied to the clipboard because it could not be sent, or if you chose **Paste Only** in the confirmation.
-- **If Enter inserts a newline in your AI CLI**: like `⇧⌘↩`, this presses Enter last, so the text stays in the input box instead of running. The item is still checked off. With Claude Code in Ghostty, you can [change the submit key](terminals.md#how-sending-works).
+- **If Enter inserts a newline in your AI CLI**: in Ghostty and tmux, QuickMemo follows the key settings of your AI CLI. In other terminals, the item is checked off even though the text stays in the input box. See [How sending works](terminals.md#how-sending-works).
 
 ## Sending the same text to several tabs
 

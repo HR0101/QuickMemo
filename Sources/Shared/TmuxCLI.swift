@@ -106,11 +106,15 @@ public enum TmuxCLI {
     // MARK: - 送信
 
     /// ペインに貼り付け，必要なら送信するキーを押す．ペインが見つからなければ，何も送らず false を返す．
-    /// - Parameter showsPane: 送ったペインを表示するか．
-    public static func send(_ text: String, to pane: TmuxPane, submitKey: SubmitKey?, showsPane: Bool = true) -> Bool {
+    /// - Parameters:
+    ///   - submitKeys: 送信するときに押すキー．貼り付けるだけなら nil．
+    ///   - showsPane: 送ったペインを表示するか．
+    public static func send(_ text: String, to pane: TmuxPane, submitKeys: SubmitKeys?, showsPane: Bool = true) -> Bool {
         guard let details = details(of: pane), !details.isDead else { return false }
         // 貼り付けた後に失敗すると二重に送ることになるため，押すキーは先に決める．
-        let key = submitKey.map { $0.resolved(forCommand: TTYFolder.foregroundCommand(ttyPath: details.ttyPath)) }
+        let key = submitKeys.map { keys in
+            keys.key(for: TTYFolder.foregroundProgram(ttyPath: details.ttyPath).flatMap { AgentCLI.running(as: $0.pid) })
+        }
         if details.isInMode {
             // 過去の出力を見ている間は，文字がその画面の操作として働いてしまうため，先に閉じる．
             guard run(pane.server, ["copy-mode", "-q", "-t", pane.paneID], timeout: queryTimeout) != nil else { return false }
@@ -150,14 +154,11 @@ public enum TmuxCLI {
         return ["send-keys", "-l", "-t", paneID, "--", escaped]
     }
 
-    static func keyArguments(_ key: SubmitKey, paneID: String) -> [String] {
-        switch key {
-        case .enter:
-            return ["send-keys", "-t", paneID, "Enter"]
-        case .controlEnter:
-            // tmux の設定によっては `C-Enter` が Enter になるため，キーを表す文字列（CSI 13;5u）を直接送る．
-            return ["send-keys", "-t", paneID, "-H", "1b", "5b", "31", "33", "3b", "35", "75"]
-        }
+    static func keyArguments(_ key: EnterKey, paneID: String) -> [String] {
+        guard let code = key.controlSequence else { return ["send-keys", "-t", paneID, "Enter"] }
+        // tmux の設定によっては `C-Enter` が Enter になるため，キーを表す文字列を直接送る．
+        let bytes = "\u{1b}[\(code)".utf8.map { String($0, radix: 16) }
+        return ["send-keys", "-t", paneID, "-H"] + bytes
     }
 
     // MARK: - ペインとクライアント

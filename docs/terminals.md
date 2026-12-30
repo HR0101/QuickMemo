@@ -24,8 +24,11 @@
 ## How sending works
 
 - **`⌘↩`** pastes into the input box of the original tab, so you can adjust it, for example by adding an `@file`, before you submit.
-- **`⇧⌘↩`** pastes and presses Enter. If you have remapped Enter to insert a newline in your AI CLI, the text is not submitted; press your own submit key.
-- **Submit Key for Claude Code**: in Ghostty and tmux, you can change the key to `⌃Enter` under Settings > General. Choose it if `ctrl+enter` is bound to `chat:submit` in Claude Code's `keybindings.json`. It applies to `⇧⌘↩` and `⌥⌘↩`. Tabs running anything other than Claude Code, such as a shell, still get Enter, and so does Claude Code over SSH.
+- **`⇧⌘↩`** pastes and presses the submit key, which is usually Enter.
+- **If you changed the submit key**: in Ghostty and tmux, QuickMemo reads the key settings of Claude Code, Codex CLI, and Antigravity CLI. If you have remapped Enter to insert a newline, it presses the key you use to submit, such as `⌃Enter`. This applies to `⇧⌘↩` and `⌥⌘↩`.
+  - It reads `~/.claude/keybindings.json`, `~/.codex/config.toml`, and `~/.gemini/antigravity-cli/keybindings.json`. It only looks up the submit key; nothing from these files is saved or sent anywhere. If a file is somewhere else or cannot be read, it presses Enter. For Claude Code only, you can fix the key to Enter or `⌃Enter` with **Submit Key for Claude Code** under **Settings > General**.
+  - Tabs running anything else, such as a shell, always get Enter, and so do SSH sessions and other terminals. If Enter inserts a newline in your AI CLI there, the text is not submitted; press your own submit key.
+  - If you submit with `⌃Enter` in Codex CLI, a command that starts with `/`, such as `/status`, opens the list of suggestions and does not run. Press Enter after it is pasted.
 - **Confirmation**: `⇧⌘↩` asks first when the text contains a command such as `rm -rf`, `sudo`, `| sh`, or `git push --force`, or when the tab looks like a root, SSH, or production session. You can choose to paste without running. It looks for common patterns and does not catch every dangerous command. Turn it off under **Settings > General**.
 - **Invisible characters**: control characters such as ESC, bidirectional overrides, and zero-width spaces are removed before sending. The number removed is shown at the top right of the memo, and the memo itself is not changed.
 - **Multiple lines**: Multi-line prompts are pasted as one block through Ghostty's `input text`, WezTerm's `wezterm cli send-text`, `orca terminal send`, or iTerm2's `write text` with bracketed paste. In Orca and iTerm2, a shell without bracketed paste support, such as the bash 3.2 bundled with macOS, still runs each line as it arrives, with stray characters such as `00~` added.

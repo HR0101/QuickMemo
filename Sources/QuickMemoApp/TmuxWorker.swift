@@ -53,7 +53,9 @@ final class TmuxWorker: @unchecked Sendable {
         completion: @escaping @Sendable (Bool, TmuxPaneState?) -> Void
     ) {
         queue.async { [self] in
-            let isSent = TmuxCLI.send(text, to: pane, submitKey: submitKey, showsPane: showsPane)
+            let isSent = TmuxCLI.send(
+                text, to: pane, submitKeys: submitKey.map { SubmitKeys(setting: $0) }, showsPane: showsPane
+            )
             // 送ると，表示しているペインが変わることがある．
             latest = nil
             completion(isSent, TmuxCLI.state(of: pane))

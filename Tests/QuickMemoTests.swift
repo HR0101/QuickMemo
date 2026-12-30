@@ -83,6 +83,7 @@ struct QuickMemoTestsRunner {
             testTmuxParsing()
             try testTmuxServer()
             testTerminalScripts()
+            try testSubmitKeys()
             testWezTermCLI()
             testOrcaSendArguments()
             testProcessRunner()
@@ -1324,9 +1325,9 @@ struct QuickMemoTestsRunner {
         func text() -> String { (try? String(contentsOf: received, encoding: .utf8)) ?? "" }
         expect(waitUntil { FileManager.default.fileExists(atPath: received.path) }, "the recorder is ready")
         var expected = ""
-        func check(_ sent: String, _ arrived: String, key: SubmitKey? = nil, _ message: String) {
+        func check(_ sent: String, _ arrived: String, keys: SubmitKeys? = nil, _ message: String) {
             expected += arrived
-            expect(TmuxCLI.send(sent, to: first, submitKey: key), "sent: \(message)")
+            expect(TmuxCLI.send(sent, to: first, submitKeys: keys), "sent: \(message)")
             let isReceived = waitUntil { text().utf8.count >= expected.utf8.count }
             expect(isReceived, "arrived: \(message)")
             expectEqual(text(), expected, message)
@@ -1336,7 +1337,7 @@ struct QuickMemoTestsRunner {
         _ = tmux("select-window", "-t", second.paneID)
         _ = tmux("select-pane", "-t", second.paneID)
         expected += "背景"
-        expect(TmuxCLI.send("背景", to: first, submitKey: nil, showsPane: false), "sent to a pane that is not shown")
+        expect(TmuxCLI.send("背景", to: first, submitKeys: nil, showsPane: false), "sent to a pane that is not shown")
         expect(waitUntil { text().utf8.count >= expected.utf8.count }, "it arrives")
         expectEqual(TmuxCLI.visiblePane(of: attached)?.pane, second, "and the shown pane stays")
         check("-l a\\;", "-l a\\;", "a line that looks like an option")
@@ -1344,17 +1345,111 @@ struct QuickMemoTestsRunner {
         let long = String(repeating: "あ", count: 9_000)
         check(long, "\u{1b}[200~\(long)\u{1b}[201~", "a long line")
         _ = tmux("copy-mode", "-t", "%0")
-        check("q", "q\r", key: .enter, "while looking at past output")
-        check("x", "x\r", key: .controlEnter, "the chosen key is only for Claude Code")
+        check("q", "q\r", keys: SubmitKeys(setting: .enter), "while looking at past output")
+        check("x", "x\r", keys: SubmitKeys(setting: .controlEnter), "the chosen key is only for AI CLIs")
         expectEqual(tmux("list-buffers", "-F", "#{buffer_sample}"), "copied by the user", "the user's copied text is kept")
 
-        expect(!TmuxCLI.send("x", to: missing, submitKey: nil), "a closed pane gets nothing")
+        expect(!TmuxCLI.send("x", to: missing, submitKeys: nil), "a closed pane gets nothing")
         expectEqual(TmuxCLI.screen(of: missing), nil, "and cannot be read")
         let restarted = TmuxPane(contextID: "tmux:\(getpid()):%0:\(socket)")
         expectEqual(restarted.flatMap(TmuxCLI.state(of:)), nil, "a pane of another server is not used")
         _ = tmux("kill-server")
         expect(waitUntil { TmuxCLI.openPanes(on: first.server) == nil }, "a stopped server has no list")
-        expect(!TmuxCLI.send("x", to: first, submitKey: nil), "and nothing is sent")
+        expect(!TmuxCLI.send("x", to: first, submitKeys: nil), "and nothing is sent")
+    }
+
+    /// 送信のキーを，AI CLI のキー設定に合わせる．
+    private mutating func testSubmitKeys() throws {
+        for (name, code) in [
+            ("ctrl+enter", "13;5u"), ("Control-Return", "13;5u"), ("shift+enter", "13;2u"), ("alt-enter", "13;3u"),
+            ("cmd+enter", "13;9u"), ("super-enter", "13;9u"), ("ctrl+shift+enter", "13;6u"),
+        ] {
+            expectEqual(EnterKey(name: name)?.controlSequence, code, name)
+        }
+        expectEqual(EnterKey(name: "enter"), .enter, "plain Enter")
+        expectEqual(EnterKey.enter.controlSequence, nil, "which needs no key code")
+        for name in ["ctrl+j", "ctrl+x enter", "hyper+enter", "ctrl+shift+-", "", "+"] {
+            expectEqual(EnterKey(name: name), nil, "not a key with Enter: \(name)")
+        }
+
+        for (command, agent) in [
+            ("claude", AgentCLI.claudeCode), ("claude\n", .claudeCode), ("/Users/me/.local/bin/claude", .claudeCode),
+            ("/opt/homebrew/bin/codex", .codex), ("agy", .antigravity),
+        ] {
+            expectEqual(AgentCLI(command: command), agent, command)
+        }
+        for command in ["-/bin/zsh", "ssh", "tmux", "node", "claude-helper", ""] {
+            expectEqual(AgentCLI(command: command), nil, "not an AI CLI: \(command)")
+        }
+
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        func key(_ agent: AgentCLI?, _ setting: SubmitKey = .automatic) -> String {
+            SubmitKeys(setting: setting, home: home).key(for: agent).controlSequence ?? "enter"
+        }
+        func write(_ text: String, to path: String) throws {
+            let file = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        let agents: [AgentCLI] = [.claudeCode, .codex, .antigravity]
+        expectEqual(agents.map { key($0) }, ["enter", "enter", "enter"], "no settings")
+        var isLookedUp = false
+        _ = SubmitKeys(setting: .automatic, home: home).key(for: { isLookedUp = true; return .codex }())
+        expect(!isLookedUp, "the program is not looked up when every key is Enter")
+        expectEqual(key(.claudeCode, .controlEnter), "13;5u", "a chosen key works without the file")
+
+        func claude(_ chat: String) throws -> String {
+            try write("{\"bindings\": [\(chat)]}", to: ".claude/keybindings.json")
+            return key(.claudeCode)
+        }
+        let chat = "\"context\": \"Chat\", \"bindings\""
+        expectEqual(
+            try claude("{\(chat): {\"enter\": \"chat:newline\", \"cmd+enter\": \"chat:submit\", \"ctrl+enter\": \"chat:submit\"}}"),
+            "13;5u", "Control-Enter comes before Command-Enter"
+        )
+        expectEqual(key(.claudeCode, .enter), "enter", "a chosen key wins")
+        expectEqual(key(.codex), "enter", "the other AI CLIs keep their own key")
+        expectEqual(key(nil), "enter", "and a shell gets Enter")
+        expectEqual(try claude("{\(chat): {\"ctrl+enter\": \"chat:submit\"}}"), "enter", "Enter still submits")
+        expectEqual(try claude("{\(chat): {\"enter\": null, \"shift+enter\": \"chat:submit\"}}"), "13;2u", "Shift-Enter")
+        expectEqual(try claude("{\(chat): {\"enter\": \"chat:newline\"}}"), "enter", "no key submits")
+        expectEqual(
+            try claude("{\"context\": \"Global\", \"bindings\": {\"enter\": null, \"ctrl+enter\": \"chat:submit\"}}"),
+            "enter", "another context is not the input box"
+        )
+        expectEqual(
+            try claude("{\(chat): {\"enter\": null}}, {\(chat): {\"ctrl+enter\": \"chat:submit\"}}"), "13;5u", "several blocks"
+        )
+        for broken in ["", "[]", "{\"bindings\": {}}", "{\"bindings\": [{\"context\": \"Chat\"}]}", "not json"] {
+            try write(broken, to: ".claude/keybindings.json")
+            expectEqual(key(.claudeCode), "enter", "unusable file: \(broken)")
+        }
+
+        func codex(_ text: String) throws -> String {
+            try write(text, to: ".codex/config.toml")
+            return key(.codex)
+        }
+        let composer = "model = \"x\"\n[tui.keymap.composer]\n"
+        expectEqual(try codex(composer + "submit = [\"ctrl-enter\", \"super-enter\"] # \"enter\""), "13;5u", "a list")
+        expectEqual(try codex(composer + "submit = 'shift-enter'"), "13;2u", "one key")
+        expectEqual(try codex(composer + "submit = [\n  # \"enter\"\n  \"alt-enter\",\n]\nqueue = \"enter\""), "13;3u", "several lines")
+        expectEqual(try codex(composer + "queue = \"ctrl-enter\"\n[other]\nsubmit = \"ctrl-enter\""), "enter", "another table")
+        expectEqual(try codex("[tui.keymap.global]\nsubmit = \"ctrl-enter\""), "13;5u", "the key for every screen")
+        expectEqual(
+            try codex("[tui.keymap.global]\nsubmit = \"ctrl-enter\"\n[tui.keymap.composer]\nsubmit = \"enter\""), "enter",
+            "the input box comes first"
+        )
+        for broken in ["", composer + "submit", composer + "submit = [", composer + "submit = []", composer + "submit = \""] {
+            expectEqual(try codex(broken), "enter", "unusable file: \(broken)")
+        }
+
+        try write("{\"cli.enter\": [\"ctrl+enter\"], \"prompt.insert_newline\": [\"enter\"]}", to: ".gemini/antigravity-cli/keybindings.json")
+        expectEqual(key(.antigravity), "13;5u", "Antigravity")
+        expectEqual(key(.antigravity, .enter), "13;5u", "the setting is only for Claude Code")
+        expectEqual(key(.claudeCode), "enter", "and the others stay")
+        try write("{\"cli.exit\": [\"ctrl+enter\"]}", to: ".gemini/antigravity-cli/keybindings.json")
+        expectEqual(key(.antigravity), "enter", "no key of its own")
     }
 
     private mutating func testTerminalScripts() {
@@ -1388,15 +1483,6 @@ struct QuickMemoTestsRunner {
                 .contains(EditorTextHelpers.appleScriptStringLiteral(hostile)),
             "the tab ID is escaped when looking up its process"
         )
-
-        // 選んだキーは Claude Code だけに使い，分からないときは Enter を押す．
-        for command in ["claude", "claude\n", "/Users/me/.local/bin/claude"] {
-            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .controlEnter, "\(command) gets the chosen key")
-        }
-        for command in ["-/bin/zsh", "zsh", "ssh", "tmux", "codex", "node", "claude-helper", "", nil] {
-            expectEqual(SubmitKey.controlEnter.resolved(forCommand: command), .enter, "\(command ?? "nil") gets Enter")
-        }
-        expectEqual(SubmitKey.enter.resolved(forCommand: "claude"), .enter, "Enter stays the default for Claude Code")
 
         let iTerm = TerminalScripts.iTerm2Send(text: "x", sessionID: "UUID-1", submit: false)
         expect(iTerm.contains("\"UUID-1\"") && iTerm.contains("newline NO"), "iTerm2 send targets a session without Enter")
